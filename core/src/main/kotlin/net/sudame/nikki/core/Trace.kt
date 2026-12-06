@@ -259,24 +259,33 @@ object StayDetector {
     if (ms <= rules.gapMs) return false
     val speedMps = Geo.distanceM(a, b) / (ms / 1000.0)
     if (speedMps >= rules.gapTravelMps) return false
-    val kinds = movingKinds(a.timeMs, b.timeMs, activities) ?: return true
-    return speedMps < kinds.minOf { minEvidenceMps(it) }
+    val effective = movingEvents(a.timeMs, b.timeMs, activities) ?: return true
+    // 自分で記録した知らせは、位置と一緒に止まることがある（電池切れ・強制停止）。最後の知らせが古いまま効き続けないよう、長すぎる空きの証拠にはしない
+    if (effective.any { !it.imported } && ms > MAX_RECORDED_EVIDENCE_MS) return true
+    return speedMps < effective.minOf { minEvidenceMps(it.kind) }
   }
 
   /**
-   * [fromMs] から [toMs] までずっと動いていたと知らせているなら、その間に効いていた動きの種類。そう言えなければ null。
+   * [fromMs] から [toMs] までずっと動いていたと知らせているなら、その間に効いていた知らせ。そう言えなければ null。
    * 始まりに効いている知らせが動きで、間に止まっていた知らせがないときに、動いていたとみなす。
+   * 取り込んだ移動の区間は終わりに止まっていた知らせを持つので、区間が空きを覆っているときだけ証拠になる。
    */
-  private fun movingKinds(
+  private fun movingEvents(
     fromMs: Long,
     toMs: Long,
     activities: List<ActivityEvent>,
-  ): Set<ActivityKind>? {
+  ): List<ActivityEvent>? {
     val atStart = activities.lastOrNull { it.timeMs <= fromMs } ?: return null
-    val inside = activities.filter { it.timeMs > fromMs && it.timeMs < toMs }
-    val kinds = (listOf(atStart) + inside).map { it.kind }.toSet()
-    return kinds.takeIf { ActivityKind.STILL !in it }
+    val effective = listOf(atStart) + activities.filter { it.timeMs > fromMs && it.timeMs < toMs }
+    return effective.takeIf { events -> events.none { it.kind == ActivityKind.STILL } }
   }
+
+  /**
+   * 自分で記録した動きの知らせを、空きの間ずっと動いていた証拠と認める空きの長さの上限。
+   * 位置が取れない乗り物の乗車（地下鉄、長いトンネルの続く線）は、ふつう 3 時間に収まる。それより長い空きは、電池切れや記録の強制停止で
+   * 位置と知らせが一緒に止まり、最後の知らせが残っているだけとみなす。飛行機のような速い移動は、速さの規則（[StayRules.gapTravelMps]）で移動になる。
+   */
+  private const val MAX_RECORDED_EVIDENCE_MS = 3 * 60 * 60_000L
 
   /**
    * 動きの知らせを、空きの間ずっと動いていた証拠として認める、空きの両端の直線の速さの下限（秒速メートル）。
@@ -286,9 +295,15 @@ object StayDetector {
   private fun minEvidenceMps(kind: ActivityKind): Double =
     when (kind) {
       ActivityKind.STILL -> Double.MAX_VALUE
+
       ActivityKind.WALKING, ActivityKind.RUNNING -> MIN_ON_FOOT_KMH / 3.6
+
       ActivityKind.ON_BICYCLE -> MIN_BICYCLE_KMH / 3.6
+
       ActivityKind.IN_VEHICLE, ActivityKind.IN_TRAIN, ActivityKind.IN_BUS, ActivityKind.IN_CAR -> MIN_VEHICLE_KMH / 3.6
+
+      // 手段が分からなければ、徒歩と乗り物のうち低い方の下限を使う
+      ActivityKind.MOVING -> minOf(MIN_ON_FOOT_KMH, MIN_VEHICLE_KMH) / 3.6
     }
 
   /**

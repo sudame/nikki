@@ -39,7 +39,7 @@ class Repository(
     fromMs: Long,
     toMs: Long,
   ): List<LocationPoint> =
-    query("SELECT time_ms, latitude, longitude, accuracy FROM point WHERE time_ms >= ? AND time_ms < ? ORDER BY time_ms", fromMs, toMs) {
+    query("SELECT time_ms, latitude, longitude, accuracy FROM point WHERE time_ms >= ? AND time_ms < ? ORDER BY time_ms, rowid", fromMs, toMs) {
       LocationPoint(it.getLong(0), it.getDouble(1), it.getDouble(2), it.getFloat(3))
     }
 
@@ -163,18 +163,29 @@ class Repository(
     )
   }
 
-  /** [fromMs] から [toMs] までの知らせ。その前から続いている動きが分かるよう、直前の 1 件も含める。 */
+  /**
+   * [fromMs] から [toMs] までの知らせ。その前から続いている動きが分かるよう、直前の 1 件も含める。
+   * 同じ時刻の知らせは、あとで入れたものを後ろに並べる。取り込みを区切って入れると、区間の終わりと次の区間の始まりが同じ時刻になることがあり、始まりを効かせるためである。
+   */
   fun activities(
     fromMs: Long,
     toMs: Long,
   ): List<ActivityEvent> {
-    val before = query("SELECT time_ms, kind FROM activity WHERE time_ms < ? ORDER BY time_ms DESC LIMIT 1", fromMs, transform = ::activityOf)
-    val within = query("SELECT time_ms, kind FROM activity WHERE time_ms >= ? AND time_ms < ? ORDER BY time_ms", fromMs, toMs, transform = ::activityOf)
+    val before =
+      query("SELECT time_ms, kind, source FROM activity WHERE time_ms < ? ORDER BY time_ms DESC, rowid DESC LIMIT 1", fromMs, transform = ::activityOf)
+    val within = query("SELECT time_ms, kind, source FROM activity WHERE time_ms >= ? AND time_ms < ? ORDER BY time_ms", fromMs, toMs, transform = ::activityOf)
     return (before + within).filterNotNull()
   }
 
   private fun activityOf(cursor: Cursor): ActivityEvent? =
-    ActivityKind.entries.firstOrNull { it.name == cursor.getString(1) }?.let { ActivityEvent(cursor.getLong(0), it) }
+    ActivityKind.entries.firstOrNull { it.name == cursor.getString(1) }?.let {
+      ActivityEvent(
+        cursor.getLong(0),
+        it,
+        imported =
+          cursor.getInt(2) == SOURCE_IMPORTED,
+      )
+    }
 
   fun places(): List<KnownPlace> =
     query("SELECT id, name, latitude, longitude, radius, place_id FROM place ORDER BY name") {

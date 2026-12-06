@@ -250,4 +250,43 @@ class StayDetectorTest {
       assertEquals(asGap, afterLongHole(9_900.0, kind))
     }
   }
+
+  @Test
+  fun `電池が切れて位置も知らせも止まったら、最後の乗り物の知らせが夜通し効いても記録なしにする`() {
+    // 17:30 に電車に乗り、18:00 に電池が切れた。翌朝 8:00 に 90km 北で点が戻った（14 時間で 80km、時速 5.7km）
+    val next = DAY.plusDays(1)
+    val points =
+      still(at(8), at(17, 30)) +
+        walk(at(17, 30), at(18), 0.0, 10_000.0) +
+        point(at(18), northM = 10_000.0) +
+        still(at(8, 0, next), at(9, 0, next), northM = 90_000.0)
+    val events = listOf(ActivityEvent(at(17, 30), ActivityKind.IN_VEHICLE))
+    val traces = StayDetector.traces(points, activities = events)
+
+    assertEquals(listOf(Stay::class, Move::class, Gap::class, Stay::class), traces.map { it::class })
+    assertEquals(at(18), traces[2].startMs)
+  }
+
+  @Test
+  fun `自分で記録した動きの知らせは、3 時間までの空きだけの証拠にする`() {
+    // 30km 離れた。2:59 なら時速 10km、3:01 でもほぼ同じ速さだが、知らせが古すぎる
+    fun traces(hole: Long): List<kotlin.reflect.KClass<out Trace>> {
+      val points = still(at(9), at(10)) + still(at(10) + hole, at(10) + hole + 60 * MINUTE, northM = 30_000.0)
+      return StayDetector.traces(points, activities = listOf(ActivityEvent(at(9, 50), ActivityKind.IN_VEHICLE))).map { it::class }
+    }
+    assertEquals(asMove, traces(179 * MINUTE))
+    assertEquals(asGap, traces(181 * MINUTE))
+  }
+
+  @Test
+  fun `取り込んだ移動の区間が空きを覆っていれば、3 時間を超えても証拠にする`() {
+    // 4 時間で 60km の取り込んだ乗り物の区間。区間の終わりには、手段の分からない終わりの知らせが入る
+    val points = still(at(9), at(10)) + still(at(14), at(15), northM = 60_000.0)
+    val covered = listOf(ActivityEvent(at(10), ActivityKind.IN_VEHICLE, imported = true), ActivityEvent(at(14), ActivityKind.STILL, imported = true))
+    assertEquals(asMove, StayDetector.traces(points, activities = covered).map { it::class })
+
+    // 区間が 12:00 で終わっていれば、その先は覆っていない
+    val ended = listOf(ActivityEvent(at(10), ActivityKind.IN_VEHICLE, imported = true), ActivityEvent(at(12), ActivityKind.STILL, imported = true))
+    assertEquals(asGap, StayDetector.traces(points, activities = ended).map { it::class })
+  }
 }

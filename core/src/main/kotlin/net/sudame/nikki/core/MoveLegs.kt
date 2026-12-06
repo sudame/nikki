@@ -86,7 +86,7 @@ object MoveLegs {
   private const val GAP_MS = 2 * 60_000L
 
   /** 歩きか走りの動き。知らせのない時間もこちらに数える。 */
-  private fun onFoot(kind: ActivityKind?): Boolean = kind == null || kind == ActivityKind.WALKING || kind == ActivityKind.RUNNING
+  private fun onFoot(kind: ActivityKind?): Boolean = kind == null || kind == ActivityKind.MOVING || kind == ActivityKind.WALKING || kind == ActivityKind.RUNNING
 
   /**
    * [before] の動きから [after] の動きへ変わる時刻 [timeMs] の位置。

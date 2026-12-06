@@ -102,6 +102,7 @@ object GoogleTimeline {
     val points = mutableListOf<LocationPoint>()
     val activities = mutableListOf<ActivityEvent>()
     val visits = mutableListOf<ImportedVisit>()
+    val ends = mutableListOf<Long>()
     for (segment in segments) {
       when (segment) {
         is TimelineSegment.Visit -> {
@@ -111,14 +112,16 @@ object GoogleTimeline {
             t += VISIT_STEP_MS
           }
           points += LocationPoint(segment.endMs, segment.latitude, segment.longitude, VISIT_ACCURACY_M)
-          activities += ActivityEvent(segment.startMs, ActivityKind.STILL)
+          activities += ActivityEvent(segment.startMs, ActivityKind.STILL, imported = true)
           segment.placeId?.let { visits += ImportedVisit(segment.startMs, segment.endMs, segment.latitude, segment.longitude, it) }
         }
 
         is TimelineSegment.Activity -> {
           points += LocationPoint(segment.startMs, segment.start.first, segment.start.second, PATH_ACCURACY_M)
           points += LocationPoint(segment.endMs, segment.end.first, segment.end.second, PATH_ACCURACY_M)
-          activityKind(segment.type)?.let { activities += ActivityEvent(segment.startMs, it) }
+          // 手段が書いていなくても、動いていたことは分かる
+          activities += ActivityEvent(segment.startMs, activityKind(segment.type) ?: ActivityKind.MOVING, imported = true)
+          ends += segment.endMs
         }
 
         is TimelineSegment.Path -> {
@@ -126,9 +129,13 @@ object GoogleTimeline {
         }
       }
     }
+    // 移動の区間の終わりに次の区間が始まっていなければ、そこで移動が終わったと知らせる（止まっていた知らせにする）。
+    // 区間の終わりから先の、Google も分からなかった空きを、移動の知らせが覆ってしまわないためである
+    val starts = activities.map { it.timeMs }.toSet()
+    val closed = activities + ends.filter { it !in starts }.map { ActivityEvent(it, ActivityKind.STILL, imported = true) }
     return ImportedRecords(
       points = points.filter { it.timeMs < beforeMs }.distinctBy { it.timeMs to (it.latitude to it.longitude) },
-      activities = activities.filter { it.timeMs < beforeMs },
+      activities = closed.filter { it.timeMs < beforeMs }.sortedBy { it.timeMs },
       visits = visits.filter { it.startMs < beforeMs },
     )
   }

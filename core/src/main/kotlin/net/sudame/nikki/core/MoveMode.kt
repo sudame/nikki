@@ -66,7 +66,7 @@ object MoveModes {
     steps: Long,
   ): MoveMode =
     when (kind) {
-      null, ActivityKind.STILL -> {
+      null, ActivityKind.STILL, ActivityKind.MOVING -> {
         fromSpeed(distanceM, durationMs, steps)
       }
 

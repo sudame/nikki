@@ -38,6 +38,8 @@ class RepositoryTest {
     repository.addActivity(ActivityEvent(600, ActivityKind.IN_VEHICLE))
 
     assertEquals(listOf(ActivityKind.WALKING, ActivityKind.IN_VEHICLE), repository.activities(300, 1000).map { it.kind })
+    // 自分で記録した知らせは、取り込んだものとして扱わない
+    assertTrue(repository.activities(0, 1000).none { it.imported })
   }
 
   @Test
