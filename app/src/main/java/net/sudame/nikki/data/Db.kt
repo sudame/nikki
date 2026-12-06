@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class Db(
   context: Context,
   name: String? = "nikki.db",
-) : SQLiteOpenHelper(context, name, null, 7) {
+) : SQLiteOpenHelper(context, name, null, 8) {
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -77,6 +77,24 @@ class Db(
     )
     createImportedVisit(db)
     createPlaceRef(db)
+    createSleepSegment(db)
+  }
+
+  /**
+   * Sleep API が知らせた眠りの区間。登録した後の分しか届かないので、届いたものをすべて残す。
+   * `status` は `SleepStatus` の名前で、成功以外も残す（使うのは成功だけ）。同じ区間がまた届いたら上書きする。
+   */
+  private fun createSleepSegment(db: SQLiteDatabase) {
+    db.execSQL(
+      """
+      CREATE TABLE sleep_segment (
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        PRIMARY KEY (start_ms, end_ms)
+      )
+      """,
+    )
   }
 
   /**
@@ -137,6 +155,8 @@ class Db(
     if (oldVersion < 7) {
       db.execSQL("DELETE FROM place_ref")
     }
+    // 版 8：Sleep API が知らせた眠りを残す
+    if (oldVersion < 8) createSleepSegment(db)
   }
 }
 

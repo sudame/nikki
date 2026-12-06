@@ -23,6 +23,7 @@ data class SetupActions(
   val activity: () -> Unit,
   val photos: () -> Unit,
   val steps: () -> Unit,
+  val sleep: () -> Unit,
 )
 
 /**
@@ -45,13 +46,16 @@ fun SetupCard(
     Item("位置", "どこにいたかを記録します", setup.location, enabled = true, actions.location)
     Item("位置（常に許可）", "画面を閉じていても記録します。設定で「常に許可」を選んでください", setup.background, setup.location, actions.background)
     Item("通知", "記録中であることを通知欄に出します", setup.notifications, enabled = true, actions.notifications)
-    Item("身体活動", "止まっている間は記録を休み、電池を抑えます", setup.activity, enabled = true, actions.activity)
+    Item("身体活動", "止まっている間は記録を休み、電池を抑えます。眠った時刻も記録します", setup.activity, enabled = true, actions.activity)
     if (setup.photosPartial) {
       Item("写真", "選んだ写真だけを許可しています。押すと選び直せます", granted = false, enabled = true, actions.photos, label = "選び直す")
     } else {
       Item("写真", "撮った写真をタイムラインに並べます", setup.photos, enabled = true, actions.photos)
     }
-    if (setup.stepsAvailable) Item("歩数", "Health Connect の歩数を区間ごとに出します。取り込んだ過去の日の歩数も読みます", setup.steps, enabled = true, actions.steps)
+    if (setup.stepsAvailable) {
+      Item("歩数", "Health Connect の歩数を区間ごとに出します。取り込んだ過去の日の歩数も読みます", setup.steps, enabled = true, actions.steps)
+      Item("睡眠", "Health Connect の睡眠から、就寝と起床の時刻をタイムラインに出します", setup.sleep, enabled = true, actions.sleep)
+    }
   }
 }
 

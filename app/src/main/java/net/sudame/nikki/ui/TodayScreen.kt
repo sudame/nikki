@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -60,6 +60,8 @@ import net.sudame.nikki.core.Format
 import net.sudame.nikki.core.MoveEntry
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
+import net.sudame.nikki.core.Sleep
+import net.sudame.nikki.core.SleepMark
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.nikki
 import net.sudame.nikki.sources.PhotoSource
@@ -113,14 +115,18 @@ fun TodayScreen(
 
     if (timeline != null) {
       val now = System.currentTimeMillis()
-      items(timeline.entries, key = { "${it::class.simpleName}-${it.startMs}" }) { entry ->
+      // 就寝と起床の点は、時刻を含む区間の中に小さく添える
+      val sleep = Sleep.assign(timeline.entries, day.sleep)
+      itemsIndexed(timeline.entries, key = { _, it -> "${it::class.simpleName}-${it.startMs}" }) { index, entry ->
         val ongoing = isToday && entry == timeline.entries.last() && entry is StayEntry && now - entry.endMs < NOW_WINDOW_MS
+        val marks = sleep.placed.getOrElse(index) { emptyList() }
         when (entry) {
-          is StayEntry -> StayRow(entry, day.names[entry.startMs], ongoing, day.date, state.zone) { actions.onEntry(entry) }
-          is MoveEntry -> MoveRow(entry, day.date, state.zone) { actions.onEntry(entry) }
+          is StayEntry -> StayRow(entry, day.names[entry.startMs], ongoing, marks, day.date, state.zone) { actions.onEntry(entry) }
+          is MoveEntry -> MoveRow(entry, marks, day.date, state.zone) { actions.onEntry(entry) }
         }
       }
       if (timeline.entries.isEmpty()) item(key = "empty") { EmptyDay(isToday) }
+      if (sleep.loose.isNotEmpty()) item(key = "sleep") { SleepLine(sleep.loose, day.date, state.zone, Modifier.padding(start = 16.dp)) }
       if (timeline.loosePhotos.isNotEmpty() || timeline.looseNotes.isNotEmpty()) {
         item(key = "loose") { LooseCard(timeline.loosePhotos, timeline.looseNotes) }
       }
@@ -263,6 +269,7 @@ private fun StayRow(
   entry: StayEntry,
   autoName: PlaceName?,
   ongoing: Boolean,
+  sleep: List<SleepMark>,
   date: LocalDate,
   zone: ZoneId,
   onClick: () -> Unit,
@@ -281,6 +288,7 @@ private fun StayRow(
       if (own == null && autoName?.fromGoogle == true) GoogleMapsAttribution()
       val parts = listOfNotNull("〜$end", Format.duration(entry.endMs - entry.startMs), entry.steps.takeIf { it > 0 }?.let(Format::steps))
       Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(top = 2.dp))
+      SleepLine(sleep, date, zone, Modifier.padding(top = 2.dp))
       Extras(entry.photos, entry.notes)
     }
   }
@@ -289,6 +297,7 @@ private fun StayRow(
 @Composable
 private fun MoveRow(
   entry: MoveEntry,
+  sleep: List<SleepMark>,
   date: LocalDate,
   zone: ZoneId,
   onClick: () -> Unit,
@@ -319,9 +328,22 @@ private fun MoveRow(
       entry.rail?.let {
         Text(it.label, fontSize = 14.sp, color = Palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
       }
+      SleepLine(sleep, date, zone, Modifier.padding(top = 4.dp))
       Extras(entry.photos, entry.notes)
     }
   }
+}
+
+/** 就寝と起床の時刻を、控えめな 1 行で出す。点がなければ何も出さない。 */
+@Composable
+private fun SleepLine(
+  marks: List<SleepMark>,
+  date: LocalDate,
+  zone: ZoneId,
+  modifier: Modifier = Modifier,
+) {
+  if (marks.isEmpty()) return
+  Text(Format.sleep(marks, date, zone), fontSize = 12.sp, color = Palette.sub, modifier = modifier)
 }
 
 @Composable

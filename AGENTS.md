@@ -7,8 +7,8 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 
 ## 構成
 
-- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、地名の選び方（`PlaceNames`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、画面に出す書き方（`Format`）を置く。
-- **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・Geocoder の読み取りを受け持ち、判断は `:core` に任せる。
+- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、地名の選び方（`PlaceNames`）、就寝と起床の点（`Sleep`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、画面に出す書き方（`Format`）を置く。
+- **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・Geocoder の読み取り、Sleep API の受け取りを受け持ち、判断は `:core` に任せる。
 
 ## よく使うコマンド
 
@@ -62,6 +62,26 @@ Activity Recognition が止まったと知らせたら 10 分おき、動き出�
 渋滞で止まった車の中などで休むと、動き出しても知らせが来ないためである。
 
 再起動のあとは `BootReceiver` が記録を再開する。裏で位置を取る許可（常に許可）がないと再開できない。
+
+### 睡眠
+
+睡眠は、就寝と起床という 2 つの点としてタイムラインに出す（`:core` の `Sleep` と `SleepMark`）。長さのある区間にはしない。
+点は時刻を含む区間（滞在か移動）の中に小さな 1 行で添える。写真と同じく、区間のすき間に落ちた点はいちばん近い区間に入れ、区間が 1 つもない日は単独の 1 行で出す。
+点なので、4 時の区切りをまたぐ眠りでも切り分けず、就寝はその時刻を含む日に、起床はその時刻を含む日に出す。起床には、その眠りで眠っていた長さを添える。
+
+材料は次の 2 つだけで、位置などから眠りを推定しない。
+
+1. Health Connect の `SleepSessionRecord`（`SleepSource`、許可は READ_SLEEP）。複数のアプリが同じ夜を書くことがあり、集計の API もないので、重なる記録は `Sleep` で 1 つにまとめる。眠りの段階（stages）は使わない
+2. Google Play services の Sleep API（`SleepWatcher` が登録し、`SleepReceiver` が `sleep_segment` の表に保存する）。登録した後の分しか届かないので、届いた区間はすべて残す。成功以外（`MISSING_DATA`・`NOT_DETECTED`）も残すが、時刻があやしいので使わない。SleepClassifyEvent は頼まない
+
+まとめ方の規則：
+
+- 重なる記録と、すき間が 60 分以下の記録は 1 つの眠りにする（`Sleep.JOIN_GAP_MS`）。夜中に少し起きただけの記録を 1 つにするためで、眠っていた長さには重なりもすき間も数えない
+- 30 分に満たない眠りはうたた寝とみなして出さない（`Sleep.MIN_SLEEP_MS`）。昼寝はこれ以上なら出す
+- Sleep API の眠りは、Health Connect の眠りと時刻が重ならないもの（Health Connect に記録のない夜）だけ使う。どちらから来たかは出さない
+- 日の境目でまとめ方が変わらないよう、前後 24 時間の記録も読んでまとめてから、その日の点を選ぶ
+
+Sleep API の登録は、アプリを開いたとき（`MainViewModel.refresh`）、再起動とアプリの更新のあと（`BootReceiver`）にやり直す。身体活動の許可（ACTIVITY_RECOGNITION）だけが要り、位置の許可は要らない。PendingIntent はシステムが中身を書き込むので mutable にする。
 
 ### 地名と地図
 

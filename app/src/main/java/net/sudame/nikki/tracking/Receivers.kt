@@ -34,7 +34,10 @@ class ActivityReceiver : BroadcastReceiver() {
   }
 }
 
-/** 端末の再起動やアプリの更新のあとに記録を再開する。裏で位置を取る許可があるときだけ動く。 */
+/**
+ * 端末の再起動やアプリの更新のあとに記録を再開する。位置の記録は裏で位置を取る許可があるときだけ再開する。
+ * Sleep API の登録も消えるので登録し直す。こちらは位置の許可が要らない。
+ */
 class BootReceiver : BroadcastReceiver() {
   override fun onReceive(
     context: Context,
@@ -42,5 +45,6 @@ class BootReceiver : BroadcastReceiver() {
   ) {
     if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
     if (Tracker.canTrackInBackground(context)) Tracker.start(context)
+    SleepWatcher.register(context)
   }
 }

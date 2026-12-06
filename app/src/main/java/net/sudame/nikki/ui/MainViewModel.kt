@@ -29,12 +29,15 @@ import net.sudame.nikki.core.PlaceCandidates
 import net.sudame.nikki.core.PlaceEdits
 import net.sudame.nikki.core.PlaceNames
 import net.sudame.nikki.core.RankedCandidate
+import net.sudame.nikki.core.Sleep
+import net.sudame.nikki.core.SleepMark
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.Timeline
 import net.sudame.nikki.nikki
 import net.sudame.nikki.sources.ImportResult
 import net.sudame.nikki.sources.PlaceName
+import net.sudame.nikki.tracking.SleepWatcher
 import net.sudame.nikki.tracking.Tracker
 import java.time.Duration
 import java.time.LocalDate
@@ -53,6 +56,7 @@ data class Setup(
   val photosPartial: Boolean = false,
   val stepsAvailable: Boolean = false,
   val steps: Boolean = false,
+  val sleep: Boolean = false,
 ) {
   /** 記録そのものに要る許可。欠けていたら「きょう」の画面で知らせる。ほかの許可は設定の画面で扱う。 */
   val essential: Boolean get() = location && background && notifications
@@ -66,6 +70,8 @@ data class DayState(
   val dayNote: String = "",
   /** 1 日の一言を読み終えたか。読み終わる前に開くと、空の欄で上書きしてしまう。 */
   val dayNoteLoaded: Boolean = false,
+  /** その日の就寝と起床の点。時刻の位置のタイムラインの区間に出す。 */
+  val sleep: List<SleepMark> = emptyList(),
 )
 
 data class MonthState(
@@ -123,6 +129,7 @@ class MainViewModel(
     _state.update { it.copy(today = now) }
     // 画面にいるうちに始める。Health Connect の応答を待つと、その間に裏へ回ることがある
     Tracker.start(app)
+    SleepWatcher.register(app)
     viewModelScope.launch {
       val setup = readSetup()
       _state.update { it.copy(setup = setup) }
@@ -155,6 +162,8 @@ class MainViewModel(
             return@launch
           }
         _state.update { it.copy(day = it.day.copy(timeline = timeline)) }
+        val sleep = withContext(Dispatchers.IO) { readSleep(date) }
+        _state.update { it.copy(day = it.day.copy(sleep = sleep)) }
         nameStays(date, timeline)
       }
   }
@@ -175,6 +184,15 @@ class MainViewModel(
         railways = app.railways,
       )
     return Timeline.build(date, zone, input)
+  }
+
+  /** その日の就寝と起床。眠りを日の境目で切らずにまとめるため、前後の日の記録も読む。 */
+  private suspend fun readSleep(date: LocalDate): List<SleepMark> {
+    val start = DayClock.startOf(date, zone)
+    val end = DayClock.endOf(date, zone)
+    val health = app.sleep.read(start - Sleep.MARGIN_MS, end + Sleep.MARGIN_MS)
+    val device = app.repository.sleepSegments(start - Sleep.MARGIN_MS, end + Sleep.MARGIN_MS)
+    return Sleep.marks(health, device, start, end)
   }
 
   private suspend fun nameStays(
@@ -373,6 +391,7 @@ class MainViewModel(
       photosPartial = app.photos.granted() && !app.photos.fullAccess(),
       stepsAvailable = app.steps.available(),
       steps = app.steps.grantedAll(),
+      sleep = app.sleep.grantedAll(),
     )
   }
 }

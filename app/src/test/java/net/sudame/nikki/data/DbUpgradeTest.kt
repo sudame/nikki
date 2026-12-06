@@ -3,6 +3,8 @@ package net.sudame.nikki.data
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
+import net.sudame.nikki.core.SleepSegment
+import net.sudame.nikki.core.SleepStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -48,6 +50,7 @@ class DbUpgradeTest {
     Db(context, name).writableDatabase.close()
     SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
       db.execSQL("DROP TABLE place_ref")
+      db.execSQL("DROP TABLE sleep_segment")
       db.execSQL("DROP TABLE place")
       db.execSQL(
         "CREATE TABLE place (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, radius REAL NOT NULL)",
@@ -68,5 +71,31 @@ class DbUpgradeTest {
     val home = repository.places().single()
     assertEquals(30.0, home.radiusM, 0.0)
     assertNull(home.placeId)
+  }
+
+  @Test
+  fun `版 7 から上げると、Sleep API の眠りを残す表が足され、同じ区間は新しい判定で上書きする`() {
+    val name = "upgrade7.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("DROP TABLE sleep_segment")
+      db.execSQL("INSERT INTO place_ref VALUES ('1,2', 'x')")
+      db.version = 7
+    }
+
+    val repository = Repository(Db(context, name))
+    // 版 7 までの覚えは消さない
+    assertEquals("x", repository.placeRef("1,2"))
+    assertEquals(0, repository.sleepSegments(0, 10_000).size)
+    repository.addSleepSegment(SleepSegment(1_000, 5_000, SleepStatus.MISSING_DATA))
+    repository.addSleepSegment(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL))
+    repository.addSleepSegment(SleepSegment(8_000, 9_000, SleepStatus.NOT_DETECTED))
+    assertEquals(
+      listOf(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL), SleepSegment(8_000, 9_000, SleepStatus.NOT_DETECTED)),
+      repository.sleepSegments(0, 10_000),
+    )
+    // 範囲に重なる区間だけを返す
+    assertEquals(listOf(SleepSegment(8_000, 9_000, SleepStatus.NOT_DETECTED)), repository.sleepSegments(5_000, 8_500))
   }
 }
