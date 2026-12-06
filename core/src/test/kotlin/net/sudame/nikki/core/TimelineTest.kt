@@ -355,4 +355,22 @@ class TimelineTest {
     assertEquals(listOf(MoveMode.VEHICLE), ride.legs.map { it.mode })
     assertEquals(ride.startMs, ride.legs.single().startMs)
   }
+
+  @Test
+  fun `前の日の窓にある記録なしに接する移動も、4 時で切った端では短い動きを吸い込む`() {
+    val next = DAY.plusDays(1)
+    // 23:00 から記録なし。翌 2:30 に 30km 先で点が戻り、4:01 まで電車、4:01〜4:20 に歩いた
+    val points =
+      still(at(22), at(23)) +
+        (0..91).map { point(at(2, 30, next) + it * MINUTE, northM = 30_000.0 + 400.0 * it) } +
+        (1..18).map { point(at(4, 1, next) + it * MINUTE, northM = 66_400.0 + 70.0 * it) } +
+        still(at(4, 20, next), at(5, 0, next), northM = 66_400.0 + 70.0 * 19)
+    val activities = listOf(ActivityEvent(at(2, 30, next), ActivityKind.IN_TRAIN), ActivityEvent(at(4, 1, next), ActivityKind.WALKING))
+    val yesterday = Timeline.build(DAY, TOKYO, input(points = points, activities = activities))
+    assertTrue(yesterday.traces.any { it is DayGap })
+    val walk = Timeline.build(next, TOKYO, input(points = points, activities = activities)).moves.first()
+
+    // 4:00〜4:01 の 1 分の電車は、4 時の端では記録なしに接していないので徒歩に吸い込む
+    assertEquals(listOf(MoveMode.WALK), walk.legs.map { it.mode })
+  }
 }

@@ -216,9 +216,24 @@ object Timeline {
     val from = max(trace.startMs, startMs)
     val to = min(trace.endMs, endMs)
     return when (trace) {
-      is Stay -> trace.copy(startMs = from, endMs = to)
-      is Move -> trace.copy(startMs = from, endMs = to, path = clipPath(trace.path, from, to))
-      is Gap -> trace.copy(startMs = from, endMs = to)
+      is Stay -> {
+        trace.copy(startMs = from, endMs = to)
+      }
+
+      // 4 時の窓の端で切った側は、記録なしに接していない
+      is Move -> {
+        trace.copy(
+          startMs = from,
+          endMs = to,
+          path = clipPath(trace.path, from, to),
+          afterGap = trace.afterGap && from == trace.startMs,
+          beforeGap = trace.beforeGap && to == trace.endMs,
+        )
+      }
+
+      is Gap -> {
+        trace.copy(startMs = from, endMs = to)
+      }
     }
   }
 

@@ -85,6 +85,12 @@ object MoveLegs {
    */
   private const val GAP_MS = 2 * 60_000L
 
+  /**
+   * 点の間がこれ以下の区切りでは、速さの中央値が 1 つか 2 つの間の速さそのものになり、ほかの間で進んだ道のりを見落とす。
+   * 3 つ以上あれば、知らせの遅れで端に混じった乗り物の 1〜2 分は中央値に効かない。
+   */
+  private const val MAX_SPARSE_INTERVALS = 2
+
   /** 歩きか走りの動き。知らせのない時間もこちらに数える。 */
   private fun onFoot(kind: ActivityKind?): Boolean = kind == null || kind == ActivityKind.MOVING || kind == ActivityKind.WALKING || kind == ActivityKind.RUNNING
 
@@ -191,10 +197,12 @@ object MoveLegs {
     val count = Steps.between(steps, from.timeMs, to.timeMs)
     val distanceM = Geo.pathLengthM(path)
     val durationMs = to.timeMs - from.timeMs
-    // 記録なしに接する移動は、記録なしの手前や後ろで切られて区切りが短く、点もまばらになりやすい。
-    // 中央値だけでは見落とすので、道のりと時間の平均が速すぎても、歩きや走りにしない
+    // 記録なしに接する端の区切りは、記録なしで切られて短く、点もまばらになりやすい。点の間が少なく中央値が意味を持たなければ、
+    // 道のりと時間の平均が速すぎても、歩きや走りにしない。点の多い区切りや真ん中の区切りは、知らせの遅れで混じった乗り物の分に引きずられないよう中央値で見る
+    val atGap = (move.afterGap && from.timeMs == move.startMs) || (move.beforeGap && to.timeMs == move.endMs)
+    val sparse = path.zipWithNext().count { (a, b) -> b.timeMs > a.timeMs } <= MAX_SPARSE_INTERVALS
     val speed =
-      if (move.afterGap || move.beforeGap) max(typicalSpeed(path), if (durationMs > 0) distanceM / (durationMs / 1000.0) else 0.0) else typicalSpeed(path)
+      if (atGap && sparse && durationMs > 0) max(typicalSpeed(path), distanceM / (durationMs / 1000.0)) else typicalSpeed(path)
     val mode = MoveModes.of(kind, distanceM, durationMs, speed, count)
     return Leg(from.timeMs, to.timeMs, mode, path, count)
   }
