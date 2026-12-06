@@ -68,5 +68,12 @@ class DemoReceiver : BroadcastReceiver() {
     stay(at(12, 15), at(13, 10), cafe)
     repository.saveNote(null, at(12, 15), "窓際の席が空いていた。ナポリタンがおいしい")
     repository.saveDayNote(DayClock.dateOf(System.currentTimeMillis(), zone), "よく歩いた日。")
+
+    // 1 年前の同じ日に、自宅と駅にいた記録。きょうの喫茶店だけが「はじめて」になり、日の下に「1年前」が出る
+    val yearAgo = DayClock.startOf(DayClock.dateOf(start, zone).minusYears(1), zone)
+    val offset = start - yearAgo
+    stay(at(7) - offset, at(9) - offset, home)
+    move(at(9) - offset, at(9, 30) - offset, home, station)
+    stay(at(9, 30) - offset, at(11) - offset, station)
   }
 }

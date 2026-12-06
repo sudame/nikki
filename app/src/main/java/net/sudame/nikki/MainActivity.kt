@@ -179,6 +179,8 @@ private fun App(
               onEntry = { openEntry = it },
               onDayNote = { editingDayNote = true },
               onToggleEvents = viewModel::toggleEvents,
+              onDate = { viewModel.selectDate(it) },
+              onYearsAgoShown = { viewModel.nameYearsAgo(it) },
               setup = setupActions,
             ),
           )
