@@ -157,6 +157,8 @@ class MainViewModel(
             throw e
           } catch (e: Exception) {
             Log.w(TAG, "タイムラインを組み立てられなかった", e)
+            // 前に読んだ予定を残すと、カレンダーで消した予定が出続ける
+            _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = DayEvents())) }
             return@launch
           }
         _state.update { it.copy(day = it.day.copy(timeline = timeline)) }
