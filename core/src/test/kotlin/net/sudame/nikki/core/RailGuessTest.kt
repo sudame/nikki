@@ -114,6 +114,10 @@ class RailGuessTest {
         val rival2 = line("相二線", listOf(-104000.0 to 100.0, -104000.0 to 2800.0, -104845.0 to 2800.0))
         station("相二B", rival2, -104000.0, 100.0)
         station("相二C", rival2, -104845.0, 2800.0)
+        // 乗り換えた駅から先だけが鉄道データにある路線。乗り換える前の路線はない
+        val after = line("後半線", straightLine(-115000.0 to 0.0, -115000.0 to 3000.0))
+        station("後T", after, -115000.0, 0.0)
+        station("後D", after, -115000.0, 3000.0)
         // 降りた駅の 300m 先に隣の駅がある路線
         val single = line("単線", straightLine(-65000.0 to 0.0, -65000.0 to 4000.0))
         station("単A", single, -65000.0, 0.0)
@@ -395,6 +399,17 @@ class RailGuessTest {
     val glitch = point(at(9), SHORT_NORTH_M, 1500.0)
     val move = shortHop(0.0, 3000.0, seconds = 180).let { m -> m.copy(path = (m.path + glitch).sortedBy { it.timeMs }) }
     assertNull(route(move, MoveMode.VEHICLE, at(9), at(9, 3)))
+  }
+
+  @Test
+  fun `乗り物の区切りの途中で取れた乗り換えの駅の前の点を、乗る前の点にしない`() {
+    // 8:40 に家のそばで乗り物の区切りが始まり、3km 先の後T の前で 8:49 に点が取れ、後半線で後D まで乗った。
+    // 8:40 には、家の点と同じ時刻に後T の前の点も入っていた
+    val path =
+      listOf(point(at(8, 40), -115000.0, -3000.0), point(at(8, 40), -115000.0, 0.0), point(at(8, 49), -115000.0, 0.0)) +
+        (0..3).map { point(at(8, 53) + it * MINUTE, -115000.0 - it * 80.0, 3000.0) }
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    assertNull(route(move, MoveMode.VEHICLE, at(8, 40), at(8, 53)))
   }
 
   @Test

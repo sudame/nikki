@@ -143,6 +143,12 @@ object RailGuess {
   private const val CONFLICT_MS = 5_000L
   private const val CONFLICT_M = 500.0
 
+  /**
+   * 短い乗車で、乗り物の区切りの点を順にたどった道のりが、線路の道のりのこの倍を超えたら、その線路では区切りの移動を説明できないとみなす。
+   * 駅で待つ間の位置のぶれや、区切りの端に混じる歩きの分を見込んでも、同じ線路を進んだならこれほど長くはならない。
+   */
+  private const val HOP_PATH_RATIO = 1.3
+
   /** 短い乗車で比べる相手にする駅の、乗り降りした点からの距離の上限。 */
   private const val RIVAL_MAX_M = 300.0
 
@@ -391,6 +397,11 @@ object RailGuess {
         points.any { abs(it.timeMs - end.timeMs) <= CONFLICT_MS && Geo.distanceM(it, end) > CONFLICT_M }
       }
       if (conflicting(left) || conflicting(arrived)) return null
+      // 乗り物の区切りの始まりから乗る前の点まで、降りた後の点から区切りの終わりまでの点は、どれも駅の前になければならない。
+      // 区切りの途中で乗り換えの駅の前を通った点を乗る前の点にすると、乗り換える前の路線が抜ける
+      if (points.any { it.timeMs >= rideStart && it.timeMs < left.timeMs && !fronts(it, origin) }) return null
+      if (points.any { it.timeMs > arrived.timeMs && it.timeMs <= rideEnd && !fronts(it, destination) }) return null
+      if (Geo.pathLengthM(points.filter { it.timeMs in rideStart..rideEnd }) > HOP_PATH_RATIO * track.lengthM) return null
       val between = all.filter { it.timeMs > left.timeMs && it.timeMs < arrived.timeMs }
       val near = { p: LocationPoint, stations: List<RailStation> ->
         stations.any { Geo.distanceM(p.latitude, p.longitude, it.latitude, it.longitude) <= NEAR_STATION_M }
