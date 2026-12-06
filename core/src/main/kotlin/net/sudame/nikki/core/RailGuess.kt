@@ -128,6 +128,13 @@ object RailGuess {
    */
   private const val TRANSFER_MIN_MS = 2 * 60_000L
 
+  /**
+   * 短い乗車で、ほかの乗り継ぎの駅が、本物の候補の駅よりこれだけ遠くても、乗り降りした点からはどちらとも決められないとみなす。
+   * 鉄道データの駅はホームの中ほどの 1 点で、ホームは 100〜200m あり、市街地の位置の誤差も数十 m ある。
+   * 決まった距離で切ると、点が 2 つの駅の中ほどにあるとき、境目のわずかな差で片方だけが残る。
+   */
+  private const val RIVAL_SLACK_M = 100.0
+
   private const val SHINKANSEN = "新幹線"
 
   /** 乗り換え 2 回の候補を調べる上限。これを超えたら絞れないとみなす。 */
@@ -372,7 +379,7 @@ object RailGuess {
           if (p.accuracyM <= FIT_ACCURACY_M) distanceToTrack(p, track) <= VEHICLE_MAX_FIT_M else near(p, stops)
       }
       if (!between.all(onRoute)) return null
-      return HopSpan(left, arrived).takeIf { track.lengthM / (it.ms / 1000.0) in HOP_MIN_SPEED..HOP_MAX_SPEED }
+      return HopSpan(left, arrived, origin, destination).takeIf { track.lengthM / (it.ms / 1000.0) in HOP_MIN_SPEED..HOP_MAX_SPEED }
     }
 
     /** [p] が [station] の前にあり、[station] の路線の駅のうち [station] がいちばん近いか。 */
@@ -391,18 +398,26 @@ object RailGuess {
   private class HopSpan(
     val left: LocationPoint,
     val arrived: LocationPoint,
+    private val origin: RailStation,
+    private val destination: RailStation,
   ) {
     val ms: Long get() = arrived.timeMs - left.timeMs
 
     /**
-     * [c] を、この乗車の比べる相手にするか。本物の候補と同じく、乗った駅が [left] の前に、降りた駅が [arrived] の前にあり、
-     * 線路を在来線の上限の速さで走り、乗り換えに最低の時間をかけても、この時間のうちに乗り切れるものだけを相手にする。
+     * [c] を、この乗車の比べる相手にするか。乗った駅も降りた駅も、乗り降りした点から見て本物の候補の駅とどちらとも決められず
+     * （本物の候補の駅より [RIVAL_SLACK_M] を超えて遠くはない）、線路を在来線の上限の速さで走り、乗り換えに最低の時間をかけても、
+     * この時間のうちに乗り切れるものだけを相手にする。本物の駅がすぐ前にあり、相手の駅がずっと先にあるときは数えない。
      * 速さの下限や線路との合い方では絞らない
      */
     fun rivals(c: Scored): Boolean =
-      Geo.distanceM(left.latitude, left.longitude, c.origin.latitude, c.origin.longitude) <= HOP_STATION_M &&
-        Geo.distanceM(arrived.latitude, arrived.longitude, c.destination.latitude, c.destination.longitude) <= HOP_STATION_M &&
+      distance(left, c.origin) <= distance(left, origin) + RIVAL_SLACK_M &&
+        distance(arrived, c.destination) <= distance(arrived, destination) + RIVAL_SLACK_M &&
         c.lengthM / HOP_MAX_SPEED * 1000 + TRANSFER_MIN_MS * c.transfers <= ms
+
+    private fun distance(
+      p: LocationPoint,
+      s: RailStation,
+    ): Double = Geo.distanceM(p.latitude, p.longitude, s.latitude, s.longitude)
   }
 
   /** 線路を引いて点を当てた候補。[fit] は点と線路の離れ具合の平均で、当てる点がなければ null。 */

@@ -171,6 +171,71 @@ class RailDataTest {
     assertNull(RailGuess.guess(move, at(9, 1), at(9) + 169_000L, MoveMode.VEHICLE, network))
   }
 
+  /** [from] の駅から [toward] の駅の方へ [m] だけ進んだ所。負なら逆の方へ進む。 */
+  private fun shifted(
+    from: RailStation,
+    toward: RailStation,
+    m: Double,
+  ): (Long) -> LocationPoint {
+    val r = m / Geo.distanceM(from.latitude, from.longitude, toward.latitude, toward.longitude)
+    return { t -> LocationPoint(t, from.latitude + (toward.latitude - from.latitude) * r, from.longitude + (toward.longitude - from.longitude) * r, 15f) }
+  }
+
+  /** [boarded] の所で 5 分待って 9:00 に出て、90 秒後に [alighted] の所で点が取れ、そこにとどまった移動を推測する。 */
+  private fun hopBetween(
+    boarded: (Long) -> LocationPoint,
+    alighted: (Long) -> LocationPoint,
+  ): RailRoute? {
+    val arrived = at(9) + 90_000L
+    val path = (55..59).map { boarded(at(8, it)) } + boarded(at(9)) + (0..3).map { alighted(arrived + it * MINUTE) }
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    return RailGuess.guess(move, at(9), arrived, MoveMode.VEHICLE, network)
+  }
+
+  @Test
+  fun `降りた点が三田線と千代田線の日比谷の中ほどにある短い乗車には付けない`() {
+    // 三田線と千代田線の大手町から日比谷。降りた点は三田線の日比谷から 149m、千代田線の日比谷から 172m
+    assertNull(
+      hopBetween(
+        shifted(station("大手町", "三田線"), station("大手町", "千代田線"), 144.0),
+        shifted(station("日比谷", "三田線"), station("日比谷", "千代田線"), 149.0),
+      ),
+    )
+  }
+
+  @Test
+  fun `乗った点が銀座線と半蔵門線の表参道の中ほどにある短い乗車には付けない`() {
+    // 銀座線と半蔵門線の表参道から渋谷。乗った点は銀座線の表参道から 149m、半蔵門線の表参道から 160m ほど
+    assertNull(
+      hopBetween(
+        shifted(station("表参道", "銀座線"), station("表参道", "半蔵門線"), -149.0),
+        shifted(station("渋谷", "銀座線"), station("渋谷", "半蔵門線"), 149.0),
+      ),
+    )
+  }
+
+  @Test
+  fun `降りた点が中央線と大江戸線の新宿の中ほどにある短い乗車には付けない`() {
+    // 中央線と大江戸線の代々木から新宿。降りた点は中央線の新宿から 148m、大江戸線の新宿から 151m
+    assertNull(
+      hopBetween(
+        shifted(station("代々木", "中央線"), station("代々木", "大江戸線"), 62.0),
+        shifted(station("新宿", "中央線"), station("新宿", "大江戸線"), 148.0),
+      ),
+    )
+  }
+
+  @Test
+  fun `降りた点が阪神本線と JR の元町の中ほどにある短い乗車には付けない`() {
+    // 阪神本線と JR の三宮から元町。降りた点は阪神本線の元町から 100m、JR の元町から 186m
+    assertNull(
+      hopBetween(
+        shifted(station("神戸三宮", "阪神本線"), station("三ノ宮", "東海道線"), 100.0),
+        shifted(station("元町", "阪神本線"), station("元町", "東海道線"), -100.0),
+      ),
+    )
+  }
+
   @Test
   fun `山手線のように JR の線名の境目をまたぐ乗車には付けない`() {
     // 新橋から秋葉原は、N02 では東海道線と東北線に分かれていて、山手線の駅がない

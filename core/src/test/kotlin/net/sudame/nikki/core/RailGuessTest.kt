@@ -66,12 +66,12 @@ class RailGuessTest {
         val alt = line("別短線", straightLine(-45000.0 to 0.0, -45000.0 to 3000.0))
         station("別A", alt, -45000.0, 0.0)
         station("別C", alt, -45000.0, 3000.0)
-        val up = line("上り線", straightLine(-44900.0 to 0.0, -44000.0 to 0.0))
-        station("上A", up, -44900.0, 0.0)
+        val up = line("上り線", straightLine(-44940.0 to 0.0, -44000.0 to 0.0))
+        station("上A", up, -44940.0, 0.0)
         station("上B", up, -44000.0, 0.0)
-        val across = line("横線", listOf(-44000.0 to 100.0, -44000.0 to 3000.0, -44900.0 to 3000.0))
+        val across = line("横線", listOf(-44000.0 to 100.0, -44000.0 to 3000.0, -44940.0 to 3000.0))
         station("横A", across, -44000.0, 100.0)
-        station("横B", across, -44900.0, 3000.0)
+        station("横B", across, -44940.0, 3000.0)
         // 本線と、その出発の駅のそばにある別の会社の駅から、乗り換えて到着の駅のそばへ大回りで着く 2 つの路線
         val main = line("本線", straightLine(-55000.0 to 0.0, -55000.0 to 3000.0))
         station("本A", main, -55000.0, 0.0)
@@ -97,6 +97,13 @@ class RailGuessTest {
         station("回始", tram, -85000.0, 0.0)
         station("回手", tram, -85000.0, 1800.0)
         station("回終", tram, -85000.0, 2050.0)
+        // 320m 離れて並ぶ 2 つの路線。乗り降りした点が両方の駅の中ほどにあると、どちらとも決められない
+        val near = line("真線", straightLine(-95000.0 to 0.0, -95000.0 to 2000.0))
+        station("真A", near, -95000.0, 0.0)
+        station("真C", near, -95000.0, 2000.0)
+        val far = line("偽線", straightLine(-94680.0 to 0.0, -94680.0 to 2000.0))
+        station("偽A", far, -94680.0, 0.0)
+        station("偽C", far, -94680.0, 2000.0)
         // 降りた駅の 300m 先に隣の駅がある路線
         val single = line("単線", straightLine(-65000.0 to 0.0, -65000.0 to 4000.0))
         station("単A", single, -65000.0, 0.0)
@@ -321,6 +328,12 @@ class RailGuessTest {
     val path = wait + walk
     val move = Move(path.first().timeMs, path.last().timeMs, path)
     assertNull(route(move, MoveMode.VEHICLE, at(9), at(9, 2)))
+  }
+
+  @Test
+  fun `乗り降りした点が 2 つの路線の駅の中ほどにあれば、短い移動には当てない`() {
+    // 点は真線の駅から 149m、偽線の駅から 171m。駅を探す 150m の境目で片方だけが残るが、どちらとも決められない
+    assertNull(route(shortHop(0.0, 2000.0, seconds = 150, northM = -95000.0 + 149.0), MoveMode.VEHICLE, at(9, 1), at(9, 2) + 30_000L))
   }
 
   @Test
