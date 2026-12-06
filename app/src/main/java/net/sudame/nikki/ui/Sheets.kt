@@ -194,15 +194,20 @@ private fun StayMap(
   longitude: Double,
   picked: PlaceCandidate?,
 ) {
+  val shape =
+    Modifier
+      .fillMaxWidth()
+      .height(180.dp)
+      .clip(RoundedCornerShape(16.dp))
+  LocalMapStandIn.current?.let {
+    it(shape)
+    return
+  }
   if (!BuildConfig.HAS_MAPS_KEY) return
   val center = LatLng(latitude, longitude)
   val camera = rememberCameraPositionState { position = CameraPosition.fromLatLngZoom(center, MAP_ZOOM) }
   GoogleMap(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .height(180.dp)
-        .clip(RoundedCornerShape(16.dp)),
+    modifier = shape,
     cameraPositionState = camera,
     googleMapOptionsFactory = { GoogleMapOptions().liteMode(true) },
     uiSettings = MapUiSettings(mapToolbarEnabled = false, zoomControlsEnabled = false),
