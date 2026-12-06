@@ -272,4 +272,36 @@ class MoveLegsTest {
     assertEquals(inDay, legs.sumOf { it.distanceM }, 1.0)
     assertTrue(legs.zipWithNext().all { (a, b) -> a.path.last() == b.path.first() })
   }
+
+  @Test
+  fun `記録なしで切り取った徒歩の区切りは、平均の速さが時速 8km を超えたら徒歩にしない`() {
+    // 歩きの知らせのまま 40 分。切り取る前は遅い間が長く、中央値では徒歩に収まる
+    val points =
+      listOf(
+        point(at(8)),
+        point(at(8, 1), northM = 1200.0),
+        point(at(8, 5), northM = 1400.0),
+        point(at(8, 8), northM = 1600.0),
+        point(at(8, 40), northM = 1800.0),
+      )
+    val leg = split(Move(at(8), at(8, 40), points), listOf(event(0, ActivityKind.WALKING))).single()
+    assertEquals(MoveMode.WALK, leg.mode)
+
+    // 頭の 8 分だけに切り取ると、8 分で 1.6km（時速 12km）になる
+    val head = MoveLegs.clip(leg, at(8), at(8, 8))!!
+    assertEquals(MoveMode.VEHICLE, head.mode)
+    assertEquals(1600.0, head.distanceM, 5.0)
+    // 尻の 32 分は時速 0.4km で、徒歩のまま
+    assertEquals(MoveMode.WALK, MoveLegs.clip(leg, at(8, 8), at(8, 40))!!.mode)
+    // 重ならなければ null、全体なら同じ区切り
+    assertEquals(null, MoveLegs.clip(leg, at(9), at(10)))
+    assertEquals(leg, MoveLegs.clip(leg, at(7), at(9)))
+  }
+
+  @Test
+  fun `点の多い徒歩の区切りは、端に乗り物で進んだ分が混じっても徒歩のまま`() {
+    // 徒歩 10 分（1 分に 70m）のあと、知らせの遅れで 1 分だけ乗り物で 800m 進んだ分が混じる
+    val legs = split(trip(10 to 70.0, 1 to 800.0), listOf(event(0, ActivityKind.WALKING)))
+    assertEquals(listOf(MoveMode.WALK), legs.map { it.mode })
+  }
 }

@@ -258,4 +258,34 @@ class TimelineTest {
     assertEquals(before, Timeline.firstPoint(Move(at(9), at(11), listOf(before, after))))
     assertEquals(after, Timeline.lastPoint(Stay(at(9), at(11), 0.0, 0.0, listOf(before, after))))
   }
+
+  @Test
+  fun `記録なしで切られた移動の区切りは、切られる前の移動全体で決めて切り取る`() {
+    val railways =
+      RailFixture()
+        .apply {
+          val line = line("見本線", straightLine(0.0 to 0.0, 5000.0 to 0.0))
+          station("南", line, 0.0, 0.0)
+          station("北", line, 5000.0, 0.0)
+        }.build()
+    // 南へ歩き始めて点が途切れ、2 時間ほど後に南の駅の手前に現れ、すぐ電車に乗った
+    val points =
+      still(at(6), at(7), northM = -3000.0) +
+        walk(at(7), at(7, 10), -3000.0, -2600.0) +
+        listOf(point(at(8, 58), northM = -60.0), point(at(8, 59), northM = 0.0), point(at(9), northM = 0.0)) +
+        walk(at(9), at(9, 10), 0.0, 5000.0) +
+        still(at(9, 10), at(10), northM = 5000.0)
+    val activities =
+      listOf(ActivityEvent(at(7), ActivityKind.WALKING), ActivityEvent(at(9), ActivityKind.IN_VEHICLE), ActivityEvent(at(9, 10), ActivityKind.STILL))
+    val timeline = Timeline.build(DAY, TOKYO, input(points = points, activities = activities).copy(railways = railways))
+
+    assertTrue(timeline.traces.any { it is DayGap })
+    val ride = timeline.moves.last()
+    // 切られた移動の頭の 2 分の歩きは、切られる前の長い徒歩の区切りの続きで、乗り物の区切りに吸い込まれない
+    assertEquals(listOf(MoveMode.WALK, MoveMode.TRAIN), ride.legs.map { it.mode })
+    assertEquals(at(8, 58), ride.legs[0].startMs)
+    assertEquals(ride.startMs, ride.legs.first().startMs)
+    assertEquals(ride.endMs, ride.legs.last().endMs)
+    assertEquals(listOf("見本線"), ride.rail?.lines)
+  }
 }

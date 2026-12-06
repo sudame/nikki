@@ -173,6 +173,31 @@ object MoveLegs {
     return list
   }
 
+  /**
+   * 区切り [leg] を [fromMs] から [toMs] までに切り取る。重ならなければ null。記録なしで切られた移動に、切られる前の区切りを当てるのに使う。
+   * 切り取った徒歩の区切りは、点がまばらになって速すぎることがある。道のりと時間から出す平均の速さが時速 8km を超えれば、徒歩にしない。
+   * 切り取る前の長い区切りでは、遅い点の間が多くて速さの中央値が徒歩に収まっていても、切り取った短い区切りには当てはまらないためである。
+   */
+  fun clip(
+    leg: Leg,
+    fromMs: Long,
+    toMs: Long,
+  ): Leg? {
+    val start = max(leg.startMs, fromMs)
+    val end = min(leg.endMs, toMs)
+    if (end <= start) return null
+    if (start == leg.startMs && end == leg.endMs) return leg
+    val path = pathBetween(leg.path, positionAt(leg.path, start), positionAt(leg.path, end))
+    val distanceM = Geo.pathLengthM(path)
+    val mode =
+      if (leg.mode == MoveMode.WALK) {
+        MoveModes.of(ActivityKind.WALKING, distanceM, end - start, max(typicalSpeed(path), distanceM / ((end - start) / 1000.0)), leg.steps)
+      } else {
+        leg.mode
+      }
+    return leg.copy(startMs = start, endMs = end, mode = mode, path = path)
+  }
+
   /** [from] の位置から [to] の位置までの区切り。手段は [kind] と速さから決める。 */
   private fun leg(
     move: Move,

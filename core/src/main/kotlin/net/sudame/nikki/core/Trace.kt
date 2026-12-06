@@ -19,11 +19,16 @@ data class Stay(
   val points: List<LocationPoint>,
 ) : Trace
 
-/** 動いていた足どり。[path] は前後の足どりの端の点も含めた経路。 */
+/**
+ * 動いていた足どり。[path] は前後の足どりの端の点も含めた経路。
+ * [context] は、記録なしで切られる前の、滞在と滞在の間の経路の全体。切られていなければ [path] と同じ。
+ * 手段の区切りと路線の推測は、切られる前の全体で決める（`Timeline`）。切られた移動の頭や尻だけでは、乗る前の点や続いていた動きが見えないためである。
+ */
 data class Move(
   override val startMs: Long,
   override val endMs: Long,
   val path: List<LocationPoint>,
+  val context: List<LocationPoint> = path,
 ) : Trace {
   val distanceM: Double get() = Geo.pathLengthM(path)
 }
@@ -236,15 +241,19 @@ object StayDetector {
       val a = path[i - 1]
       val b = path[i]
       if (!lost(a, b, rules, activities)) continue
-      traces += moveOf(path.subList(from, i))
+      traces += moveOf(path.subList(from, i), path)
       traces += Gap(a.timeMs, b.timeMs, a, b)
       from = i
     }
-    traces += moveOf(path.subList(from, path.size))
+    traces += moveOf(path.subList(from, path.size), path)
     return traces.filterNot { it is Move && it.endMs <= it.startMs }
   }
 
-  private fun moveOf(path: List<LocationPoint>): Move = Move(path.first().timeMs, path.last().timeMs, path)
+  /** [path] の移動。[context] の一部だけなら、[context] を切られる前の全体として持つ。全部なら同じものにする（`Timeline` はこれで見分ける）。 */
+  private fun moveOf(
+    path: List<LocationPoint>,
+    context: List<LocationPoint>,
+  ): Move = Move(path.first().timeMs, path.last().timeMs, path, if (path.size == context.size) path else context)
 
   /**
    * 2 つの点の間で記録が抜けていたか。長く空き、動いていた証拠もなく、乗り物で動き続けていたとみなせるほど速く離れてもいなければ、抜けていたとする。
