@@ -1,0 +1,347 @@
+package net.sudame.nikki.core
+
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+/** 推測した電車の乗り継ぎ。[lines] は乗った順の路線名。 */
+data class RailRoute(
+  val lines: List<String>,
+) {
+  val label: String get() = lines.joinToString(" → ")
+}
+
+/**
+ * 電車での移動に、乗った路線を推測する。
+ * 乗る前と降りた後の点の近くの駅を出発と到着の候補にし、2 つをつなぐ路線の乗り継ぎを探す。
+ * 乗り継ぎの候補が複数あれば、移動中に記録した点に近い線路を選ぶ。
+ * 地下鉄では点がほぼ取れないので、点がなければ乗り換えの少ない、遠回りでない乗り継ぎを選ぶ。
+ * 間違った路線名を出すより出さない方がよいので、候補が絞れなければ null を返す。
+ */
+object RailGuess {
+  /** 乗る前と降りた後の点から、これより近い駅を候補にする。 */
+  private const val STATION_M = 200.0
+
+  /** 駅を探すのに使う点の精度。 */
+  private const val ANCHOR_ACCURACY_M = 150f
+
+  /** 線路との近さを測るのに使う点の精度。地下では精度の悪い点しか取れない。 */
+  private const val FIT_ACCURACY_M = 100f
+
+  /** 乗る前と降りた後とみなす時間。動きの知らせは実際より遅れて届く。 */
+  private const val BEFORE_RIDE_MS = 3 * 60_000L
+  private const val AFTER_RIDE_MS = 2 * 60_000L
+
+  /** 乗る前の時間に点がないとき、これだけさかのぼって直前の点を探す。止まっている間は 10 分おきにしか点を取らない。 */
+  private const val LOOKBACK_MS = 15 * 60_000L
+
+  /** 出発と到着の駅からこれより近い点は、駅の構内を歩いた点とみなし、線路との近さに数えない。 */
+  private const val NEAR_STATION_M = 300.0
+
+  /** 点と線路の離れ具合をこれより大きく数えない。1 点の外れ値で決まらないようにする。 */
+  private const val FIT_CAP_M = 3000.0
+
+  /** 点と線路の離れ具合の平均がこれより大きければ、電車ではないか、データにない線路とみなす。 */
+  private const val MAX_FIT_M = 250.0
+
+  /** 電車と分かっていない（乗り物としか分からない）ときは、車やバスと見分けるため厳しくする。 */
+  private const val VEHICLE_MAX_FIT_M = 100.0
+
+  /** 乗り換え 1 回を、点と線路の離れ具合のいくらに当てるか。 */
+  private const val TRANSFER_PENALTY_M = 150.0
+
+  /** 線路の道のりのうち、駅と駅の直線より長い分の重み。 */
+  private const val DETOUR_WEIGHT = 0.05
+
+  /** 線路の道のりが、駅と駅の直線のこの倍と [DETOUR_SLACK_M] の和を超えたら遠回りとして外す。 */
+  private const val DETOUR_RATIO = 2.0
+  private const val DETOUR_SLACK_M = 3000.0
+
+  /** 最もよい乗り継ぎと次の乗り継ぎの差がこれより小さければ、絞れないとみなす。 */
+  private const val MARGIN_M = 100.0
+
+  /** 出発と到着の駅がこれより近ければ、電車の移動とみなさない。 */
+  private const val MIN_DISTANCE_M = 500.0
+
+  /** 乗っている間に精度のよい点が 1 つもなく、これより長く乗っていれば、地下にいたとみなす。 */
+  private const val UNDERGROUND_MS = 6 * 60_000L
+
+  private const val SHINKANSEN = "新幹線"
+
+  /** 乗り換え 2 回の候補を調べる上限。これを超えたら絞れないとみなす。 */
+  private const val MAX_CANDIDATES = 5000
+
+  private val trainLike = setOf(ActivityKind.IN_TRAIN, ActivityKind.IN_VEHICLE)
+
+  /**
+   * [move] で乗った路線を推測する。[mode] は移動の手段、[events] は動きの知らせ（区間の外のものを含んでよい）。
+   * 電車か、種類の分からない乗り物のときだけ推測する。区間の中に電車の知らせがあれば、手段が徒歩でも推測する。
+   */
+  fun guess(
+    move: Move,
+    mode: MoveMode,
+    events: List<ActivityEvent>,
+    network: RailNetwork,
+  ): RailRoute? {
+    val spans = spans(move, events)
+    val trainSpans = spans.filter { it.kind == ActivityKind.IN_TRAIN }
+    val knownTrain = mode == MoveMode.TRAIN || trainSpans.isNotEmpty()
+    if (!knownTrain && mode != MoveMode.VEHICLE) return null
+
+    // 乗っていた時間。電車の知らせがあればそれを、なければ乗り物の知らせを、どちらもなければ区間の全体を使う
+    val ride = trainSpans.ifEmpty { spans.filter { it.kind in trainLike } }
+    val rideStart = ride.minOfOrNull { it.startMs } ?: move.startMs
+    val rideEnd = ride.maxOfOrNull { it.endMs } ?: move.endMs
+
+    val anchors = move.path.filter { it.accuracyM <= ANCHOR_ACCURACY_M }
+    val origins = stationsNear(network, boarding(anchors, rideStart))
+    val destinations = stationsNear(network, alighting(anchors, rideEnd))
+    if (origins.isEmpty() || destinations.isEmpty()) return null
+
+    val ridePoints = move.path.filter { it.accuracyM <= FIT_ACCURACY_M && it.timeMs > rideStart && it.timeMs < rideEnd }
+    val maxFit = if (knownTrain) MAX_FIT_M else VEHICLE_MAX_FIT_M
+    // 線路と比べる点がない候補は、電車と分かっているときか、地下にいたらしいときだけ認める。
+    // 乗り物としか分からない短い移動では、車やバスでも比べる点が残らないことがあるため
+    val middle = move.path.filter { it.accuracyM <= FIT_ACCURACY_M && it.timeMs > rideStart + AFTER_RIDE_MS && it.timeMs < rideEnd - AFTER_RIDE_MS }
+    val allowNoFit = knownTrain || (rideEnd - rideStart >= UNDERGROUND_MS && middle.isEmpty())
+    val scorer = Scorer(network, ridePoints)
+    // 出発の駅から乗れる路線に途中で乗り換える乗り継ぎや、到着の駅を通る路線から乗り換える乗り継ぎは、遠回りなので外す
+    val originLines = origins.map { it.line }.toSet()
+    val destinationLines = destinations.map { it.line }.toSet()
+    val sensible = { c: Candidate ->
+      c.legs.drop(1).none { it.first.line in originLines } && c.legs.dropLast(1).none { it.first.line in destinationLines }
+    }
+
+    val few = mutableListOf<Candidate>()
+    for (o in origins) {
+      for (d in destinations) {
+        direct(o, d)?.let { few += it }
+        few += oneTransfer(network, o, d)
+      }
+    }
+    when (val decision = decide(few.filter(sensible).mapNotNull(scorer::score), maxFit, allowNoFit)) {
+      is Decision.Accept -> return decision.route
+      Decision.Ambiguous -> return null
+      Decision.None -> Unit
+    }
+
+    // 乗り換えが 0 回か 1 回で線路に合う乗り継ぎがなければ、2 回まで広げる
+    val more = few.toMutableList()
+    for (o in origins) {
+      for (d in destinations) {
+        more += twoTransfers(network, o, d)
+        if (more.size > MAX_CANDIDATES) return null
+      }
+    }
+    return (decide(more.filter(sensible).mapNotNull(scorer::score), maxFit, allowNoFit) as? Decision.Accept)?.route
+  }
+
+  /** [kind] の動きが [startMs] から [endMs] まで続いたこと。 */
+  private data class Span(
+    val kind: ActivityKind,
+    val startMs: Long,
+    val endMs: Long,
+  )
+
+  /** 動きの知らせを、区間に重なる時間に直す。知らせは次の知らせまで続いたとみなす。 */
+  private fun spans(
+    move: Move,
+    events: List<ActivityEvent>,
+  ): List<Span> {
+    val sorted = events.sortedBy { it.timeMs }
+    return sorted.mapIndexedNotNull { i, event ->
+      val until = sorted.getOrNull(i + 1)?.timeMs ?: Long.MAX_VALUE
+      val from = max(event.timeMs, move.startMs)
+      val to = min(until, move.endMs)
+      if (to > from) Span(event.kind, from, to) else null
+    }
+  }
+
+  /** 乗る前後の点。直前の点も足す。駅で待つ間は点がまばらになるので。 */
+  private fun boarding(
+    points: List<LocationPoint>,
+    rideStart: Long,
+  ): List<LocationPoint> {
+    val around = points.filter { it.timeMs in rideStart - BEFORE_RIDE_MS..rideStart + AFTER_RIDE_MS }
+    val last = points.lastOrNull { it.timeMs in rideStart - LOOKBACK_MS..rideStart }
+    return (around + listOfNotNull(last)).distinct()
+  }
+
+  /** 降りる前後の点。直後の点も足す。 */
+  private fun alighting(
+    points: List<LocationPoint>,
+    rideEnd: Long,
+  ): List<LocationPoint> {
+    val around = points.filter { it.timeMs in rideEnd - AFTER_RIDE_MS..rideEnd + BEFORE_RIDE_MS }
+    val first = points.firstOrNull { it.timeMs in rideEnd..rideEnd + LOOKBACK_MS }
+    return (around + listOfNotNull(first)).distinct()
+  }
+
+  private fun stationsNear(
+    network: RailNetwork,
+    points: List<LocationPoint>,
+  ): List<RailStation> = points.flatMap { network.stationsNear(it.latitude, it.longitude, STATION_M) }.distinct()
+
+  /** 乗り継ぎの候補。[legs] は乗った駅と降りた駅の組を順に並べたもの。 */
+  private class Candidate(
+    val legs: List<Pair<RailStation, RailStation>>,
+  )
+
+  private fun direct(
+    o: RailStation,
+    d: RailStation,
+  ): Candidate? = if (o.line == d.line && o.id != d.id) Candidate(listOf(o to d)) else null
+
+  private fun oneTransfer(
+    network: RailNetwork,
+    o: RailStation,
+    d: RailStation,
+  ): List<Candidate> {
+    if (o.line == d.line) return emptyList()
+    return network.stationsOf(o.line).flatMap { off ->
+      network
+        .transfers(off)
+        .filter { on -> on.line == d.line && off.id != o.id && on.id != d.id }
+        .map { on -> Candidate(listOf(o to off, on to d)) }
+    }
+  }
+
+  private fun twoTransfers(
+    network: RailNetwork,
+    o: RailStation,
+    d: RailStation,
+  ): List<Candidate> {
+    if (o.line == d.line) return emptyList()
+    val straight = distance(o, d)
+    val found = mutableListOf<Candidate>()
+    for (off1 in network.stationsOf(o.line)) {
+      if (off1.id == o.id) continue
+      for (on2 in network.transfers(off1)) {
+        if (on2.line == d.line) continue
+        for (off2 in network.stationsOf(on2.line)) {
+          if (off2.id == on2.id) continue
+          for (on3 in network.transfers(off2)) {
+            if (on3.line != d.line || on3.id == d.id) continue
+            // 線路を引く前に、駅の直線距離で大きな遠回りを外す
+            val roughM = distance(o, off1) + distance(on2, off2) + distance(on3, d)
+            if (roughM <= DETOUR_RATIO * straight + DETOUR_SLACK_M) found += Candidate(listOf(o to off1, on2 to off2, on3 to d))
+          }
+        }
+      }
+    }
+    return found
+  }
+
+  private fun distance(
+    a: RailStation,
+    b: RailStation,
+  ): Double = Geo.distanceM(a.latitude, a.longitude, b.latitude, b.longitude)
+
+  /** 線路を引いて点を当てた候補。[fit] は点と線路の離れ具合の平均で、当てる点がなければ null。 */
+  private class Scored(
+    val route: RailRoute,
+    val score: Double,
+    val fit: Double?,
+    /** 同じ名前の駅で JR の在来線どうしを乗り継いでいる。正式な線名の境目で、乗り換えていないことが多い。 */
+    val jrThrough: Boolean,
+  )
+
+  private class Scorer(
+    private val network: RailNetwork,
+    private val points: List<LocationPoint>,
+  ) {
+    fun score(candidate: Candidate): Scored? {
+      val o = candidate.legs.first().first
+      val d = candidate.legs.last().second
+      val straight = distance(o, d)
+      if (straight < MIN_DISTANCE_M) return null
+      val tracks = candidate.legs.map { (from, to) -> network.track(from, to) ?: return null }
+      val length = tracks.sumOf { it.lengthM }
+      if (length > DETOUR_RATIO * straight + DETOUR_SLACK_M) return null
+      val counted =
+        points.filter {
+          Geo.distanceM(it.latitude, it.longitude, o.latitude, o.longitude) > NEAR_STATION_M &&
+            Geo.distanceM(it.latitude, it.longitude, d.latitude, d.longitude) > NEAR_STATION_M
+        }
+      val fit = if (counted.isEmpty()) null else counted.map { p -> min(FIT_CAP_M, tracks.minOf { distanceToTrack(p, it) }) }.average()
+      val score = (fit ?: 0.0) + TRANSFER_PENALTY_M * (candidate.legs.size - 1) + DETOUR_WEIGHT * (length - straight)
+      val jrThrough = candidate.legs.zipWithNext().any { (a, b) -> isJrThrough(a.second, b.first) }
+      return Scored(RailRoute(candidate.legs.map { network.lines[it.first.line].name }), score, fit, jrThrough)
+    }
+
+    /**
+     * N02 の JR の路線は正式な線名なので、山手線や京浜東北線の電車は東京駅などで東海道線と東北線に分かれる。
+     * 同じ名前の駅で在来線どうしを乗り継ぐ候補は、乗っていない乗り換えを出しかねないので選ばない。
+     */
+    private fun isJrThrough(
+      off: RailStation,
+      on: RailStation,
+    ): Boolean {
+      val from = network.lines[off.line]
+      val to = network.lines[on.line]
+      return from.operator == RailLine.JR &&
+        to.operator == RailLine.JR &&
+        off.name == on.name &&
+        !from.name.contains(SHINKANSEN) &&
+        !to.name.contains(SHINKANSEN)
+    }
+  }
+
+  private sealed interface Decision {
+    data class Accept(
+      val route: RailRoute,
+    ) : Decision
+
+    /** 線路に合う候補がない。 */
+    data object None : Decision
+
+    /** 線路に合う候補が複数あって絞れない。 */
+    data object Ambiguous : Decision
+  }
+
+  private fun decide(
+    scored: List<Scored>,
+    maxFit: Double,
+    allowNoFit: Boolean,
+  ): Decision {
+    // 同じ路線の並びは、乗り換えた駅が違っても同じ答えなので、いちばんよいものだけを残す
+    val ranked =
+      scored
+        .filter { if (it.fit == null) allowNoFit else it.fit <= maxFit }
+        .groupBy { it.route }
+        .map { (_, same) -> same.minBy { it.score } }
+        .sortedBy { it.score }
+    val best = ranked.firstOrNull() ?: return Decision.None
+    if (best.jrThrough) return Decision.Ambiguous
+    val second = ranked.getOrNull(1)
+    if (second != null && second.score - best.score < MARGIN_M) return Decision.Ambiguous
+    return Decision.Accept(best.route)
+  }
+
+  /** 点から線路までの距離（メートル）。点のまわりを平面に写して測る。 */
+  private fun distanceToTrack(
+    p: LocationPoint,
+    track: Track,
+  ): Double {
+    val k = cos(Math.toRadians(p.latitude))
+
+    fun x(i: Int) = (track.longitudes[i] - p.longitude) * k * METERS_PER_DEGREE
+
+    fun y(i: Int) = (track.latitudes[i] - p.latitude) * METERS_PER_DEGREE
+    if (track.latitudes.size == 1) return hypot(x(0), y(0))
+    var best = Double.POSITIVE_INFINITY
+    for (i in 0 until track.latitudes.size - 1) {
+      val ax = x(i)
+      val ay = y(i)
+      val dx = x(i + 1) - ax
+      val dy = y(i + 1) - ay
+      val length2 = dx * dx + dy * dy
+      val t = if (length2 == 0.0) 0.0 else ((-ax * dx - ay * dy) / length2).coerceIn(0.0, 1.0)
+      best = min(best, hypot(ax + t * dx, ay + t * dy))
+    }
+    return best
+  }
+
+  private const val METERS_PER_DEGREE = 111_195.0
+}

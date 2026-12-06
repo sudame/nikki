@@ -172,6 +172,7 @@ class MainViewModel(
         notes = app.repository.notes(start, end),
         places = app.repository.places(),
         activities = app.repository.activities(start - margin, end + margin),
+        railways = app.railways,
       )
     return Timeline.build(date, zone, input)
   }

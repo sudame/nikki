@@ -315,6 +315,10 @@ private fun MoveRow(
           )
         Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(start = 8.dp))
       }
+      // 路線は同梱の鉄道データからの推測。出典は設定の画面に出す
+      entry.rail?.let {
+        Text(it.label, fontSize = 14.sp, color = Palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+      }
       Extras(entry.photos, entry.notes)
     }
   }

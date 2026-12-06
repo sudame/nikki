@@ -26,7 +26,12 @@ class GoogleTimelineTest {
     assertEquals(ActivityKind.WALKING, GoogleTimeline.activityKind("WALKING"))
     assertEquals(ActivityKind.RUNNING, GoogleTimeline.activityKind("RUNNING"))
     assertEquals(ActivityKind.ON_BICYCLE, GoogleTimeline.activityKind("CYCLING"))
-    assertEquals(ActivityKind.IN_VEHICLE, GoogleTimeline.activityKind("IN_SUBWAY"))
+    assertEquals(ActivityKind.IN_TRAIN, GoogleTimeline.activityKind("IN_TRAIN"))
+    assertEquals(ActivityKind.IN_TRAIN, GoogleTimeline.activityKind("IN_SUBWAY"))
+    assertEquals(ActivityKind.IN_TRAIN, GoogleTimeline.activityKind("IN_TRAM"))
+    assertEquals(ActivityKind.IN_BUS, GoogleTimeline.activityKind("IN_BUS"))
+    assertEquals(ActivityKind.IN_CAR, GoogleTimeline.activityKind("IN_PASSENGER_VEHICLE"))
+    assertEquals(ActivityKind.IN_VEHICLE, GoogleTimeline.activityKind("IN_VEHICLE"))
     assertEquals(ActivityKind.IN_VEHICLE, GoogleTimeline.activityKind("FLYING"))
     assertNull(GoogleTimeline.activityKind(null))
     assertNull(GoogleTimeline.activityKind("UNKNOWN_ACTIVITY_TYPE"))
@@ -43,7 +48,7 @@ class GoogleTimelineTest {
   fun `移動は両端の点と、手段の知らせになる`() {
     val records = GoogleTimeline.convert(listOf(TimelineSegment.Activity(at(9), at(9, 20), home, office, "IN_TRAIN")))
     assertEquals(listOf(at(9), at(9, 20)), records.points.map { it.timeMs })
-    assertEquals(listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE)), records.activities)
+    assertEquals(listOf(ActivityEvent(at(9), ActivityKind.IN_TRAIN)), records.activities)
   }
 
   @Test
@@ -95,7 +100,7 @@ class GoogleTimelineTest {
     val timeline = Timeline.build(DAY, TOKYO, DayInput(records.points, emptyList(), emptyList(), emptyList(), emptyList(), records.activities))
 
     assertEquals(listOf(StayEntry::class, MoveEntry::class, StayEntry::class), timeline.entries.map { it::class })
-    assertEquals(MoveMode.VEHICLE, (timeline.entries[1] as MoveEntry).mode)
+    assertEquals(MoveMode.TRAIN, (timeline.entries[1] as MoveEntry).mode)
     assertEquals(at(9), timeline.entries[0].endMs)
     assertEquals(at(9, 30), timeline.entries[2].startMs)
   }

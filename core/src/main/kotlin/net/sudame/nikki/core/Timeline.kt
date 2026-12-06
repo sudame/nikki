@@ -30,6 +30,8 @@ data class MoveEntry(
   override val steps: Long,
   override val photos: List<Photo>,
   override val notes: List<Note>,
+  /** 推測した電車の路線。推測できなければ null。 */
+  val rail: RailRoute? = null,
 ) : Entry
 
 /** 1 日分のタイムライン。どの区間にも入れられなかった写真と一言は [loosePhotos] と [looseNotes] に残す。 */
@@ -52,6 +54,8 @@ data class DayInput(
   val notes: List<Note>,
   val places: List<KnownPlace>,
   val activities: List<ActivityEvent>,
+  /** 電車の路線を推測するのに使う。なければ推測しない。 */
+  val railways: RailNetwork? = null,
 )
 
 object Timeline {
@@ -80,7 +84,7 @@ object Timeline {
         val steps = Steps.between(input.steps, segment.startMs, segment.endMs)
         when (segment) {
           is Stay -> StayEntry(segment, matchPlace(segment, input.places), steps, photoSlots.placed[i], noteSlots.placed[i])
-          is Move -> MoveEntry(segment, MoveModes.classify(segment, steps, input.activities), steps, photoSlots.placed[i], noteSlots.placed[i])
+          is Move -> moveEntry(segment, steps, input, photoSlots.placed[i], noteSlots.placed[i])
         }
       }
 
@@ -94,6 +98,19 @@ object Timeline {
       loosePhotos = photoSlots.loose,
       looseNotes = noteSlots.loose,
     )
+  }
+
+  /** 路線を推測できたら、手段は電車とする。歩いた時間の方が長い移動でも、電車に乗ったことの方を出す。 */
+  private fun moveEntry(
+    move: Move,
+    steps: Long,
+    input: DayInput,
+    photos: List<Photo>,
+    notes: List<Note>,
+  ): MoveEntry {
+    val mode = MoveModes.classify(move, steps, input.activities)
+    val rail = input.railways?.let { RailGuess.guess(move, mode, input.activities, it) }
+    return MoveEntry(move, if (rail != null) MoveMode.TRAIN else mode, steps, photos, notes, rail)
   }
 
   /** 中心から半径の内にある名前付きの場所のうち、いちばん近いもの。 */
