@@ -92,7 +92,8 @@ object FakeDays {
     return MoveEntry(Move(from, t, path), legs, legs.sumOf { it.steps }, emptyList(), emptyList())
   }
 
-  fun known(name: String) = KnownPlace(id = 1, name = name, latitude = 35.0, longitude = 139.0)
+  /** 名前を付けた場所。名前ごとに ID を変え、別の場所が同じ場所と数えられないようにする（見出しの「何か所」）。 */
+  fun known(name: String) = KnownPlace(id = name.hashCode().toLong(), name = name, latitude = 35.0, longitude = 139.0)
 
   /**
    * 見出しの歩数の合計は [hourly] の和から出る。区間の歩数とは別に数えるので、

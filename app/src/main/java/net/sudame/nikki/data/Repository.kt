@@ -6,11 +6,15 @@ import androidx.core.database.sqlite.transaction
 import net.sudame.nikki.core.ActivityEvent
 import net.sudame.nikki.core.ActivityKind
 import net.sudame.nikki.core.Bounds
+import net.sudame.nikki.core.DayWeather
 import net.sudame.nikki.core.FirstVisit
+import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.ImportedVisit
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.LocationPoint
 import net.sudame.nikki.core.Note
+import net.sudame.nikki.core.SpotWeather
+import net.sudame.nikki.core.WeatherSpot
 import java.time.LocalDate
 
 class Repository(
@@ -321,6 +325,60 @@ class Repository(
       },
       android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
     )
+  }
+
+  /** 保存した [date] の天気のうち、[spots] の地点のもの。保存していない地点は入らない。 */
+  fun weather(
+    date: LocalDate,
+    spots: List<WeatherSpot>,
+  ): List<SpotWeather> =
+    spots.mapNotNull { spot ->
+      val day =
+        query("SELECT code, max, min FROM weather_day WHERE spot = ? AND date = ?", spot.key, date.toString()) {
+          DayWeather(it.getInt(0), it.getDouble(1), it.getDouble(2))
+        }.firstOrNull() ?: return@mapNotNull null
+      val hours =
+        query("SELECT time_ms, temperature, code FROM weather_hour WHERE spot = ? AND date = ? ORDER BY time_ms", spot.key, date.toString()) {
+          HourWeather(it.getLong(0), it.getDouble(1), it.getInt(2))
+        }
+      SpotWeather(spot, day, hours)
+    }
+
+  /** [date] の天気を保存する。1 日分の値がない地点は保存しない。 */
+  fun saveWeather(
+    date: LocalDate,
+    weather: SpotWeather,
+  ) {
+    val day = weather.day ?: return
+    db.writableDatabase.transaction {
+      val args = arrayOf(weather.spot.key, date.toString())
+      delete("weather_hour", "spot = ? AND date = ?", args)
+      for (hour in weather.hours) {
+        insert(
+          "weather_hour",
+          null,
+          ContentValues().apply {
+            put("spot", weather.spot.key)
+            put("date", date.toString())
+            put("time_ms", hour.timeMs)
+            put("temperature", hour.temperatureC)
+            put("code", hour.code)
+          },
+        )
+      }
+      insertWithOnConflict(
+        "weather_day",
+        null,
+        ContentValues().apply {
+          put("spot", weather.spot.key)
+          put("date", date.toString())
+          put("code", day.code)
+          put("max", day.maxC)
+          put("min", day.minC)
+        },
+        android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
+      )
+    }
   }
 
   private fun <T> query(

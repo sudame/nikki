@@ -27,8 +27,10 @@ import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayInput
 import net.sudame.nikki.core.DaySummary
 import net.sudame.nikki.core.DayTimeline
+import net.sudame.nikki.core.DayWeather
 import net.sudame.nikki.core.FirstVisit
 import net.sudame.nikki.core.Format
+import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.ImportedVisit
 import net.sudame.nikki.core.ImportedVisits
 import net.sudame.nikki.core.KnownPlace
@@ -41,7 +43,9 @@ import net.sudame.nikki.core.RankedCandidate
 import net.sudame.nikki.core.StartTrigger
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayEntry
+import net.sudame.nikki.core.SunTimes
 import net.sudame.nikki.core.Timeline
+import net.sudame.nikki.core.Weathers
 import net.sudame.nikki.core.YearsAgo
 import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.nikki
@@ -81,6 +85,12 @@ data class DayState(
   val dayNote: String = "",
   /** 1 日の一言を読み終えたか。読み終わる前に開くと、空の欄で上書きしてしまう。 */
   val dayNoteLoaded: Boolean = false,
+  /** 見出しに出す天気。いちばん長くいた滞在の地点のもの。引けなければ null。 */
+  val weather: DayWeather? = null,
+  /** 滞在の始まりの時刻の天気。鍵は滞在の始まりの時刻。 */
+  val stayWeather: Map<Long, HourWeather> = emptyMap(),
+  /** いちばん長くいた滞在の地点での、日の出と日の入り。 */
+  val sun: SunTimes? = null,
   /** はじめて来た場所の滞在。滞在の始まりの時刻で引く。 */
   val firstVisits: Set<Long> = emptySet(),
   /** 1 年前・2 年前…の同じ日のふり返り。新しい順。 */
@@ -261,7 +271,11 @@ class MainViewModel(
             _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = DayEvents())) }
             return@launch
           }
-        _state.update { it.copy(day = it.day.copy(timeline = timeline)) }
+        val stays = timeline.entries.filterIsInstance<StayEntry>().map { it.segment }
+        val sun = Weathers.mainStay(stays)?.let { SunTimes.of(date, it.latitude, it.longitude, zone) }
+        _state.update { it.copy(day = it.day.copy(timeline = timeline, sun = sun)) }
+        // 天気の問い合わせを、予定を読んだり名前を引いたりするのと並べて走らせる。どれかが遅くても、ほかを待たせない
+        launch { loadWeather(date, stays) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
         _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = events)) }
         // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める。
@@ -452,6 +466,30 @@ class MainViewModel(
       val name = withContext(Dispatchers.IO) { autoName(entry, visits) } ?: return@forEach
       _state.update {
         if (it.day.date != date) it else it.copy(day = it.day.copy(names = it.day.names + (entry.startMs to name)))
+      }
+    }
+  }
+
+  private suspend fun loadWeather(
+    date: LocalDate,
+    stays: List<Stay>,
+  ) {
+    val spots = Weathers.spots(stays)
+    if (spots.isEmpty()) return
+    val weathers =
+      try {
+        withContext(Dispatchers.IO) { app.weather.forDay(date, _state.value.today, zone, spots) }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(TAG, "天気を引けなかった", e)
+        return
+      }
+    _state.update {
+      if (it.day.date != date) {
+        it
+      } else {
+        it.copy(day = it.day.copy(weather = Weathers.dayOf(stays, weathers), stayWeather = Weathers.forStays(stays, weathers)))
       }
     }
   }

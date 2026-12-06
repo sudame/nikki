@@ -7,8 +7,8 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 
 ## 構成
 
-- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動の区切り（`MoveLegs`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、記録を始めるかどうか（`TrackingStart`）、地名の選び方（`PlaceNames`）、はじめて来た場所の判定（`FirstVisit`）、1 年前の今日の日付と中身の選び方（`YearsAgo`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、カレンダーの予定と滞在の対応づけ（`CalendarEvents`）、画面に出す書き方（`Format`）を置く。
-- **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・カレンダー・Geocoder の読み取りを受け持ち、判断は `:core` に任せる。
+- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動の区切り（`MoveLegs`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、記録を始めるかどうか（`TrackingStart`）、地名の選び方（`PlaceNames`）、はじめて来た場所の判定（`FirstVisit`）、1 年前の今日の日付と中身の選び方（`YearsAgo`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、カレンダーの予定と滞在の対応づけ（`CalendarEvents`）、1 日のまとめ（`DayDigests`）、祝日（`Holidays`）、日の出と日の入り（`SunTimes`）、天気の言葉・座標の丸め・保存の判断（`Weathers`）、画面に出す書き方（`Format`）を置く。
+- **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・カレンダー・Geocoder の読み取り、天気の問い合わせ（`WeatherClient`）を受け持ち、判断は `:core` に任せる。
 
 ## よく使うコマンド
 
@@ -205,6 +205,21 @@ Google カレンダーの祝日のカレンダー（所有者が `…#holiday@gr
 1 つの滞在に添える予定と見出しの下の予定は、`CalendarEvents.fold` で `MAX_SHOWN`（3 件）までにし、残りは「ほか n 件」と畳む。開いたかどうかは `DayState.openEvents` に持つ。画面の `remember` に持つと、一覧の外へ流れたときに畳まれて行の高さが変わるためである。
 予定を出すカレンダーは設定の画面（`CalendarChoiceCard`）で選び、選んだカレンダーの鍵（`CalendarEvents.calendarKey`）を `CalendarChoices` が SharedPreferences に保存する。鍵はアカウントの種類・アカウント名・所有者・`Calendars.NAME`（なければ表示名）から作る。`Calendars._ID` はアカウントを入れ直すと変わるので使わない。
 まだ一度も選んでいなければ null で、すべて読む。選んだカレンダーが一つも端末になければ、すべて読む（`CalendarEvents.effective`）。端末にあるかは、非表示のものも含めた一覧（`CalendarSource.calendars(visibleOnly = false)`）で見る。鍵がぶつかったカレンダーは、`CalendarEvents.distinctKeys` が行 ID を足して区別する。読むかどうかは `CalendarEvents.reads`、チェックを変えたあとの集合は `CalendarEvents.choose`、読み込みの途中でチェックを変えたときの扱いは `CalendarSelection` が決める。
+
+### 天気・祝日・日の出と日の入り
+
+天気は Open-Meteo から引く（問うのは `WeatherClient`、保存と覚え方は `WeatherSource`、判断は `:core` の `Weathers`）。
+**外に送るもの**：滞在の中心を `WeatherSpot` で小数 2 桁（約 1km）に丸めた座標、日付、時刻帯。細かい座標・地名・時刻は送らない。
+1 日に問う地点は、いた時間の長い順に `Weathers.MAX_SPOTS`（8）まで。複数の地点は 1 回の問い合わせにまとめる。
+7 日前より最近の日は予報の API（`api.open-meteo.com/v1/forecast` の `start_date`）、それより前は過去の天気の API（`archive-api.open-meteo.com/v1/archive`）に問う（`Weathers.apiFor`）。過去の天気の再解析は 5 日ほど遅れて入るためである。
+4 時区切りの日は翌日の夜中にかかるので、翌日の分も頼み、4 時から翌 4 時までの時刻を残す。時刻は `timeformat=unixtime` で受け取る。
+
+Open-Meteo の無料の API は非商用に限る。nikki は配布しない個人用なので、この条件に収まる。データは CC BY 4.0 で、保存も認められている。
+保存するのは、おととい以前で 1 日分（4 時から翌 4 時までの時刻。夏時間の変わる日は 23 か 25）がそろった天気だけ（`Weathers.storable`、表は `weather_day` と `weather_hour`）。保存した日は二度と問わない。きのうときょうの分は値が変わりうるので保存せず、`WeatherSource` がアプリを開いている間に 30 分だけ覚える。
+帰属は、天気を出す見出しの下に「天気 Open-Meteo.com」（押すと Open-Meteo のページ）と出し、設定の画面（`PlacesScreen` の `DataSources`）にライセンスと加工したことを書く。
+
+祝日（`Holidays`）は祝日法の施行日からの移り変わりも含めてコードにしてある。新しい祝日や一度きりの休日が決まったら、`Holidays` と `HolidaysTest` に足す。春分と秋分は近似式なので、2100 年以降は出さない。
+見出しの天気と日の出・日の入り（`SunTimes`、NOAA の近似式）は、その日 1 回でいちばん長くいた滞在（`Weathers.mainStay`）の地点で求める。`Weathers.spots` はこの地点を先頭に置く。
 
 ### 保存
 

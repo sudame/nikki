@@ -48,10 +48,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -59,16 +66,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.sudame.nikki.core.CalendarEvent
 import net.sudame.nikki.core.CalendarEvents
+import net.sudame.nikki.core.DayDigest
+import net.sudame.nikki.core.DayDigests
 import net.sudame.nikki.core.DayEvents
-import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.Entry
 import net.sudame.nikki.core.Format
+import net.sudame.nikki.core.Holidays
+import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.MoveEntry
 import net.sudame.nikki.core.MoveMode
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
 import net.sudame.nikki.core.RailRoute
 import net.sudame.nikki.core.StayEntry
+import net.sudame.nikki.core.SunTimes
+import net.sudame.nikki.core.Weathers
 import net.sudame.nikki.core.YearsAgo
 import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.nikki
@@ -81,6 +93,8 @@ import java.time.ZoneId
 private const val NOW_WINDOW_MS = 20 * 60_000L
 
 private val ROW_GAP = 12.dp
+
+private const val OPEN_METEO_URL = "https://open-meteo.com/"
 
 data class TodayActions(
   val onPrev: () -> Unit,
@@ -117,7 +131,7 @@ fun TodayScreen(
   ) {
     item(key = "header") {
       Column {
-        DayHeader(day.date, isToday, timeline, actions.onPrev, actions.onNext)
+        DayHeader(day, isToday, state.zone, actions.onPrev, actions.onNext)
         HeaderEvents(day.events, HEADER_EVENTS in day.openEvents, day.date, state.zone) { actions.onToggleEvents(HEADER_EVENTS) }
       }
     }
@@ -141,6 +155,7 @@ fun TodayScreen(
             StayRow(
               entry,
               day.names[entry.startMs],
+              day.stayWeather[entry.startMs],
               day.events.byStay[entry.startMs].orEmpty(),
               entry.startMs in day.openEvents,
               entry.startMs in day.firstVisits,
@@ -175,26 +190,87 @@ fun TodayScreen(
 
 @Composable
 private fun DayHeader(
-  date: LocalDate,
+  day: DayState,
   isToday: Boolean,
-  timeline: DayTimeline?,
+  zone: ZoneId,
   onPrev: () -> Unit,
   onNext: () -> Unit,
 ) {
+  val date = day.date
+  val timeline = day.timeline
   Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     NavButton("‹", enabled = true, onPrev)
     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
       Text(if (isToday) "きょう" else "${date.year}年", fontSize = 12.sp, color = Palette.sub)
       Text(Format.date(date), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
-      Text(
-        timeline?.let { Format.steps(it.totalSteps) } ?: "　",
-        fontSize = 14.sp,
-        color = Palette.accent,
-        fontWeight = FontWeight.Bold,
-      )
+      if (timeline == null) {
+        Text("　", fontSize = 14.sp)
+      } else {
+        DigestLine(DayDigests.of(timeline))
+      }
+      // 祝日・天気・日の出と日の入りは、取れたものだけを並べる
+      val about =
+        listOfNotNull(
+          Holidays.nameOf(date),
+          day.weather?.let(Weathers::dayText),
+          day.sun?.let { SunTimes.text(it, date, zone) },
+        )
+      if (about.isNotEmpty()) DotLine(about, Modifier.padding(top = 2.dp), center = true)
+      // Open-Meteo の利用条件で、天気を出すところに出典を添える
+      if (day.weather != null || day.stayWeather.isNotEmpty()) OpenMeteoAttribution()
     }
     NavButton("›", enabled = !isToday, onNext)
   }
+}
+
+/** 「8,432歩 · 移動 12km · 電車 45分 · 4か所」。歩数だけを目立たせ、残りは小さく添える。 */
+@Composable
+private fun DigestLine(digest: DayDigest) {
+  val steps = Format.steps(digest.steps)
+  val rest = DayDigests.text(digest).removePrefix(steps)
+  Text(
+    buildAnnotatedString {
+      withStyle(SpanStyle(color = Palette.accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)) { append(steps) }
+      withStyle(SpanStyle(color = Palette.sub, fontSize = 12.sp)) { append(rest) }
+    },
+    textAlign = TextAlign.Center,
+  )
+}
+
+/**
+ * 「A · B · C」を小さく 1 つの文に並べる。幅が足りなければ「 · 」の後ろで次の行へ送り、「日の入り」や「小雨 12℃」の途中では折り返さない。
+ * 項目の中の字は、折り返しを禁じる字（WORD JOINER と NO-BREAK SPACE）でつなぐ。FlowRow は行の縦線を合わせる高さの測り方に対応せず、中身が切れるので使わない。
+ * 読み上げとテストには、つなぐ字を入れない元の文を渡す。
+ */
+@Composable
+private fun DotLine(
+  parts: List<String>,
+  modifier: Modifier = Modifier,
+  center: Boolean = false,
+) {
+  val plain = parts.joinToString(" · ")
+  Text(
+    parts.joinToString(" · ") { part -> part.replace(' ', '\u00A0').toList().joinToString("\u2060") },
+    fontSize = 12.sp,
+    color = Palette.sub,
+    textAlign = if (center) TextAlign.Center else TextAlign.Start,
+    modifier = modifier.clearAndSetSemantics { text = AnnotatedString(plain) },
+  )
+}
+
+/** Open-Meteo の天気の出典。押すと Open-Meteo のページを開く。 */
+@Composable
+private fun OpenMeteoAttribution() {
+  val uriHandler = LocalUriHandler.current
+  Text(
+    "天気 Open-Meteo.com",
+    fontSize = 10.sp,
+    color = Palette.faint,
+    modifier =
+      Modifier
+        .clickable { runCatching { uriHandler.openUri(OPEN_METEO_URL) } }
+        .padding(top = 2.dp),
+  )
 }
 
 /** 終日の予定と、時刻の重なる滞在がない予定。見出しの下に小さく並べる。 */
@@ -372,6 +448,7 @@ private fun Rail(
 private fun StayRow(
   entry: StayEntry,
   autoName: PlaceName?,
+  weather: HourWeather?,
   events: List<CalendarEvent>,
   eventsOpen: Boolean,
   first: Boolean,
@@ -398,8 +475,14 @@ private fun StayRow(
       }
       // Places API から引いた名前には、規約どおり帰属を添える
       if (own == null && autoName?.fromGoogle == true) GoogleMapsAttribution()
-      val parts = listOfNotNull("〜$end", Format.duration(Format.span(entry.startMs, entry.endMs)), entry.steps.takeIf { it > 0 }?.let(Format::steps))
-      Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(top = 2.dp))
+      val parts =
+        listOfNotNull(
+          "〜$end",
+          Format.duration(Format.span(entry.startMs, entry.endMs)),
+          entry.steps.takeIf { it > 0 }?.let(Format::steps),
+          weather?.let(Weathers::hourText),
+        )
+      DotLine(parts, Modifier.padding(top = 2.dp))
       // その時刻にあったカレンダーの予定
       EventLines(events, eventsOpen, date, zone, onToggleEvents)
       Extras(entry.photos, entry.notes)
