@@ -137,8 +137,10 @@ object RailGuess {
   private const val RIVAL_SLACK_M = 100.0
 
   /**
-   * 短い乗車で、乗る前の最後の点か降りた後の最初の点から [CONFLICT_MS] のうちに取れた点が、どれも同じ駅の前になければ、端の位置が決まらないとみなす。
+   * 短い乗車で、乗る前の最後の点か降りた後の最初の点から [CONFLICT_MS] のうちに、選んだ駅の前にない点があり、それがほかの駅の前にあるか、
+   * 選んだ駅から [RIVAL_MAX_M] より離れていれば、端の位置が決まらないとみなす。
    * 取り込んだ記録では、離れた所の点が同じ時刻で入っていることがある。精度の値の大小では、どちらにいたのかを決めない。
+   * 選んだ駅の前を少しだけ外れ、ほかの駅の前でもない点は、同じ駅のそばの位置のぶれとみなす。
    */
   private const val CONFLICT_MS = 5_000L
 
@@ -399,9 +401,16 @@ object RailGuess {
           .maxWithOrNull(compareBy<LocationPoint> { it.timeMs }.thenByDescending { it.accuracyM }) ?: return null
       // 降りた後に最初に取れた点が駅の前でなければ認めない。駅の前の点を探して先へ進むと、降りてから隣の駅の前まで歩いた点を拾う
       val arrived = points.firstOrNull { it.timeMs > left.timeMs }?.takeIf { it.timeMs <= rideEnd + LOOKBACK_MS && fronts(it, destination) } ?: return null
-      // 端と同じころに、同じ駅の前にない点があれば、どちらにいたのか分からない
+      // 端と同じころに、ほかの駅の前の点か、選んだ駅から大きく離れた点があれば、どちらにいたのか分からない
       val conflicting = { end: LocationPoint, station: RailStation ->
-        points.any { abs(it.timeMs - end.timeMs) <= CONFLICT_MS && !fronts(it, station) }
+        points.any { p ->
+          abs(p.timeMs - end.timeMs) <= CONFLICT_MS &&
+            !fronts(p, station) &&
+            (
+              Geo.distanceM(p.latitude, p.longitude, station.latitude, station.longitude) > RIVAL_MAX_M ||
+                network.stationsNear(p.latitude, p.longitude, HOP_STATION_M).any { it.id != station.id }
+            )
+        }
       }
       if (conflicting(left, origin) || conflicting(arrived, destination)) return null
       // 乗り物の区切りの始まりから乗る前の点まで、降りた後の点から区切りの終わりまでの点は、どれも駅の前になければならない。

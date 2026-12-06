@@ -386,9 +386,9 @@ class RailGuessTest {
 
   @Test
   fun `降りた後の点と同じ時刻に、降りた駅の前にない点があれば、精度の値によらず当てない`() {
-    // 着いた時刻に、実C の上の精度 10m の点と、実C から 250m 離れた精度 120m の点が入っていた
+    // 着いた時刻に、実C の上の精度 10m の点と、実C から 350m 離れた精度 120m の点が入っていた
     val arrived = at(9) + 280_000L
-    val coarse = point(arrived, -105000.0 - 250.0, 2800.0, accuracyM = 120f)
+    val coarse = point(arrived, -105000.0 - 350.0, 2800.0, accuracyM = 120f)
     val move = realHop(0.0, 0.0, seconds = 280).let { m -> m.copy(path = (listOf(coarse) + m.path).sortedBy { it.timeMs }) }
     assertNull(route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L))
   }
@@ -402,9 +402,22 @@ class RailGuessTest {
   }
 
   @Test
+  fun `降りた後の点と同じ時刻の点が駅の前を少し外れていても、ほかの駅の前でなければ当てる`() {
+    // 短C に着いた時刻に、短C から 60m と 160m の点が入っていた。160m の点のそばにほかの駅はない
+    val arrived = at(9) + 240_000L
+    val near = point(arrived, SHORT_NORTH_M + 60.0, 3000.0, accuracyM = 30f)
+    val off = point(arrived, SHORT_NORTH_M + 160.0, 3000.0, accuracyM = 30f)
+    val wait = still(at(8, 55), at(9), SHORT_NORTH_M)
+    val out = (1..3).map { point(arrived + it * MINUTE, SHORT_NORTH_M + 60.0 + it * 80.0, 3000.0) }
+    val path = wait + near + off + out
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    assertEquals(listOf(listOf("短A"), listOf("短C")), route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4))?.stations)
+  }
+
+  @Test
   fun `乗る前の点の 5 秒前に、乗る駅の前にない点があれば当てない`() {
-    // 9:00 に実A の上で点が取れ、その 4 秒前に実A から 300m 西で点が取れていた
-    val before = point(at(9) - 4_000L, -105000.0, -300.0)
+    // 9:00 に実A の上で点が取れ、その 4 秒前に実A から 350m 西で点が取れていた
+    val before = point(at(9) - 4_000L, -105000.0, -350.0)
     val move = realHop(0.0, 10.0, seconds = 280).let { m -> m.copy(path = (m.path + before).sortedBy { it.timeMs }) }
     assertNull(route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L))
   }
