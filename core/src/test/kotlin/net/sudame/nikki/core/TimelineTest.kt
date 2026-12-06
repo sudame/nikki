@@ -321,7 +321,7 @@ class TimelineTest {
     assertEquals(listOf(listOf("A線"), listOf("B線")), timeline.moves.map { it.rail?.lines })
   }
 
-  /** 7:00〜7:30 に歩数の多い徒歩、記録なしをはさんで 9:00〜9:10 に徒歩では速すぎる 1.5km、9:10〜9:20 に乗り物。 */
+  /** 7:00〜7:30 に徒歩、記録なし（その間に歩数が多い）をはさんで 9:00〜9:10 に徒歩では速すぎる 1.5km、9:10〜9:20 に乗り物。 */
   private fun afterGapRide(): DayMove {
     val points =
       still(at(6), at(7)) +
@@ -334,7 +334,8 @@ class TimelineTest {
         still(at(9, 20), at(10), northM = 11_800.0)
     val activities =
       listOf(ActivityEvent(at(7), ActivityKind.WALKING), ActivityEvent(at(9, 10), ActivityKind.IN_VEHICLE), ActivityEvent(at(9, 20), ActivityKind.STILL))
-    val steps = listOf(StepSample(at(7), at(7, 30), 4000))
+    // 記録なしの間（7:30〜9:00）に 4000 歩。記録なしの後の移動には入らない
+    val steps = listOf(StepSample(at(7, 30), at(9), 4000))
     val timeline = Timeline.build(DAY, TOKYO, input(points = points, steps = steps, activities = activities))
     assertTrue(timeline.traces.any { it is DayGap })
     return timeline.moves.last()
@@ -342,7 +343,7 @@ class TimelineTest {
 
   @Test
   fun `記録なしの後の移動の手段は、その移動の範囲の歩数で決める`() {
-    // 記録なしの前の歩数を数えると、1 分に 400 歩になって走りと取り違える
+    // 記録なしの間の歩数を数えると、1 分に 400 歩になって走りと取り違える
     val ride = afterGapRide()
     assertTrue(ride.legs.none { it.mode == MoveMode.RUN })
     assertEquals(0L, ride.legs.sumOf { it.steps })
