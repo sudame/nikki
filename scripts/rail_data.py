@@ -3,10 +3,11 @@
 生データは build/rail/ に落とし、リポジトリには入れない。
 書き出す形式は :core の RailNetwork.read が読む。数値はすべてビッグエンディアン。
 
-  "NRL1"
+  "NRL2"
   文字列 出典の版（例 N02-25）
   int 路線の数
     文字列 路線名（表示に使う名前）
+    文字列 事業者（JR は会社を分けず「JR」）
     int 線の数
       int 点の数
       int 緯度, int 経度（10 万分の 1 度）
@@ -36,6 +37,9 @@ URL = f"https://nlftp.mlit.go.jp/ksj/gml/data/N02/{VERSION}/{VERSION}_GML.zip"
 # 線を間引くときの許容のずれ（メートル）。推測は 100m 単位で比べるので、これで足りる
 TOLERANCE_M = 15.0
 SCALE = 100_000
+
+# 事業者種別コードのうち JR（1 が新幹線、2 が在来線）
+JR_CODES = ("1", "2")
 SHORT_MAX = 32767
 
 # 事業者を言わないと分からない路線名に付ける、事業者の呼び名。ここにない事業者は正式な名前を付ける
@@ -163,12 +167,14 @@ def write_str(out: io.BufferedIOBase, text: str) -> None:
 
 
 def convert(sections_json: dict, stations_json: dict, out: io.BufferedIOBase) -> tuple[int, int, int]:
-    # 事業者が違えば別の路線（東武と京急の「大師線」など）
+    # 事業者が違えば別の路線（東武と京急の「大師線」など）。
+    # JR は会社の境目で同じ線が切れないよう、会社を分けない（熱海をまたぐ東海道線など）
     lines: dict[tuple[str, str], int] = {}
     geometry: list[list[list[tuple[int, int]]]] = []
 
     def line_index(props: dict) -> int:
-        key = (props["N02_004"], display_name(props["N02_004"], props["N02_003"]))
+        operator = "JR" if props["N02_002"] in JR_CODES else props["N02_004"]
+        key = (operator, display_name(props["N02_004"], props["N02_003"]))
         if key not in lines:
             lines[key] = len(lines)
             geometry.append([])
@@ -191,7 +197,7 @@ def convert(sections_json: dict, stations_json: dict, out: io.BufferedIOBase) ->
         lat = sum(c[1] for c in coords) / len(coords)
         stations.setdefault((index, props["N02_005"]), []).append((lat, lon))
 
-    out.write(b"NRL1")
+    out.write(b"NRL2")
     write_str(out, VERSION)
     keys = sorted(lines, key=lines.get)
     out.write(struct.pack(">i", len(keys)))
@@ -199,6 +205,7 @@ def convert(sections_json: dict, stations_json: dict, out: io.BufferedIOBase) ->
     for key in keys:
         polylines = chain(geometry[lines[key]])
         write_str(out, key[1])
+        write_str(out, key[0])
         out.write(struct.pack(">i", len(polylines)))
         for polyline in polylines:
             point_count += len(polyline)

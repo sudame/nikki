@@ -130,6 +130,18 @@ class RailDataTest {
   }
 
   @Test
+  fun `山手線のように JR の線名の境目をまたぐ乗車には付けない`() {
+    // 新橋から秋葉原は、N02 では東海道線と東北線に分かれていて、山手線の駅がない
+    val from = station("新橋", "東海道線")
+    val change = station("東京", "東海道線")
+    val on = station("東京", "東北線")
+    val to = station("秋葉原", "東北線")
+    val path = listOf(at(from, at(9))) + along(from, change, at(9), at(9, 4)) + along(on, to, at(9, 4), at(9, 8)) + at(to, at(9, 8))
+    val move = Move(at(9), at(9, 8), path)
+    assertNull(RailGuess.guess(move, MoveMode.TRAIN, listOf(ActivityEvent(at(9), ActivityKind.IN_TRAIN)), network))
+  }
+
+  @Test
   fun `線路から離れた道を走った乗り物には付けない`() {
     val from = station("京成上野", "京成本線")
     val to = station("京成船橋", "京成本線")

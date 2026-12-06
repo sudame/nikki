@@ -8,6 +8,7 @@ import java.io.DataOutputStream
 class RailFixture {
   private class Line(
     val name: String,
+    val operator: String,
     val polylines: List<List<Pair<Double, Double>>>,
   )
 
@@ -18,8 +19,9 @@ class RailFixture {
   fun line(
     name: String,
     vararg polylines: List<Pair<Double, Double>>,
+    operator: String = "見本鉄道",
   ): Int {
-    lines += Line(name, polylines.toList())
+    lines += Line(name, operator, polylines.toList())
     return lines.lastIndex
   }
 
@@ -35,11 +37,12 @@ class RailFixture {
   fun build(source: String = "TEST"): RailNetwork {
     val bytes = ByteArrayOutputStream()
     DataOutputStream(bytes).use { out ->
-      out.write("NRL1".toByteArray())
+      out.write("NRL2".toByteArray())
       out.writeText(source)
       out.writeInt(lines.size)
       for (line in lines) {
         out.writeText(line.name)
+        out.writeText(line.operator)
         out.writeInt(line.polylines.size)
         for (polyline in line.polylines) {
           val q = polyline.map { quantize(it) }

@@ -13,6 +13,7 @@ class RailGuessTest {
         val x = line("東西線", straightLine(0.0 to 0.0, 0.0 to 5000.0), straightLine(0.0 to 5010.0, 0.0 to 10000.0))
         station("東A", x, 0.0, 0.0)
         station("東近", x, 0.0, 300.0)
+        station("東中", x, 0.0, 550.0)
         station("東B", x, 0.0, 5000.0)
         station("東C", x, 0.0, 10000.0)
         // 東西線の 150m 北を並んで走る路線
@@ -39,6 +40,13 @@ class RailGuessTest {
           )
         station("回A", u, -10000.0, 0.0)
         station("回B", u, -10000.0, 1000.0)
+        // JR の正式な線名の境目。同じ駅で東海道線と東北線に分かれる
+        val tokaido = line("東海道線", straightLine(30000.0 to 0.0, 30000.0 to 5000.0), operator = RailLine.JR)
+        val tohoku = line("東北線", straightLine(30000.0 to 5000.0, 30000.0 to 10000.0), operator = RailLine.JR)
+        station("有A", tokaido, 30000.0, 0.0)
+        station("境", tokaido, 30000.0, 5000.0)
+        station("境", tohoku, 30000.0, 5000.0)
+        station("北B", tohoku, 30000.0, 10000.0)
       }.build()
 
   private val train = listOf(ActivityEvent(at(9), ActivityKind.IN_TRAIN))
@@ -105,6 +113,35 @@ class RailGuessTest {
   fun `乗り物としか分からなくても、線路に沿っていれば当てる`() {
     val move = ride(0.0 to 0.0, 0.0 to 5000.0)
     assertEquals("東西線", guess(move, MoveMode.VEHICLE, listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE))))
+  }
+
+  @Test
+  fun `乗り物としか分からなくても、地下で点が取れなければ当てる`() {
+    val vehicle = listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE))
+    assertEquals("東西線 → 南北線", guess(hop(0.0 to 0.0, 8000.0 to 10250.0, minutes = 40), MoveMode.VEHICLE, vehicle))
+  }
+
+  @Test
+  fun `乗り物としか分からない短い移動は、点がなければ当てない`() {
+    val vehicle = listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE))
+    assertNull(guess(hop(0.0 to 0.0, 8000.0 to 10250.0, minutes = 5), MoveMode.VEHICLE, vehicle))
+  }
+
+  @Test
+  fun `乗り物としか分からず、点が駅のそばにしかなければ当てない`() {
+    // 駅の間が短く、途中の点がどれも駅から 300m 以内で、線路と比べられない
+    val move =
+      ride(0.0 to 0.0, 0.0 to 550.0).let { m ->
+        val points = (0..8).map { point(at(9) + it * MINUTE, eastM = it * 550.0 / 8) }
+        m.copy(endMs = points.last().timeMs, path = points)
+      }
+    assertNull(guess(move, MoveMode.VEHICLE, listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE))))
+    assertEquals("東西線", guess(move, MoveMode.TRAIN))
+  }
+
+  @Test
+  fun `JR の線名の境目をまたぐだけの乗り換えは出さない`() {
+    assertNull(guess(ride(30000.0 to 0.0, 30000.0 to 5000.0, 30000.0 to 10000.0)))
   }
 
   @Test

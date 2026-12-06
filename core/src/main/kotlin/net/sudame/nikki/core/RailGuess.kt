@@ -64,6 +64,11 @@ object RailGuess {
   /** 出発と到着の駅がこれより近ければ、電車の移動とみなさない。 */
   private const val MIN_DISTANCE_M = 500.0
 
+  /** 乗っている間に精度のよい点が 1 つもなく、これより長く乗っていれば、地下にいたとみなす。 */
+  private const val UNDERGROUND_MS = 6 * 60_000L
+
+  private const val SHINKANSEN = "新幹線"
+
   /** 乗り換え 2 回の候補を調べる上限。これを超えたら絞れないとみなす。 */
   private const val MAX_CANDIDATES = 5000
 
@@ -96,6 +101,10 @@ object RailGuess {
 
     val ridePoints = move.path.filter { it.accuracyM <= FIT_ACCURACY_M && it.timeMs > rideStart && it.timeMs < rideEnd }
     val maxFit = if (knownTrain) MAX_FIT_M else VEHICLE_MAX_FIT_M
+    // 線路と比べる点がない候補は、電車と分かっているときか、地下にいたらしいときだけ認める。
+    // 乗り物としか分からない短い移動では、車やバスでも比べる点が残らないことがあるため
+    val middle = move.path.filter { it.accuracyM <= FIT_ACCURACY_M && it.timeMs > rideStart + AFTER_RIDE_MS && it.timeMs < rideEnd - AFTER_RIDE_MS }
+    val allowNoFit = knownTrain || (rideEnd - rideStart >= UNDERGROUND_MS && middle.isEmpty())
     val scorer = Scorer(network, ridePoints)
     // 出発の駅から乗れる路線に途中で乗り換える乗り継ぎや、到着の駅を通る路線から乗り換える乗り継ぎは、遠回りなので外す
     val originLines = origins.map { it.line }.toSet()
@@ -111,7 +120,7 @@ object RailGuess {
         few += oneTransfer(network, o, d)
       }
     }
-    when (val decision = decide(few.filter(sensible).mapNotNull(scorer::score), maxFit)) {
+    when (val decision = decide(few.filter(sensible).mapNotNull(scorer::score), maxFit, allowNoFit)) {
       is Decision.Accept -> return decision.route
       Decision.Ambiguous -> return null
       Decision.None -> Unit
@@ -125,7 +134,7 @@ object RailGuess {
         if (more.size > MAX_CANDIDATES) return null
       }
     }
-    return (decide(more.filter(sensible).mapNotNull(scorer::score), maxFit) as? Decision.Accept)?.route
+    return (decide(more.filter(sensible).mapNotNull(scorer::score), maxFit, allowNoFit) as? Decision.Accept)?.route
   }
 
   /** [kind] の動きが [startMs] から [endMs] まで続いたこと。 */
@@ -234,6 +243,8 @@ object RailGuess {
     val route: RailRoute,
     val score: Double,
     val fit: Double?,
+    /** 同じ名前の駅で JR の在来線どうしを乗り継いでいる。正式な線名の境目で、乗り換えていないことが多い。 */
+    val jrThrough: Boolean,
   )
 
   private class Scorer(
@@ -255,7 +266,25 @@ object RailGuess {
         }
       val fit = if (counted.isEmpty()) null else counted.map { p -> min(FIT_CAP_M, tracks.minOf { distanceToTrack(p, it) }) }.average()
       val score = (fit ?: 0.0) + TRANSFER_PENALTY_M * (candidate.legs.size - 1) + DETOUR_WEIGHT * (length - straight)
-      return Scored(RailRoute(candidate.legs.map { network.lines[it.first.line].name }), score, fit)
+      val jrThrough = candidate.legs.zipWithNext().any { (a, b) -> isJrThrough(a.second, b.first) }
+      return Scored(RailRoute(candidate.legs.map { network.lines[it.first.line].name }), score, fit, jrThrough)
+    }
+
+    /**
+     * N02 の JR の路線は正式な線名なので、山手線や京浜東北線の電車は東京駅などで東海道線と東北線に分かれる。
+     * 同じ名前の駅で在来線どうしを乗り継ぐ候補は、乗っていない乗り換えを出しかねないので選ばない。
+     */
+    private fun isJrThrough(
+      off: RailStation,
+      on: RailStation,
+    ): Boolean {
+      val from = network.lines[off.line]
+      val to = network.lines[on.line]
+      return from.operator == RailLine.JR &&
+        to.operator == RailLine.JR &&
+        off.name == on.name &&
+        !from.name.contains(SHINKANSEN) &&
+        !to.name.contains(SHINKANSEN)
     }
   }
 
@@ -274,15 +303,17 @@ object RailGuess {
   private fun decide(
     scored: List<Scored>,
     maxFit: Double,
+    allowNoFit: Boolean,
   ): Decision {
     // 同じ路線の並びは、乗り換えた駅が違っても同じ答えなので、いちばんよいものだけを残す
     val ranked =
       scored
-        .filter { it.fit == null || it.fit <= maxFit }
+        .filter { if (it.fit == null) allowNoFit else it.fit <= maxFit }
         .groupBy { it.route }
         .map { (_, same) -> same.minBy { it.score } }
         .sortedBy { it.score }
     val best = ranked.firstOrNull() ?: return Decision.None
+    if (best.jrThrough) return Decision.Ambiguous
     val second = ranked.getOrNull(1)
     if (second != null && second.score - best.score < MARGIN_M) return Decision.Ambiguous
     return Decision.Accept(best.route)

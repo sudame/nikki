@@ -11,12 +11,17 @@ import kotlin.math.hypot
 
 /**
  * 鉄道の路線。[polylines] は線路の形で、緯度と経度を 10 万分の 1 度の整数にして交互に並べる。
- * 名前は事業者が違っても同じことがある（東武と京急の「大師線」など）。
+ * 名前は事業者が違っても同じことがある（東武と京急の「大師線」など）。[operator] は事業者で、JR は会社を分けず [JR] とする。
  */
 class RailLine(
   val name: String,
   val polylines: List<IntArray>,
-)
+  val operator: String = "",
+) {
+  companion object {
+    const val JR = "JR"
+  }
+}
 
 /** 路線ごとの駅。乗り換えのできる駅は、路線の数だけある。 */
 data class RailStation(
@@ -97,7 +102,7 @@ class RailNetwork(
     const val SCALE = 100_000.0
     private const val CELL_DEG = 0.01
     private const val CELL_M = CELL_DEG * 111_000
-    private val MAGIC = "NRL1".toByteArray()
+    private val MAGIC = "NRL2".toByteArray()
 
     private fun key(
       row: Long,
@@ -118,6 +123,7 @@ class RailNetwork(
       val lines =
         List(data.readInt()) {
           val name = data.readText()
+          val operator = data.readText()
           val polylines =
             List(data.readInt()) {
               val count = data.readInt()
@@ -130,7 +136,7 @@ class RailNetwork(
               }
               coords
             }
-          RailLine(name, polylines)
+          RailLine(name, polylines, operator)
         }
       val stations =
         List(data.readInt()) { i ->
