@@ -21,14 +21,14 @@ data class Stay(
 
 /**
  * 動いていた足どり。[path] は前後の足どりの端の点も含めた経路。
- * [context] は、記録なしで切られる前の、滞在と滞在の間の経路の全体。切られていなければ [path] と同じ。
- * 手段の区切りと路線の推測は、切られる前の全体で決める（`Timeline`）。切られた移動の頭や尻だけでは、乗る前の点や続いていた動きが見えないためである。
+ * [afterGap] は記録なしのすぐ後に始まる移動、[beforeGap] は記録なしのすぐ前で終わる移動。その端では、短い動きを隣の区切りに吸い込まない（`MoveLegs`）。
  */
 data class Move(
   override val startMs: Long,
   override val endMs: Long,
   val path: List<LocationPoint>,
-  val context: List<LocationPoint> = path,
+  val afterGap: Boolean = false,
+  val beforeGap: Boolean = false,
 ) : Trace {
   val distanceM: Double get() = Geo.pathLengthM(path)
 }
@@ -241,19 +241,44 @@ object StayDetector {
       val a = path[i - 1]
       val b = path[i]
       if (!lost(a, b, rules, activities)) continue
-      traces += moveOf(path.subList(from, i), path)
+      traces += touchingGap(path.subList(from, i), afterGap = from > 0, beforeGap = true)
       traces += Gap(a.timeMs, b.timeMs, a, b)
       from = i
     }
-    traces += moveOf(path.subList(from, path.size), path)
+    traces += if (from > 0) touchingGap(path.subList(from, path.size), afterGap = true, beforeGap = false) else moveOf(path)
     return traces.filterNot { it is Move && it.endMs <= it.startMs }
   }
 
-  /** [path] の移動。[context] の一部だけなら、[context] を切られる前の全体として持つ。全部なら同じものにする（`Timeline` はこれで見分ける）。 */
-  private fun moveOf(
+  private fun moveOf(path: List<LocationPoint>): Move = Move(path.first().timeMs, path.last().timeMs, path)
+
+  /**
+   * 記録なしに接する移動。記録なしで切られて短くなるので、同じ時刻に並んだ点を 1 つにする（[oneAtATime]）。
+   * 切られた短い移動では、ずれた点の飛びが道のりと速さを大きく狂わせ、徒歩を乗り物にしたり、乗る前の駅を見失わせたりする。
+   */
+  private fun touchingGap(
     path: List<LocationPoint>,
-    context: List<LocationPoint>,
-  ): Move = Move(path.first().timeMs, path.last().timeMs, path, if (path.size == context.size) path else context)
+    afterGap: Boolean,
+    beforeGap: Boolean,
+  ): Move = moveOf(oneAtATime(path)).copy(afterGap = afterGap, beforeGap = beforeGap)
+
+  /**
+   * 同じ時刻に別の位置の点が並んでいたら、前後の点にいちばん近い 1 つだけを残す。
+   * 取り込んだ Google のタイムラインでは、移動の区間の端の点と経路の点が、同じ時刻に数百 m〜数 km ずれて入ることがある。
+   */
+  internal fun oneAtATime(path: List<LocationPoint>): List<LocationPoint> {
+    val groups =
+      path.fold(mutableListOf<MutableList<LocationPoint>>()) { groups, p ->
+        if (groups.lastOrNull()?.first()?.timeMs == p.timeMs) groups.last() += p else groups += mutableListOf(p)
+        groups
+      }
+    val kept = mutableListOf<LocationPoint>()
+    for ((i, group) in groups.withIndex()) {
+      val before = kept.lastOrNull()
+      val after = groups.getOrNull(i + 1)?.first()
+      kept += group.minBy { p -> listOfNotNull(before, after).sumOf { Geo.distanceM(it, p) } }
+    }
+    return kept
+  }
 
   /**
    * 2 つの点の間で記録が抜けていたか。長く空き、動いていた証拠もなく、乗り物で動き続けていたとみなせるほど速く離れてもいなければ、抜けていたとする。

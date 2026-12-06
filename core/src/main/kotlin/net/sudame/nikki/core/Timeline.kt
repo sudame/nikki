@@ -127,7 +127,7 @@ object Timeline {
         val steps = Steps.between(input.steps, trace.startMs, trace.endMs)
         when (trace) {
           is Stay -> DayStay(trace, matchPlace(trace, input.places), steps)
-          is Move -> dayMove(trace, steps, input, dayStart, dayEnd)
+          is Move -> dayMove(trace, steps, input)
           is Gap -> DayGap(trace)
         }
       }
@@ -149,27 +149,14 @@ object Timeline {
     move: Move,
     steps: Long,
     input: DayInput,
-    dayStart: Long,
-    dayEnd: Long,
   ): DayMove {
-    if (move.context === move.path) return DayMove(move, legsOf(move, input), steps)
-    // 記録なしで切られた移動は、切られる前の全体で区切りと路線を決め、切られた範囲で切り取る
-    val context = move.context
-    val whole = Move(max(context.first().timeMs, dayStart), min(context.last().timeMs, dayEnd), context)
-    val clipped = legsOf(whole, input).mapNotNull { MoveLegs.clip(it, move.startMs, move.endMs) }
-    val counts = Steps.split(input.steps, clipped.map { it.startMs to it.endMs })
-    return DayMove(move, clipped.mapIndexed { i, leg -> leg.copy(steps = counts[i]) }, steps)
+    val legs =
+      MoveLegs.split(move, input.activities, input.steps).map { leg ->
+        val rail = input.railways?.let { RailGuess.guess(move, leg.startMs, leg.endMs, leg.mode, it) }
+        if (rail != null) leg.copy(mode = MoveMode.TRAIN, rail = rail) else leg
+      }
+    return DayMove(move, legs, steps)
   }
-
-  /** 移動を手段ごとの区切りに分け、乗り物の区切りには路線を推測する。路線を推測できたら、その区切りの手段は電車とする。 */
-  private fun legsOf(
-    move: Move,
-    input: DayInput,
-  ): List<Leg> =
-    MoveLegs.split(move, input.activities, input.steps).map { leg ->
-      val rail = input.railways?.let { RailGuess.guess(move, leg.startMs, leg.endMs, leg.mode, it) }
-      if (rail != null) leg.copy(mode = MoveMode.TRAIN, rail = rail) else leg
-    }
 
   /** 中心から半径の内にある名前付きの場所のうち、いちばん近いもの。 */
   fun matchPlace(
@@ -229,20 +216,9 @@ object Timeline {
     val from = max(trace.startMs, startMs)
     val to = min(trace.endMs, endMs)
     return when (trace) {
-      is Stay -> {
-        trace.copy(startMs = from, endMs = to)
-      }
-
-      is Move -> {
-        val path = clipPath(trace.path, from, to)
-        // 切られていない移動は、経路と全体を同じものにしておく（Timeline.dayMove はこれで見分ける）
-        val context = if (trace.context === trace.path) path else clipPath(trace.context, from, to)
-        trace.copy(startMs = from, endMs = to, path = path, context = context)
-      }
-
-      is Gap -> {
-        trace.copy(startMs = from, endMs = to)
-      }
+      is Stay -> trace.copy(startMs = from, endMs = to)
+      is Move -> trace.copy(startMs = from, endMs = to, path = clipPath(trace.path, from, to))
+      is Gap -> trace.copy(startMs = from, endMs = to)
     }
   }
 

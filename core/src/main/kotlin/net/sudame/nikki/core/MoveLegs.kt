@@ -48,7 +48,7 @@ object MoveLegs {
       val count = Steps.between(steps, move.startMs, move.endMs)
       return listOf(Leg(move.startMs, move.endMs, MoveModes.fromSpeed(0.0, move.endMs - move.startMs, count), emptyList(), count))
     }
-    val runs = absorbShort(runs(move, events))
+    val runs = absorbShort(runs(move, events), keepFirst = move.afterGap, keepLast = move.beforeGap)
     val ends = listOf(positionAt(move.path, move.startMs), positionAt(move.path, move.endMs))
     if (runs.isEmpty()) return listOf(leg(move, ends[0], ends[1], null, steps))
     val times = runs.zipWithNext { a, b -> (a.endMs + b.startMs) / 2 }
@@ -155,10 +155,16 @@ object MoveLegs {
    * 短い動きを、いちばん短いものから順に前後へ吸収する。
    * 前後が同じ動きなら 3 つを 1 つにし、違えば長く続いた方に入れる。
    */
-  private fun absorbShort(runs: List<Run>): List<Run> {
+  private fun absorbShort(
+    runs: List<Run>,
+    keepFirst: Boolean = false,
+    keepLast: Boolean = false,
+  ): List<Run> {
     var list = joinSame(runs)
     while (list.size > 1) {
-      val i = list.indices.filter { list[it].length < MIN_LEG_MS }.minByOrNull { list[it].length } ?: break
+      // 記録なしに接する端の動きは、短くても吸い込まない。記録なしの直後に駅へ歩いた 2 分を乗り物の区切りに入れると、乗る前の点が見えなくなる
+      val kept = setOfNotNull(0.takeIf { keepFirst }, list.lastIndex.takeIf { keepLast })
+      val i = list.indices.filter { it !in kept && list[it].length < MIN_LEG_MS }.minByOrNull { list[it].length } ?: break
       val prev = list.getOrNull(i - 1)
       val next = list.getOrNull(i + 1)
       val into =
@@ -173,31 +179,6 @@ object MoveLegs {
     return list
   }
 
-  /**
-   * 区切り [leg] を [fromMs] から [toMs] までに切り取る。重ならなければ null。記録なしで切られた移動に、切られる前の区切りを当てるのに使う。
-   * 切り取った徒歩の区切りは、点がまばらになって速すぎることがある。道のりと時間から出す平均の速さが時速 8km を超えれば、徒歩にしない。
-   * 切り取る前の長い区切りでは、遅い点の間が多くて速さの中央値が徒歩に収まっていても、切り取った短い区切りには当てはまらないためである。
-   */
-  fun clip(
-    leg: Leg,
-    fromMs: Long,
-    toMs: Long,
-  ): Leg? {
-    val start = max(leg.startMs, fromMs)
-    val end = min(leg.endMs, toMs)
-    if (end <= start) return null
-    if (start == leg.startMs && end == leg.endMs) return leg
-    val path = pathBetween(leg.path, positionAt(leg.path, start), positionAt(leg.path, end))
-    val distanceM = Geo.pathLengthM(path)
-    val mode =
-      if (leg.mode == MoveMode.WALK) {
-        MoveModes.of(ActivityKind.WALKING, distanceM, end - start, max(typicalSpeed(path), distanceM / ((end - start) / 1000.0)), leg.steps)
-      } else {
-        leg.mode
-      }
-    return leg.copy(startMs = start, endMs = end, mode = mode, path = path)
-  }
-
   /** [from] の位置から [to] の位置までの区切り。手段は [kind] と速さから決める。 */
   private fun leg(
     move: Move,
@@ -208,7 +189,13 @@ object MoveLegs {
   ): Leg {
     val path = pathBetween(move.path, from, to)
     val count = Steps.between(steps, from.timeMs, to.timeMs)
-    val mode = MoveModes.of(kind, Geo.pathLengthM(path), to.timeMs - from.timeMs, typicalSpeed(path), count)
+    val distanceM = Geo.pathLengthM(path)
+    val durationMs = to.timeMs - from.timeMs
+    // 記録なしに接する移動は、記録なしの手前や後ろで切られて区切りが短く、点もまばらになりやすい。
+    // 中央値だけでは見落とすので、道のりと時間の平均が速すぎても、歩きや走りにしない
+    val speed =
+      if (move.afterGap || move.beforeGap) max(typicalSpeed(path), if (durationMs > 0) distanceM / (durationMs / 1000.0) else 0.0) else typicalSpeed(path)
+    val mode = MoveModes.of(kind, distanceM, durationMs, speed, count)
     return Leg(from.timeMs, to.timeMs, mode, path, count)
   }
 

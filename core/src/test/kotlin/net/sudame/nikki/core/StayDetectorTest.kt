@@ -289,4 +289,33 @@ class StayDetectorTest {
     val ended = listOf(ActivityEvent(at(10), ActivityKind.IN_VEHICLE, imported = true), ActivityEvent(at(12), ActivityKind.STILL, imported = true))
     assertEquals(asGap, StayDetector.traces(points, activities = ended).map { it::class })
   }
+
+  @Test
+  fun `記録なしに接する移動では、同じ時刻に並んだ点を前後に近い 1 つにする`() {
+    // 記録なしの後、9:32 に 2km ずれた点が同じ時刻にもう 1 つ入っている
+    val points =
+      still(at(7), at(8)) +
+        listOf(
+          point(at(9, 30), northM = 5000.0),
+          point(at(9, 31), northM = 5150.0),
+          point(at(9, 32), northM = 7300.0),
+          point(at(9, 32), northM = 5300.0),
+          point(at(9, 33), northM = 5450.0),
+        ) +
+        still(at(9, 40), at(10), northM = 5600.0)
+    val traces = StayDetector.traces(points)
+    assertEquals(listOf(Stay::class, Gap::class, Move::class, Stay::class), traces.map { it::class })
+    val move = traces[2] as Move
+    assertTrue(move.afterGap)
+    assertEquals(listOf(at(9, 30), at(9, 31), at(9, 32), at(9, 33), at(9, 40)), move.path.map { it.timeMs })
+    assertEquals(600.0, move.distanceM, 5.0)
+
+    // 記録なしに接しない移動では、点をそのまま残す（記録なしを入れる前と同じ見え方を保つ）
+    val plain =
+      still(at(7), at(8)) +
+        listOf(point(at(8, 2), northM = 300.0), point(at(8, 2), northM = 2300.0), point(at(8, 4), northM = 600.0)) +
+        still(at(8, 6), at(9), northM = 900.0)
+    val kept = StayDetector.traces(plain).filterIsInstance<Move>().single()
+    assertEquals(2, kept.path.count { it.timeMs == at(8, 2) })
+  }
 }
