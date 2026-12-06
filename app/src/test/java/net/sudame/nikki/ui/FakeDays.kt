@@ -6,6 +6,7 @@ import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.Entry
 import net.sudame.nikki.core.KnownPlace
+import net.sudame.nikki.core.Leg
 import net.sudame.nikki.core.LocationPoint
 import net.sudame.nikki.core.Move
 import net.sudame.nikki.core.MoveEntry
@@ -58,14 +59,38 @@ object FakeDays {
     distanceDeg: Double,
     steps: Long = 0,
     rail: RailRoute? = null,
-  ) = MoveEntry(
-    Move(from, to, listOf(point(from, 0.0, 0.0), point(to, distanceDeg, distanceDeg))),
-    mode,
-    steps,
-    emptyList(),
-    emptyList(),
-    rail,
+  ): MoveEntry {
+    val path = listOf(point(from, 0.0, 0.0), point(to, distanceDeg, distanceDeg))
+    return MoveEntry(Move(from, to, path), listOf(Leg(from, to, mode, path, steps, rail)), steps, emptyList(), emptyList())
+  }
+
+  /** 移動の 1 区切りの見本。[minutes] 分と [seconds] 秒で、北東へ [distanceDeg] 度だけ進む。 */
+  data class LegSpec(
+    val minutes: Int,
+    val mode: MoveMode,
+    val distanceDeg: Double,
+    val steps: Long = 0,
+    val rail: RailRoute? = null,
+    val seconds: Int = 0,
   )
+
+  /** [from] から、[specs] の区切りを順につないだ移動。 */
+  fun trip(
+    from: Long,
+    vararg specs: LegSpec,
+  ): MoveEntry {
+    var t = from
+    var d = 0.0
+    val legs =
+      specs.map { spec ->
+        val start = point(t, d, d)
+        t += spec.minutes * 60_000L + spec.seconds * 1_000L
+        d += spec.distanceDeg
+        Leg(start.timeMs, t, spec.mode, listOf(start, point(t, d, d)), spec.steps, spec.rail)
+      }
+    val path = listOf(legs.first().path.first()) + legs.map { it.path.last() }
+    return MoveEntry(Move(from, t, path), legs, legs.sumOf { it.steps }, emptyList(), emptyList())
+  }
 
   fun known(name: String) = KnownPlace(id = 1, name = name, latitude = 35.0, longitude = 139.0)
 
@@ -182,6 +207,61 @@ object FakeDays {
       yearsAgo = listOf(glance),
       yearsAgoNames = mapOf(stays[1].startMs to PlaceName("喫茶こもれび", fromGoogle = true)),
       yearsAgoNamed = setOf(glance),
+    )
+  }
+
+  /**
+   * 徒歩・電車・徒歩の通勤と、種類の分からない乗り物の移動がある日。
+   * 区切りの境目は 8:22:50 と 8:43:10 で、秒の端数がある。画面の時刻と区切りの時間が合うかを見る。
+   */
+  val commute =
+    trip(
+      at(8, 10),
+      LegSpec(12, MoveMode.WALK, 0.006, steps = 1_300, seconds = 50),
+      LegSpec(20, MoveMode.TRAIN, 0.06, rail = RailRoute(listOf("さくら線"), listOf(listOf("みなみ台"), listOf("きた浜"))), seconds = 20),
+      LegSpec(9, MoveMode.WALK, 0.004, steps = 900),
+    )
+  val ride = move(at(17, 30), at(17, 55), MoveMode.VEHICLE, 0.08)
+  val legsDay: DayState by lazy {
+    val office = stay(commute.endMs, ride.startMs, dLat = 0.07, dLon = 0.07, place = known("仕事場"), steps = 400)
+    val back = stay(ride.endMs, at(23), dLat = 0.15, dLon = 0.15, place = known("自宅"))
+    val hourly = List(24) { h -> mapOf(4 to 2_200L, 13 to 400L)[h] ?: 0L }
+    DayState(
+      date = date,
+      timeline = timeline(listOf(home, commute, office, ride, back), hourly),
+      dayNoteLoaded = true,
+    )
+  }
+
+  /** 区切りが多く、駅や路線の名前が長い移動の日。 */
+  val longTrip =
+    trip(
+      at(9),
+      LegSpec(8, MoveMode.WALK, 0.004, steps = 800),
+      LegSpec(
+        34,
+        MoveMode.TRAIN,
+        0.2,
+        rail =
+          RailRoute(
+            listOf("ひがしやまなみ高原鉄道本線", "にしかわらまち臨海線"),
+            listOf(listOf("ひがしやまなみ高原中央公園前"), listOf("みなとみらいかわら", "かわらまち海浜公園"), listOf("にしかわらまち臨海総合運動場前")),
+          ),
+      ),
+      LegSpec(6, MoveMode.WALK, 0.003, steps = 600),
+      LegSpec(18, MoveMode.BUS, 0.05),
+      LegSpec(4, MoveMode.WALK, 0.002, steps = 400),
+      LegSpec(25, MoveMode.BICYCLE, 0.04),
+    )
+  val manyLegsDay: DayState by lazy {
+    val start = home.copy(segment = home.segment.copy(endMs = longTrip.startMs))
+    val goal = stay(longTrip.endMs, at(15), dLat = 0.3, dLon = 0.3)
+    val hourly = List(24) { h -> mapOf(5 to 1_800L)[h] ?: 0L }
+    DayState(
+      date = date,
+      timeline = timeline(listOf(start, longTrip, goal), hourly),
+      names = mapOf(goal.startMs to PlaceName("みなと公園", fromGoogle = true)),
+      dayNoteLoaded = true,
     )
   }
 }
