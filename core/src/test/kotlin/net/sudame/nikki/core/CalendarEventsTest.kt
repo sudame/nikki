@@ -198,9 +198,93 @@ class CalendarEventsTest {
   }
 
   @Test
-  fun `名前のない予定には仮の名前を付け、前後の空白は落とす`() {
-    val result = arrange(listOf(event("  ", at(10), at(11)), event(" 散歩 ", at(12), at(13))))
-    assertEquals(listOf("名前のない予定", "散歩"), result.unmatched.map { it.title })
+  fun `名前のない予定は出さず、前後の空白は落とす`() {
+    val result =
+      arrange(
+        listOf(event("  ", at(10), at(11)), event("", at(10), at(11)), event(" 散歩 ", at(12), at(13)), allDay("", DAY)),
+        listOf(stay(at(9), at(11))),
+      )
+    assertTrue(result.byStay.isEmpty())
+    assertTrue(result.allDay.isEmpty())
+    assertEquals(listOf("散歩"), result.unmatched.map { it.title })
+  }
+
+  @Test
+  fun `上限までは畳まずに出し、切り替えの文言も出さない`() {
+    val events = (1..3).map { event("会議$it", at(9 + it), at(10 + it)) }
+    assertEquals(FoldedEvents(events, hidden = 0, toggle = null), CalendarEvents.fold(events))
+    assertEquals(FoldedEvents(events, hidden = 0, toggle = null), CalendarEvents.fold(events, open = true))
+    assertEquals(FoldedEvents(emptyList(), hidden = 0, toggle = null), CalendarEvents.fold(emptyList()))
+  }
+
+  @Test
+  fun `上限を超えた予定は先頭の 3 件と「ほか n 件」にし、開くと全部と「たたむ」にする`() {
+    val events = (1..30).map { event("会議$it", at(4) + it * 60_000L, at(5) + it * 60_000L) }
+    assertEquals(3, CalendarEvents.MAX_SHOWN)
+    assertEquals(FoldedEvents(events.take(3), hidden = 27, toggle = "ほか 27 件"), CalendarEvents.fold(events))
+    assertEquals(FoldedEvents(events, hidden = 27, toggle = "たたむ"), CalendarEvents.fold(events, open = true))
+  }
+
+  @Test
+  fun `カレンダーの鍵はアカウントの種類・アカウント名・所有者・名前で作る`() {
+    val key = CalendarEvents.calendarKey("com.google", "someone@example.com", "someone@example.com", "仕事")
+    assertEquals(key, CalendarEvents.calendarKey("com.google", "someone@example.com", "someone@example.com", "仕事"))
+    assertFalse(key == CalendarEvents.calendarKey("LOCAL", "someone@example.com", "someone@example.com", "仕事"))
+    assertFalse(key == CalendarEvents.calendarKey("com.google", "other@example.com", "someone@example.com", "仕事"))
+    assertFalse(key == CalendarEvents.calendarKey("com.google", "someone@example.com", "other@example.com", "仕事"))
+    assertFalse(key == CalendarEvents.calendarKey("com.google", "someone@example.com", "someone@example.com", "家族"))
+    // 区切りがずれても同じ鍵にならない
+    assertFalse(CalendarEvents.calendarKey("a", "bc", null, null) == CalendarEvents.calendarKey("ab", "c", null, null))
+  }
+
+  @Test
+  fun `鍵がぶつかるカレンダーだけ、行 ID を足して区別する`() {
+    val keys = CalendarEvents.distinctKeys(listOf(1L to "a", 2L to "b", 3L to "b", 4L to "c"))
+    assertEquals("a", keys[1L])
+    assertEquals("c", keys[4L])
+    assertFalse(keys[2L] == keys[3L])
+    assertFalse(keys[2L] == "b")
+    assertEquals(4, keys.values.toSet().size)
+  }
+
+  @Test
+  fun `選んだカレンダーだけを読み、選んでいなければすべて読む`() {
+    assertTrue(CalendarEvents.reads("a", "someone@example.com", chosen = null))
+    assertTrue(CalendarEvents.reads(null, "someone@example.com", chosen = null))
+    assertTrue(CalendarEvents.reads("a", "someone@example.com", chosen = setOf("a", "b")))
+    assertFalse(CalendarEvents.reads("c", "someone@example.com", chosen = setOf("a", "b")))
+    assertFalse(CalendarEvents.reads(null, "someone@example.com", chosen = setOf("a", "b")))
+    assertFalse(CalendarEvents.reads("a", "someone@example.com", chosen = emptySet()))
+  }
+
+  @Test
+  fun `祝日のカレンダーは選んでいても読まない`() {
+    val holiday = "ja.japanese#holiday@group.v.calendar.google.com"
+    assertFalse(CalendarEvents.reads("h", holiday, chosen = null))
+    assertFalse(CalendarEvents.reads("h", holiday, chosen = setOf("h")))
+  }
+
+  @Test
+  fun `選んだカレンダーが一つも端末にないときは、すべて出す`() {
+    assertEquals(null, CalendarEvents.effective(setOf("消えた"), listOf("a", "b")))
+    // 一つでも残っていれば、端末にない鍵も消さずに持っておく。アカウントを戻したときに選び直さなくてよい
+    assertEquals(setOf("a", "消えた"), CalendarEvents.effective(setOf("a", "消えた"), listOf("a", "b")))
+    assertEquals(null, CalendarEvents.effective(null, listOf("a")))
+    // すべて外したのは本人の選択なので、そのまま何も出さない
+    assertEquals(emptySet<String>(), CalendarEvents.effective(emptySet(), listOf("a", "b")))
+  }
+
+  @Test
+  fun `はじめてチェックを外すと、ほかの表示中のカレンダーを選んだことになる`() {
+    assertEquals(setOf("a", "c"), CalendarEvents.choose(chosen = null, all = listOf("a", "b", "c"), key = "b", shown = false))
+    assertEquals(null, CalendarEvents.choose(chosen = null, all = listOf("a", "b", "c"), key = "b", shown = true))
+  }
+
+  @Test
+  fun `選んだあとはチェックのとおりに足し引きする`() {
+    assertEquals(setOf("a", "b"), CalendarEvents.choose(chosen = setOf("a"), all = listOf("a", "b", "c"), key = "b", shown = true))
+    assertEquals(emptySet<String>(), CalendarEvents.choose(chosen = setOf("a"), all = listOf("a", "b", "c"), key = "a", shown = false))
+    assertEquals(setOf("a"), CalendarEvents.choose(chosen = setOf("a"), all = listOf("a", "b", "c"), key = "c", shown = false))
   }
 
   @Test

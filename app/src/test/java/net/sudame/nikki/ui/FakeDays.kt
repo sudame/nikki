@@ -174,6 +174,41 @@ object FakeDays {
     )
   }
 
+  /** 予定の多い日の、予定が 6 件重なる滞在。 */
+  val library = stay(at(12, 20), at(17), dLat = 0.01, dLon = 0.01, place = known("市立図書館"))
+
+  /**
+   * 予定が 3 件の滞在と 6 件の滞在があり、見出しの下にも予定が 5 件ある日。「ほか n 件」の畳み方を見る。
+   * 開いた状態を見るときは、[DayState.openEvents] に滞在の始まりの時刻か [HEADER_EVENTS] を入れる。
+   */
+  val eventsDay: DayState by lazy {
+    val office = stay(at(9), at(12), place = known("仕事場"))
+    val walk = move(at(12), at(12, 20), MoveMode.WALK, 0.005)
+    val office3 =
+      listOf(
+        CalendarEvent("朝会", at(9), at(9, 30)),
+        CalendarEvent("資料づくり", at(10), at(10, 30)),
+        CalendarEvent("昼前の確認", at(11, 30), at(11, 45)),
+      )
+    val library6 = (1..6).map { CalendarEvent("勉強会 $it", at(12, 30) + (it - 1) * 40 * 60_000L, at(13) + (it - 1) * 40 * 60_000L) }
+    DayState(
+      date = date,
+      timeline = timeline(listOf(office, walk, library)),
+      dayNoteLoaded = true,
+      events =
+        DayEvents(
+          allDay = listOf(CalendarEvent("資源ごみの日", 0, 0, allDay = true), CalendarEvent("町内の清掃", 0, 0, allDay = true)),
+          byStay = mapOf(office.startMs to office3, library.startMs to library6),
+          unmatched =
+            listOf(
+              CalendarEvent("夕方の電話", at(18), at(18, 15)),
+              CalendarEvent("夜の連絡", at(19), at(19, 10)),
+              CalendarEvent("日記を書く", at(20, 30), at(20, 45)),
+            ),
+        ),
+    )
+  }
+
   /** 場所や路線の名前がとても長い日。折り返しと省略を見る。 */
   val longNamesDay: DayState by lazy {
     val own = stay(at(7), at(9), place = known("とても長い名前を付けてしまった、川沿いの公園の東側にある大きなけやきの木の下のベンチ"))

@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.sudame.nikki.core.CalendarEvents
+import net.sudame.nikki.core.CalendarSelection
 import net.sudame.nikki.core.DayClock
 import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayInput
@@ -44,6 +45,7 @@ import net.sudame.nikki.core.Timeline
 import net.sudame.nikki.core.YearsAgo
 import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.nikki
+import net.sudame.nikki.sources.DeviceCalendar
 import net.sudame.nikki.sources.ImportResult
 import net.sudame.nikki.sources.PlaceName
 import net.sudame.nikki.tracking.Tracker
@@ -89,7 +91,15 @@ data class DayState(
   val yearsAgoNamed: Set<YearsAgoGlance> = emptySet(),
   /** 端末のカレンダーの予定。保存せず、開くたびに読む。 */
   val events: DayEvents = DayEvents(),
+  /** 「ほか n 件」を開いた予定の並び。滞在の始まりの時刻か [HEADER_EVENTS] で持つ。別の日を開くと畳む。 */
+  val openEvents: Set<Long> = emptySet(),
 )
+
+/** 予定の並び [key]（滞在の始まりの時刻か [HEADER_EVENTS]）の「ほか n 件」を開け閉めした状態。 */
+fun DayState.withEventsToggled(key: Long): DayState = copy(openEvents = if (key in openEvents) openEvents - key else openEvents + key)
+
+/** [DayState.openEvents] で、日の見出しの下の予定を表す値。 */
+const val HEADER_EVENTS = Long.MIN_VALUE
 
 data class MonthState(
   val month: YearMonth,
@@ -125,6 +135,10 @@ data class UiState(
   val setup: Setup = Setup(),
   val importing: ImportState = ImportState(),
   val candidates: CandidatesState = CandidatesState(),
+  /** 端末の表示中のカレンダー。設定の画面で、予定を出すものを選ぶ。 */
+  val calendars: List<DeviceCalendar> = emptyList(),
+  /** 予定を出すカレンダーとして選んだ鍵（[DeviceCalendar.key]）。null ならすべて出す。 */
+  val chosenCalendars: Set<String>? = null,
 )
 
 class MainViewModel(
@@ -136,6 +150,9 @@ class MainViewModel(
   private val _state = MutableStateFlow(UiState(zone, today, DayState(today), MonthState(YearMonth.from(today))))
   val state: StateFlow<UiState> = _state
   private var dayJob: Job? = null
+
+  /** 予定を出すカレンダーの選択。チェックを変えたら保存する。 */
+  private val selection = CalendarSelection { app.calendarChoices.save(it) }
 
   /** シートで出した候補。同じ場所でシートを開き直したときに、問い合わせ直さない。 */
   private val candidateCache = mutableMapOf<String, List<PlaceCandidate>>()
@@ -184,6 +201,38 @@ class MainViewModel(
     loadDay(_state.value.day.date)
     loadMonth(_state.value.month.month)
     loadPlaces()
+    loadCalendars()
+  }
+
+  private fun loadCalendars() {
+    val token = selection.startLoad()
+    viewModelScope.launch {
+      // 設定には表示中のものだけを並べ、選んだものが端末にあるかは非表示のものも含めて見る
+      val (calendars, all, stored) =
+        withContext(Dispatchers.IO) {
+          Triple(app.calendar.calendars(), app.calendar.calendars(visibleOnly = false), app.calendarChoices.chosen())
+        }
+      val chosen = selection.loaded(token, calendars.map { it.key }, stored, existing = all.map { it.key })
+      _state.update { it.copy(calendars = calendars, chosenCalendars = chosen) }
+    }
+  }
+
+  /**
+   * カレンダー [key] の予定を出すかどうかを選ぶ。選んだら保存して、いま見ている日を読み直す。
+   * 続けて押したときに書く順が入れ替わらないよう、画面のスレッドで書く（apply なので待たない）。
+   */
+  fun showCalendar(
+    key: String,
+    shown: Boolean,
+  ) {
+    val chosen = selection.set(key, shown)
+    _state.update { it.copy(chosenCalendars = chosen) }
+    loadDay(_state.value.day.date)
+  }
+
+  /** 予定の並び [key]（滞在の始まりの時刻か [HEADER_EVENTS]）の「ほか n 件」を開け閉めする。 */
+  fun toggleEvents(key: Long) {
+    _state.update { it.copy(day = it.day.withEventsToggled(key)) }
   }
 
   fun selectDate(date: LocalDate) {
@@ -385,7 +434,8 @@ class MainViewModel(
     // 終日の予定は UTC の 0 時で持つので、時刻帯の分だけ範囲の外に落ちないよう、前後に 1 日ずつ広げて読む
     val margin = 24 * 3_600_000L
     return try {
-      CalendarEvents.arrange(date, zone, app.calendar.read(timeline.startMs - margin, timeline.endMs + margin), timeline.entries)
+      val events = app.calendar.read(timeline.startMs - margin, timeline.endMs + margin, app.calendarChoices.chosen())
+      CalendarEvents.arrange(date, zone, events, timeline.entries)
     } catch (e: Exception) {
       Log.w(TAG, "カレンダーの予定を読めなかった", e)
       DayEvents()
