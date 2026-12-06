@@ -105,6 +105,12 @@ class AutoPlaceTest {
   }
 
   @Test
+  fun `最後の点から間もない滞在は、まだ続いているとみなす`() {
+    assertTrue(AutoPlace.isOngoing(at(12), at(12, 19)))
+    assertFalse(AutoPlace.isOngoing(at(12), at(12, 20)))
+  }
+
+  @Test
   fun `駅のそばでも短い滞在なら近くの施設を探さない`() {
     assertFalse(AutoPlace.wantsNearbyBesideStation(short))
     assertTrue(AutoPlace.wantsNearbyBesideStation(long))

@@ -131,6 +131,12 @@ object AutoPlace {
   const val MODEL = "jev-1.14.0"
   const val QUESTION_ID = "place"
 
+  /**
+   * 最後の点からこれより短い間しか経っていない滞在は、まだ続いているとみなす。止まっている間は 10 分おきに点を取るので、その間隔に余裕を足す。
+   * 続いている滞在は長さが決まらないので、Jev に問わず、当てた施設も保存しない。
+   */
+  const val ONGOING_MS = 20 * 60_000L
+
   /** 駅の近くでこれより短い滞在は、乗り換えや待ち合わせとみなし、規則どおり駅を当てる。 */
   const val SHORT_STAY_MS = 30 * 60_000L
 
@@ -172,6 +178,11 @@ object AutoPlace {
    * 短い滞在なら駅に決まるので、施設を探さない（Places API の問い合わせを増やさない）。
    */
   fun wantsNearbyBesideStation(durationMs: Long): Boolean = durationMs > SHORT_STAY_MS
+
+  fun isOngoing(
+    endMs: Long,
+    nowMs: Long,
+  ): Boolean = nowMs - endMs < ONGOING_MS
 
   /** 候補から、規則で決めるか Jev に問うかを決める。 */
   fun decide(

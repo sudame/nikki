@@ -9,6 +9,7 @@ import net.sudame.nikki.core.AutoPick
 import net.sudame.nikki.core.AutoPlace
 import net.sudame.nikki.core.PastStays
 import net.sudame.nikki.core.PlaceCandidate
+import net.sudame.nikki.core.PlaceCandidates
 import net.sudame.nikki.core.PlaceNames
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayFacts
@@ -35,6 +36,7 @@ class PlaceNamer(
   private val places: PlaceLookup,
   private val judge: PlaceJudge = NoJudge,
   private val zone: ZoneId = ZoneId.systemDefault(),
+  private val now: () -> Long = System::currentTimeMillis,
 ) {
   /** アプリを開いている間だけ覚える名前。値が null なら、その場所 ID からは名前が引けない。 */
   private val names: MutableMap<String, String?> = java.util.Collections.synchronizedMap(mutableMapOf())
@@ -47,6 +49,9 @@ class PlaceNamer(
 
   /** Jev に問うた滞在の場所（`placeKey`）。同じ日を続けて開いても、同じ場所で二度問わない。 */
   private val asked: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+
+  /** まだ続いている滞在に、規則で仮に当てた施設の場所 ID（空なら施設なし）と、当てた時刻。保存せず、しばらくの間だけ使う。 */
+  private val provisional: MutableMap<String, Pair<String, Long>> = java.util.Collections.synchronizedMap(mutableMapOf())
 
   /**
    * 滞在の名前と、それが Places API から引いたもの（帰属の表示が要る）かどうか。
@@ -116,6 +121,7 @@ class PlaceNamer(
     stay: Stay?,
   ): String? {
     repository.placeRef(key)?.let { return it.ifBlank { null } }
+    if (stay != null && AutoPlace.isOngoing(stay.endMs, now())) return provisionalPlaceId(key, latitude, longitude)
     val judging = stay != null && judge.available() && !judgeDenied
     val durationMs = stay?.let { it.endMs - it.startMs } ?: 0L
     return when (val result = places.pickCandidates(latitude, longitude, judging && AutoPlace.wantsNearbyBesideStation(durationMs))) {
@@ -136,6 +142,27 @@ class PlaceNamer(
         null.also { denied = true }
       }
     }
+  }
+
+  /**
+   * まだ続いている滞在に当てる施設。長さが決まらないので Jev には問わず、規則で選んで保存しない。
+   * 滞在が終わったあとに開いたとき、改めて選んで保存する。開くたびに Places API を引かないよう、[AutoPlace.ONGOING_MS] の間は覚えておく。
+   */
+  private fun provisionalPlaceId(
+    key: String,
+    latitude: Double,
+    longitude: Double,
+  ): String? {
+    provisional[key]?.let { (id, atMs) -> if (now() - atMs < AutoPlace.ONGOING_MS) return id.ifBlank { null } }
+    val id =
+      when (val result = places.pickCandidates(latitude, longitude, withNearbyBesideStation = false)) {
+        is Lookup.Found -> PlaceCandidates.best(latitude, longitude, result.value)?.placeId.orEmpty()
+        Lookup.None -> ""
+        Lookup.Failed -> return null
+        Lookup.Denied -> return null.also { denied = true }
+      }
+    provisional[key] = id to now()
+    return id.ifBlank { null }
   }
 
   /** 候補から当てる施設を選ぶ。規則で決めにくく、[stay] があれば Jev に問う。答えが使えなければ規則で選ぶ。 */

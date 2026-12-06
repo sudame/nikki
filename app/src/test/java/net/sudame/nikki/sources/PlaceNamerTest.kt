@@ -113,6 +113,20 @@ class PlaceNamerTest {
     assertEquals(Lookup.Failed, PlacesClient.withNearby(Lookup.Failed, besideStation = true, nearby))
     assertEquals(Lookup.Denied, PlacesClient.withNearby(Lookup.Denied, besideStation = true, nearby))
     assertEquals(2, searched)
+    // 駅のそばで近くの施設を探して失敗したら、駅だけで決めずに失敗を返す
+    assertEquals(Lookup.Failed, PlacesClient.withNearby(Lookup.Found(station), besideStation = true) { Lookup.Failed })
+    assertEquals(Lookup.Denied, PlacesClient.withNearby(Lookup.Found(station), besideStation = true) { Lookup.Denied })
+    assertEquals(Lookup.Found(station), PlacesClient.withNearby(Lookup.Found(station), besideStation = true) { Lookup.None })
+  }
+
+  @Test
+  fun `滞在の中心から 150m を超える駅は、駅として扱わない`() {
+    val near = PlaceCandidate("", 35.68 + 140 / 111_320.0, 139.76, placeId = "near")
+    val far = PlaceCandidate("", 35.68 + 160 / 111_320.0, 139.76, placeId = "far")
+    assertEquals(Lookup.Found(listOf(near)), PlacesClient.withinStationRadius(35.68, 139.76, Lookup.Found(listOf(near, far))))
+    // 選べる駅が残らなければ None にし、近くの施設を探させる
+    assertEquals(Lookup.None, PlacesClient.withinStationRadius(35.68, 139.76, Lookup.Found(listOf(far))))
+    assertEquals(Lookup.Failed, PlacesClient.withinStationRadius(35.68, 139.76, Lookup.Failed))
   }
 
   @Test

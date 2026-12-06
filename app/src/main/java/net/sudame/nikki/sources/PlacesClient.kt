@@ -3,6 +3,7 @@ package net.sudame.nikki.sources
 import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
+import net.sudame.nikki.core.Geo
 import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceCandidates
 import org.json.JSONArray
@@ -84,7 +85,8 @@ class PlacesClient(
     withNearbyBesideStation: Boolean,
   ): Lookup<List<PlaceCandidate>> {
     // 大きな駅の構内には店が多く、近い順の一覧に駅が入らないことがある。駅だけを先に探す
-    val stations = searchStations(latitude, longitude, PICK_FIELDS)
+    // 検索の円の縁にある駅は、滞在の中心からの距離で測ると 150m を超えることがある。選べない駅しかなければ、近くの施設を探す
+    val stations = withinStationRadius(latitude, longitude, searchStations(latitude, longitude, PICK_FIELDS))
     // どれを当てるかは :core の AutoPlace が決める
     return withNearby(stations, withNearbyBesideStation) {
       request(
@@ -216,6 +218,7 @@ class PlacesClient(
      * 駅を探した結果に、[nearby] で探した近くの施設を足す。
      * 駅が見つかったときは、[besideStation] のときだけ近くの施設も探す。駅が見つからなかったとき（None）は必ず探す。
      * 駅の問い合わせの失敗やキーの拒否は、そのまま返して保存させない。駅を探せないまま近くの施設を当てると、駅を優先する規則が崩れるためである。
+     * 駅のそばで近くの施設を探して失敗したときも、そのまま返す。駅だけで決めて保存すると、その場所では二度と施設を候補にできないためである。
      */
     fun withNearby(
       stations: Lookup<List<PlaceCandidate>>,
@@ -223,9 +226,34 @@ class PlacesClient(
       nearby: () -> Lookup<List<PlaceCandidate>>,
     ): Lookup<List<PlaceCandidate>> =
       when (stations) {
-        Lookup.Failed, Lookup.Denied -> stations
-        is Lookup.Found -> if (besideStation) mergeCandidates(stations, nearby()) else stations
-        Lookup.None -> nearby()
+        Lookup.Failed, Lookup.Denied -> {
+          stations
+        }
+
+        is Lookup.Found -> {
+          if (!besideStation) {
+            stations
+          } else {
+            when (val found = nearby()) {
+              Lookup.Failed, Lookup.Denied -> found
+              else -> mergeCandidates(stations, found)
+            }
+          }
+        }
+
+        Lookup.None -> {
+          nearby()
+        }
+      }
+
+    /** 駅のうち、滞在の中心から [PlaceCandidates.STATION_RADIUS_M] 以内のものだけを残す。残らなければ None。 */
+    fun withinStationRadius(
+      latitude: Double,
+      longitude: Double,
+      stations: Lookup<List<PlaceCandidate>>,
+    ): Lookup<List<PlaceCandidate>> =
+      stations.map { list ->
+        list.filter { Geo.distanceM(latitude, longitude, it.latitude, it.longitude) <= PlaceCandidates.STATION_RADIUS_M }.takeIf { it.isNotEmpty() }
       }
 
     /**

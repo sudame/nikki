@@ -42,6 +42,9 @@ class PlaceNamerJudgeTest {
 
   private val stay = Stay(at(6, 12, 10), at(6, 13, 30), lat, lon, emptyList())
 
+  /** 滞在が終わって 1 時間たった時刻。 */
+  private val later = { stay.endMs + 60 * 60_000L }
+
   private fun north(
     id: String,
     meters: Double,
@@ -54,6 +57,7 @@ class PlaceNamerJudgeTest {
     val nearby: Lookup<List<PlaceCandidate>>,
   ) : PlaceLookup {
     var besideStation: Boolean? = null
+    var calls = 0
 
     override fun available() = true
 
@@ -65,6 +69,7 @@ class PlaceNamerJudgeTest {
       withNearbyBesideStation: Boolean,
     ): Lookup<List<PlaceCandidate>> {
       besideStation = withNearbyBesideStation
+      calls++
       return nearby
     }
 
@@ -100,7 +105,7 @@ class PlaceNamerJudgeTest {
     runBlocking {
       val judge = FakeJudge(answered("候補1" to 0.1, "候補2" to 0.9))
       val lookup = FakeLookup(Lookup.Found(twoShops))
-      assertEquals("見本の店 b", PlaceNamer(context, repository, lookup, judge, zone).text())
+      assertEquals("見本の店 b", PlaceNamer(context, repository, lookup, judge, zone, later).text())
       assertEquals("b", repository.placeRef(key))
       val body = judge.bodies.single()
       // 施設名・場所 ID・座標は送らない
@@ -109,7 +114,7 @@ class PlaceNamerJudgeTest {
       // 長い滞在なので、駅があっても近くの施設を探させる
       assertEquals(true, lookup.besideStation)
       // 次に開いたときは保存した場所 ID を使い、Jev に問わない
-      assertEquals("見本の店 b", PlaceNamer(context, repository, lookup, judge, zone).text())
+      assertEquals("見本の店 b", PlaceNamer(context, repository, lookup, judge, zone, later).text())
       assertEquals(1, judge.bodies.size)
     }
 
@@ -117,7 +122,7 @@ class PlaceNamerJudgeTest {
   fun `Jev が迷えば規則で選ぶ`() =
     runBlocking {
       val judge = FakeJudge(answered("候補1" to 0.4, "候補2" to 0.6))
-      assertEquals("見本の店 a", PlaceNamer(context, repository, FakeLookup(Lookup.Found(twoShops)), judge, zone).text())
+      assertEquals("見本の店 a", PlaceNamer(context, repository, FakeLookup(Lookup.Found(twoShops)), judge, zone, later).text())
       assertEquals("a", repository.placeRef(key))
     }
 
@@ -125,14 +130,14 @@ class PlaceNamerJudgeTest {
   fun `答えの形が崩れていれば規則で選ぶ`() =
     runBlocking {
       val judge = FakeJudge(JudgeAnswer.Answered(null))
-      assertEquals("見本の店 a", PlaceNamer(context, repository, FakeLookup(Lookup.Found(twoShops)), judge, zone).text())
+      assertEquals("見本の店 a", PlaceNamer(context, repository, FakeLookup(Lookup.Found(twoShops)), judge, zone, later).text())
     }
 
   @Test
   fun `通信に失敗したら規則で選んで保存し、同じ場所では二度問わない`() =
     runBlocking {
       val judge = FakeJudge(JudgeAnswer.Failed)
-      val namer = PlaceNamer(context, repository, FakeLookup(Lookup.Found(twoShops)), judge, zone)
+      val namer = PlaceNamer(context, repository, FakeLookup(Lookup.Found(twoShops)), judge, zone, later)
       assertEquals("見本の店 a", namer.text())
       assertEquals("a", repository.placeRef(key))
       // 覚えが消えても、アプリを開いている間は同じ場所で問わない
@@ -147,7 +152,7 @@ class PlaceNamerJudgeTest {
     runBlocking {
       val judge = FakeJudge(JudgeAnswer.Denied)
       val lookup = FakeLookup(Lookup.Found(twoShops))
-      val namer = PlaceNamer(context, repository, lookup, judge, zone)
+      val namer = PlaceNamer(context, repository, lookup, judge, zone, later)
       assertEquals("見本の店 a", namer.text())
       // 別の場所でも問わず、駅のそばの施設も探さない
       assertEquals("見本の店 b", namer.text(latitude = lat + 0.0003))
@@ -161,14 +166,14 @@ class PlaceNamerJudgeTest {
       val judge = FakeJudge(answered("候補1" to 0.1, "候補2" to 0.9))
       // いちばん近い施設がはっきり近い
       val clear = FakeLookup(Lookup.Found(listOf(north("a", 5.0), north("b", 50.0))))
-      assertEquals("見本の店 a", PlaceNamer(context, repository, clear, judge, zone).text())
+      assertEquals("見本の店 a", PlaceNamer(context, repository, clear, judge, zone, later).text())
       repository.deletePlaceRef(key)
       // 滞在の時刻が分からない
-      assertEquals("見本の店 a", PlaceNamer(context, repository, FakeLookup(Lookup.Found(twoShops)), judge, zone).text(stay = null))
+      assertEquals("見本の店 a", PlaceNamer(context, repository, FakeLookup(Lookup.Found(twoShops)), judge, zone, later).text(stay = null))
       repository.deletePlaceRef(key)
       // キーがない
       val noKey = FakeLookup(Lookup.Found(twoShops))
-      assertEquals("見本の店 a", PlaceNamer(context, repository, noKey, FakeJudge(JudgeAnswer.Failed, enabled = false), zone).text())
+      assertEquals("見本の店 a", PlaceNamer(context, repository, noKey, FakeJudge(JudgeAnswer.Failed, enabled = false), zone, later).text())
       assertEquals(false, noKey.besideStation)
       assertTrue(judge.bodies.isEmpty())
     }
@@ -179,16 +184,47 @@ class PlaceNamerJudgeTest {
       val judge = FakeJudge(answered("候補1" to 0.9, "候補2" to 0.1))
       val lookup = FakeLookup(Lookup.Found(listOf(north("st", 100.0, listOf("train_station")))))
       val short = stay.copy(endMs = stay.startMs + 15 * 60_000L)
-      assertEquals("見本の店 st", PlaceNamer(context, repository, lookup, judge, zone).text(stay = short))
+      assertEquals("見本の店 st", PlaceNamer(context, repository, lookup, judge, zone, later).text(stay = short))
       assertEquals(false, lookup.besideStation)
       assertTrue(judge.bodies.isEmpty())
+    }
+
+  @Test
+  fun `続いている滞在は Jev に問わず、規則で仮に当てて保存しない`() =
+    runBlocking {
+      var nowMs = stay.endMs + 5 * 60_000L
+      val judge = FakeJudge(answered("候補1" to 0.1, "候補2" to 0.9))
+      val lookup = FakeLookup(Lookup.Found(twoShops))
+      val namer = PlaceNamer(context, repository, lookup, judge, zone) { nowMs }
+      assertEquals("見本の店 a", namer.text())
+      assertNull(repository.placeRef(key))
+      assertEquals(false, lookup.besideStation)
+      // しばらくは Places API を引き直さない
+      assertEquals("見本の店 a", namer.text())
+      assertEquals(1, lookup.calls)
+      assertTrue(judge.bodies.isEmpty())
+      // 滞在が終わったあとに開けば、Jev に問って保存する
+      nowMs = stay.endMs + 60 * 60_000L
+      assertEquals("見本の店 b", namer.text())
+      assertEquals("b", repository.placeRef(key))
+    }
+
+  @Test
+  fun `続いている滞在で問い合わせに失敗したら、覚えずに次に引き直す`() =
+    runBlocking {
+      val lookup = FakeLookup(Lookup.Failed)
+      val namer = PlaceNamer(context, repository, lookup, FakeJudge(JudgeAnswer.Failed), zone) { stay.endMs }
+      namer.text()
+      namer.text()
+      assertEquals(2, lookup.calls)
+      assertNull(repository.placeRef(key))
     }
 
   @Test
   fun `当てる施設がなければ空で保存する`() =
     runBlocking {
       val judge = FakeJudge(JudgeAnswer.Failed)
-      PlaceNamer(context, repository, FakeLookup(Lookup.Found(listOf(north("far", 90.0)))), judge, zone).text()
+      PlaceNamer(context, repository, FakeLookup(Lookup.Found(listOf(north("far", 90.0)))), judge, zone, later).text()
       assertEquals("", repository.placeRef(key))
     }
 
@@ -199,7 +235,7 @@ class PlaceNamerJudgeTest {
       listOf(at(5, 12, 0), at(5, 12, 20), at(6, 14, 0), at(6, 14, 30)).forEach { repository.addPoint(LocationPoint(it, lat, lon, 10f)) }
       listOf(at(4, 9, 0), at(4, 10, 0)).forEach { repository.addPoint(LocationPoint(it, lat + 0.01, lon, 10f)) }
       val judge = FakeJudge(JudgeAnswer.Failed)
-      PlaceNamer(context, repository, FakeLookup(Lookup.Found(twoShops)), judge, zone).text()
+      PlaceNamer(context, repository, FakeLookup(Lookup.Found(twoShops)), judge, zone, later).text()
       assertTrue(judge.bodies.single(), judge.bodies.single().contains(""""past_stays_here":{"days":1,"time_bands":{"昼":1}}"""))
     }
 
