@@ -3,6 +3,7 @@ package net.sudame.nikki.core
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -70,8 +71,7 @@ object Weathers {
   /** 時刻の天気を使ってよい、滞在の始まりからのずれ。 */
   private const val NEAREST_MS = 30 * 60_000L
 
-  /** 保存するのに要る、1 日分の時刻の数（4 時から翌 4 時まで）。 */
-  private const val HOURS_PER_DAY = 24
+  private const val HOUR_MS = 3_600_000L
 
   /** どの API に問うか。まだ来ていない日と、記録のない昔の日は null で、問わない。 */
   fun apiFor(
@@ -91,20 +91,28 @@ object Weathers {
   fun storable(
     date: LocalDate,
     today: LocalDate,
+    zone: ZoneId,
     weather: SpotWeather,
-  ): Boolean = !date.isAfter(today.minusDays(2)) && weather.day != null && weather.hours.size >= HOURS_PER_DAY
+  ): Boolean {
+    // 4 時から翌 4 時までの時刻の数。夏時間の変わる日は 23 か 25 になる
+    val hoursOfDay = (DayClock.endOf(date, zone) - DayClock.startOf(date, zone)) / HOUR_MS
+    return !date.isAfter(today.minusDays(2)) && weather.day != null && weather.hours.size >= hoursOfDay
+  }
 
   /**
-   * 天気を問う地点。滞在の中心を丸め、同じ地点はまとめて、いた時間の長い順に並べる。
-   * 先頭が見出しの天気に使う地点になる。
+   * 天気を問う地点。滞在の中心を丸め、同じ地点はまとめて、いた時間の合計の長い順に並べる。
+   * 見出しの天気に使う地点（[mainStay] の地点）は、数を絞っても落ちないよう先頭に置く。
    */
-  fun spots(stays: List<Stay>): List<WeatherSpot> =
-    stays
-      .groupBy { WeatherSpot.of(it.latitude, it.longitude) }
-      .entries
-      .sortedByDescending { (_, group) -> group.sumOf { it.endMs - it.startMs } }
-      .map { it.key }
-      .take(MAX_SPOTS)
+  fun spots(stays: List<Stay>): List<WeatherSpot> {
+    val main = mainStay(stays)?.let { WeatherSpot.of(it.latitude, it.longitude) } ?: return emptyList()
+    val byTime =
+      stays
+        .groupBy { WeatherSpot.of(it.latitude, it.longitude) }
+        .entries
+        .sortedByDescending { (_, group) -> group.sumOf { it.endMs - it.startMs } }
+        .map { it.key }
+    return (listOf(main) + (byTime - main)).take(MAX_SPOTS)
+  }
 
   /** いちばん長くいた滞在。見出しの天気と日の出・日の入りの地点に使う。 */
   fun mainStay(stays: List<Stay>): Stay? = stays.maxByOrNull { it.endMs - it.startMs }

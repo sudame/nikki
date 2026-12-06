@@ -90,11 +90,23 @@ class WeatherTest {
   @Test
   fun `おとといより前で、そろった天気だけを保存する`() {
     val full = SpotWeather(WeatherSpot.of(35.0, 139.0), DayWeather(1, 10.0, 2.0), (0 until 24).map { HourWeather(at(4) + it * 3_600_000L, 5.0, 1) })
-    assertTrue(Weathers.storable(DAY.minusDays(2), DAY, full))
-    assertFalse(Weathers.storable(DAY.minusDays(1), DAY, full))
-    assertFalse(Weathers.storable(DAY, DAY, full))
-    assertFalse(Weathers.storable(DAY.minusDays(2), DAY, full.copy(day = null)))
-    assertFalse(Weathers.storable(DAY.minusDays(2), DAY, full.copy(hours = full.hours.drop(1))))
+    assertTrue(Weathers.storable(DAY.minusDays(2), DAY, TOKYO, full))
+    assertFalse(Weathers.storable(DAY.minusDays(1), DAY, TOKYO, full))
+    assertFalse(Weathers.storable(DAY, DAY, TOKYO, full))
+    assertFalse(Weathers.storable(DAY.minusDays(2), DAY, TOKYO, full.copy(day = null)))
+    assertFalse(Weathers.storable(DAY.minusDays(2), DAY, TOKYO, full.copy(hours = full.hours.drop(1))))
+  }
+
+  @Test
+  fun `夏時間に入る日は 23 時間分でそろったとみなす`() {
+    val zone = java.time.ZoneId.of("Europe/Berlin")
+    // 2026 年 3 月 29 日の 2 時に夏時間に入るので、4 時区切りでは 28 日が 23 時間になる
+    val date = java.time.LocalDate.of(2026, 3, 28)
+    val start = DayClock.startOf(date, zone)
+    val hours = (0 until 23).map { HourWeather(start + it * 3_600_000L, 5.0, 1) }
+    val weather = SpotWeather(WeatherSpot.of(52.0, 13.0), DayWeather(1, 10.0, 2.0), hours)
+    assertTrue(Weathers.storable(date, date.plusDays(5), zone, weather))
+    assertFalse(Weathers.storable(date, date.plusDays(5), zone, weather.copy(hours = hours.drop(1))))
   }
 
   @Test
@@ -110,6 +122,24 @@ class WeatherTest {
     assertTrue(Weathers.spots(emptyList()).isEmpty())
     val many = (0 until 20).map { Stay(at(5) + it * MINUTE * 30, at(5) + it * MINUTE * 30 + MINUTE * 20, 35.0 + it * 0.1, 139.0, emptyList()) }
     assertEquals(Weathers.MAX_SPOTS, Weathers.spots(many).size)
+  }
+
+  @Test
+  fun `見出しに使う地点は、合計の時間が短くても先頭に置く`() {
+    // 自宅に 2 回で合わせて 12 時間、職場に 1 回で 9 時間。見出しは 1 回でいちばん長い職場の天気を出す
+    val home = 35.001 to 139.001
+    val office = 35.201 to 139.201
+    val stays =
+      listOf(
+        Stay(at(4), at(8), home.first, home.second, emptyList()),
+        Stay(at(9), at(18), office.first, office.second, emptyList()),
+        Stay(at(20), at(4, date = DAY.plusDays(1)), home.first, home.second, emptyList()),
+      )
+    assertEquals(listOf("35.20,139.20", "35.00,139.00"), Weathers.spots(stays).map { it.key })
+    // 地点が多くても、見出しの地点は落とさない
+    val short = (0 until 20).map { Stay(at(5) + it * MINUTE * 30, at(5) + it * MINUTE * 30 + MINUTE * 20, 36.0 + it * 0.1, 139.0, emptyList()) }
+    val long = Stay(at(16), at(23), 34.0, 135.0, emptyList())
+    assertEquals("34.00,135.00", Weathers.spots(short + long).first().key)
   }
 
   @Test

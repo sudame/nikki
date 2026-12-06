@@ -43,7 +43,7 @@ class WeatherSource(
     if (missing.isEmpty()) return found
     val fetched = lookup.fetch(date, zone, missing, api) ?: return found
     for (weather in fetched) {
-      if (Weathers.storable(date, today, weather)) {
+      if (Weathers.storable(date, today, zone, weather)) {
         repository.saveWeather(date, weather)
       } else {
         memory[memoryKey(date, weather.spot)] = Remembered(nowMs, weather)
