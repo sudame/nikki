@@ -373,4 +373,48 @@ class TimelineTest {
     // 4:00〜4:01 の 1 分の電車は、4 時の端では記録なしに接していないので徒歩に吸い込む
     assertEquals(listOf(MoveMode.WALK), walk.legs.map { it.mode })
   }
+
+  /** 前の日の [lastHour] 時に別の場所で最後の点があり、それから点がなく、8:58 に南の駅の手前に現れて 2 分歩き、9:00 から電車に乗った日。 */
+  private fun rideAfterNight(lastHour: Int): DayMove {
+    val railways =
+      RailFixture()
+        .apply {
+          val line = line("見本線", straightLine(0.0 to 0.0, 5000.0 to 0.0))
+          station("南", line, 0.0, 0.0)
+          station("北", line, 5000.0, 0.0)
+        }.build()
+    val yesterday = DAY.minusDays(1)
+    val points =
+      still(at(lastHour - 1, 0, yesterday), at(lastHour, 0, yesterday), northM = -8000.0) +
+        listOf(point(at(8, 58), northM = -60.0), point(at(8, 59), northM = 0.0), point(at(9), northM = 0.0)) +
+        walk(at(9), at(9, 10), 0.0, 5000.0) +
+        still(at(9, 10), at(10), northM = 5000.0)
+    val activities =
+      listOf(ActivityEvent(at(8, 58), ActivityKind.WALKING), ActivityEvent(at(9), ActivityKind.IN_VEHICLE), ActivityEvent(at(9, 10), ActivityKind.STILL))
+    // アプリと同じく、その日の前後 12 時間の点を読む
+    val from = DayClock.startOf(DAY, TOKYO) - 12 * 60 * MINUTE
+    val inRange = points.filter { it.timeMs >= from }
+    return Timeline.build(DAY, TOKYO, input(points = inRange, activities = activities).copy(railways = railways)).moves.single()
+  }
+
+  @Test
+  fun `記録なしの前の最後の点が読む範囲の外にあっても、記録なしの直後の短い歩きを吸い込まない`() {
+    // 前の日の 20:00 の点は読む範囲に入り、14:00 の点は入らない。どちらでも同じ区切りになる
+    for (lastHour in listOf(20, 14)) {
+      val ride = rideAfterNight(lastHour)
+      assertEquals("最後の点 $lastHour 時", listOf(MoveMode.WALK, MoveMode.TRAIN), ride.legs.map { it.mode })
+      assertEquals(listOf("見本線"), ride.rail?.lines)
+    }
+  }
+
+  @Test
+  fun `記録の終わりの後に点がなくても、記録なしの直前の短い動きを吸い込まない`() {
+    // 9:00〜9:10 に乗り物、9:10〜9:12 に歩いて、そこで点が途切れた
+    val points =
+      still(at(8), at(9)) + walk(at(9), at(9, 10), 0.0, 5000.0) +
+        listOf(point(at(9, 10), northM = 5000.0), point(at(9, 11), northM = 5060.0), point(at(9, 12), northM = 5120.0))
+    val activities = listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE), ActivityEvent(at(9, 10), ActivityKind.WALKING))
+    val move = Timeline.build(DAY, TOKYO, input(points = points, activities = activities)).moves.single()
+    assertEquals(listOf(MoveMode.VEHICLE, MoveMode.WALK), move.legs.map { it.mode })
+  }
 }

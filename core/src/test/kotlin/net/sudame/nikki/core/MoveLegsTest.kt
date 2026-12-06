@@ -316,4 +316,11 @@ class MoveLegsTest {
     )
     assertEquals(listOf(MoveMode.WALK, MoveMode.TRAIN), split(move, listOf(event(0, ActivityKind.WALKING), event(12, ActivityKind.IN_TRAIN))).map { it.mode })
   }
+
+  @Test
+  fun `記録なしに接する端の区切りでも、点の間が 3 つあれば中央値で見る`() {
+    // 8 分で 1.6km（時速 12km）だが、点の間が 3 つあるので中央値（徒歩の速さ）で見て、徒歩のまま残す
+    val points = listOf(point(at(8)), point(at(8, 1), northM = 1200.0), point(at(8, 5), northM = 1400.0), point(at(8, 8), northM = 1600.0))
+    assertEquals(listOf(MoveMode.WALK), split(Move(at(8), at(8, 8), points, afterGap = true), listOf(event(0, ActivityKind.WALKING))).map { it.mode })
+  }
 }
