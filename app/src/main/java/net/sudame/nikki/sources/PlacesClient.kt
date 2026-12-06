@@ -3,6 +3,7 @@ package net.sudame.nikki.sources
 import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
+import net.sudame.nikki.core.Geo
 import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceCandidates
 import org.json.JSONArray
@@ -45,11 +46,15 @@ interface PlaceLookup {
   /** 場所 ID から名前を引く。 */
   fun name(placeId: String): Lookup<String>
 
-  /** 地点のいちばん近くにある施設の場所 ID を引く。 */
-  fun nearestPlaceId(
+  /**
+   * 滞在に自動で当てる施設の候補を引く。名前は引かず、場所 ID・位置・種類だけを受け取る。
+   * 近くに駅があれば駅だけを返す。[withNearbyBesideStation] なら、駅があっても近くの施設を足す。
+   */
+  fun pickCandidates(
     latitude: Double,
     longitude: Double,
-  ): Lookup<String>
+    withNearbyBesideStation: Boolean,
+  ): Lookup<List<PlaceCandidate>>
 
   /** 地点の近くの店や施設を、名前を選ぶ候補として引く。 */
   fun candidates(
@@ -74,21 +79,21 @@ class PlacesClient(
     request("$BASE/places/${URLEncoder.encode(placeId, "UTF-8")}?languageCode=ja", "displayName", null)
       .parse(byId = true, read = ::displayNameOf)
 
-  override fun nearestPlaceId(
+  override fun pickCandidates(
     latitude: Double,
     longitude: Double,
-  ): Lookup<String> {
+    withNearbyBesideStation: Boolean,
+  ): Lookup<List<PlaceCandidate>> {
     // 大きな駅の構内には店が多く、近い順の一覧に駅が入らないことがある。駅だけを先に探す
-    val station =
-      searchStations(latitude, longitude, "places.id,places.location,places.types")
-        .map { list -> PlaceCandidates.best(latitude, longitude, list)?.placeId }
-    // 近くに駅がなければ、いちばん近い施設を選ぶ。選ぶのは :core の PlaceCandidates.best に任せる
-    return preferStation(station) {
+    // 検索の円の縁にある駅は、滞在の中心からの距離で測ると 150m を超えることがある。選べない駅しかなければ、近くの施設を探す
+    val stations = withinStationRadius(latitude, longitude, searchStations(latitude, longitude, PICK_FIELDS))
+    // どれを当てるかは :core の AutoPlace が決める
+    return withNearby(stations, withNearbyBesideStation) {
       request(
         "$BASE/places:searchNearby",
-        "places.id,places.location,places.types",
+        PICK_FIELDS,
         nearbyBody(latitude, longitude, NEAREST_COUNT, PlaceCandidates.NEAREST_RADIUS_M),
-      ).parse { json -> candidatesOf(json, requireName = false)?.let { PlaceCandidates.best(latitude, longitude, it)?.placeId } }
+      ).parse { json -> candidatesOf(json, requireName = false)?.takeIf { it.isNotEmpty() } }
     }
   }
 
@@ -196,8 +201,11 @@ class PlacesClient(
     private const val BASE = "https://places.googleapis.com/v1"
     private const val TIMEOUT_MS = 10_000
 
-    /** 駅がないときに、いちばん近い施設を選ぶために受け取る数。場所 ID のない施設を飛ばせるよう、少し多めに受け取る。 */
-    private const val NEAREST_COUNT = 5
+    /** 自動で当てる施設の候補の数。Jev に選ばせるときの候補にもなるので、AutoPlace.MAX_OPTIONS より少し多めに受け取る。 */
+    private const val NEAREST_COUNT = 10
+
+    /** 自動で当てる施設を選ぶのに要る欄。名前は要らない。 */
+    private const val PICK_FIELDS = "places.id,places.location,places.types,places.primaryType"
 
     /** 駅だけを探すときに受け取る数。いちばん近い駅がほしいだけなので少なくてよい。 */
     private const val STATION_COUNT = 3
@@ -207,13 +215,46 @@ class PlacesClient(
     private const val CANDIDATE_COUNT = 10
 
     /**
-     * 駅を探した結果を優先し、駅が当たらなかったときだけ [nearby] で近くの施設を探す。
-     * 駅が返ってきても選べなかったとき（None）も、近くの施設を探す。失敗やキーの拒否は、そのまま返して保存させない。
+     * 駅を探した結果に、[nearby] で探した近くの施設を足す。
+     * 駅が見つかったときは、[besideStation] のときだけ近くの施設も探す。駅が見つからなかったとき（None）は必ず探す。
+     * 駅の問い合わせの失敗やキーの拒否は、そのまま返して保存させない。駅を探せないまま近くの施設を当てると、駅を優先する規則が崩れるためである。
+     * 駅のそばで近くの施設を探して失敗したときも、そのまま返す。駅だけで決めて保存すると、その場所では二度と施設を候補にできないためである。
      */
-    fun preferStation(
-      station: Lookup<String>,
-      nearby: () -> Lookup<String>,
-    ): Lookup<String> = if (station is Lookup.None) nearby() else station
+    fun withNearby(
+      stations: Lookup<List<PlaceCandidate>>,
+      besideStation: Boolean,
+      nearby: () -> Lookup<List<PlaceCandidate>>,
+    ): Lookup<List<PlaceCandidate>> =
+      when (stations) {
+        Lookup.Failed, Lookup.Denied -> {
+          stations
+        }
+
+        is Lookup.Found -> {
+          if (!besideStation) {
+            stations
+          } else {
+            when (val found = nearby()) {
+              Lookup.Failed, Lookup.Denied -> found
+              else -> mergeCandidates(stations, found)
+            }
+          }
+        }
+
+        Lookup.None -> {
+          nearby()
+        }
+      }
+
+    /** 駅のうち、滞在の中心から [PlaceCandidates.STATION_RADIUS_M] 以内のものだけを残す。残らなければ None。 */
+    fun withinStationRadius(
+      latitude: Double,
+      longitude: Double,
+      stations: Lookup<List<PlaceCandidate>>,
+    ): Lookup<List<PlaceCandidate>> =
+      stations.map { list ->
+        list.filter { Geo.distanceM(latitude, longitude, it.latitude, it.longitude) <= PlaceCandidates.STATION_RADIUS_M }.takeIf { it.isNotEmpty() }
+      }
 
     /**
      * 候補の一覧に、別に探した駅を頭に足す。駅の問い合わせが失敗しても、近くの一覧は出す。
@@ -295,6 +336,7 @@ class PlacesClient(
             placeId = place.optString("id").takeIf { it.isNotEmpty() },
             types = (0 until types.length()).map { types.optString(it) },
             type = place.optJSONObject("primaryTypeDisplayName")?.optString("text")?.takeIf { it.isNotBlank() },
+            primaryType = place.optString("primaryType").takeIf { it.isNotBlank() },
           )
         }
       }.getOrNull()

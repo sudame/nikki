@@ -27,6 +27,9 @@ mise run build
 maps.apiKey=AIza...
 ```
 
+滞在に当てる店や施設を TypeSafe AI の Jev に選ばせるときは、環境変数 `TYPESAFE_API_KEY`（または `local.properties` の `typesafe.apiKey`）にキーを入れます。
+なくても動き、そのときは距離の規則だけで選びます。
+
 `local.properties` は Git に入れません。
 
 ## データの出典

@@ -6,6 +6,7 @@ import android.util.Log
 import net.sudame.nikki.core.RailNetwork
 import net.sudame.nikki.data.Db
 import net.sudame.nikki.data.Repository
+import net.sudame.nikki.sources.JevClient
 import net.sudame.nikki.sources.PhotoSource
 import net.sudame.nikki.sources.PlaceNamer
 import net.sudame.nikki.sources.PlacesClient
@@ -19,7 +20,7 @@ class NikkiApp : Application() {
   val steps by lazy { StepSource(this) }
   val photos by lazy { PhotoSource(this) }
   val places by lazy { PlacesClient(this, BuildConfig.MAPS_API_KEY) }
-  val placeNamer by lazy { PlaceNamer(this, repository, places) }
+  val placeNamer by lazy { PlaceNamer(this, repository, places, JevClient(BuildConfig.TYPESAFE_API_KEY)) }
   val importer by lazy { TimelineImporter(repository) }
 
   /** 電車の路線を推測するための、同梱した鉄道データ。読めなければ null で、路線を推測しない。 */

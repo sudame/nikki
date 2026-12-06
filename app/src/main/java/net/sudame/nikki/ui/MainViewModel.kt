@@ -194,14 +194,14 @@ class MainViewModel(
               null
             }
 
-            // 候補から選んだだけの場所は、覚えた場所 ID から名前を引く。引けなければ（施設が消えた、キーがないなど）、近くの施設や町名で補う
+            // 候補から選んだだけの場所は、覚えた場所 ID から名前を引く。引けなければ（施設が消えた、キーがないなど）、近くの施設や町名で補う。本人が選んだ場所なので、Jev には問わない（滞在を渡さない）
             place?.placeId != null -> {
               app.placeNamer.nameOf(place.placeId!!)?.let { PlaceName(it, fromGoogle = true) }
                 ?: app.placeNamer.name(stay.latitude, stay.longitude)
             }
 
             else -> {
-              app.placeNamer.name(stay.latitude, stay.longitude, ImportedVisits.placeIdFor(stay, visits))
+              app.placeNamer.name(stay.latitude, stay.longitude, ImportedVisits.placeIdFor(stay, visits), stay)
             }
           }
         } ?: return@forEach
