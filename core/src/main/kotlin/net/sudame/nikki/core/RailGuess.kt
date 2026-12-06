@@ -5,11 +5,32 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
-/** 推測した電車の乗り継ぎ。[lines] は乗った順の路線名。 */
+/**
+ * 推測した電車の乗り継ぎ。[lines] は乗った順の路線名。
+ * [stations] は乗った駅、乗り換えた駅、降りた駅の名前を順に並べたもので、[lines] より 1 つ多い。
+ * 名前の違う駅で乗り換えたときは「降りた駅・乗った駅」とする。
+ */
 data class RailRoute(
   val lines: List<String>,
+  val stations: List<String> = emptyList(),
 ) {
+  /** 「千代田線 → 京成本線」。 */
   val label: String get() = lines.joinToString(" → ")
+
+  /** 「渋谷駅 半蔵門線 大手町駅 丸ノ内線 東京駅」。駅の名前がなければ [label] と同じ。 */
+  val detail: String
+    get() {
+      if (stations.size != lines.size + 1) return label
+      return buildList {
+        lines.forEachIndexed { i, line ->
+          add(station(stations[i]))
+          add(line)
+        }
+        add(station(stations.last()))
+      }.joinToString(" ")
+    }
+
+  private fun station(name: String): String = name.split("・").joinToString("・") { if (it.endsWith("駅")) it else "${it}駅" }
 }
 
 /**
@@ -72,27 +93,20 @@ object RailGuess {
   /** 乗り換え 2 回の候補を調べる上限。これを超えたら絞れないとみなす。 */
   private const val MAX_CANDIDATES = 5000
 
-  private val trainLike = setOf(ActivityKind.IN_TRAIN, ActivityKind.IN_VEHICLE)
-
   /**
-   * [move] で乗った路線を推測する。[mode] は移動の手段、[events] は動きの知らせ（区間の外のものを含んでよい）。
-   * 電車か、種類の分からない乗り物のときだけ推測する。区間の中に電車の知らせがあれば、手段が徒歩でも推測する。
+   * [move] のうち、[rideStart] から [rideEnd] までの区切り（[Leg]）で乗った路線を推測する。[mode] はその区切りの手段。
+   * 電車か、種類の分からない乗り物のときだけ推測する。
+   * 乗った駅と降りた駅は、区切りの前後の点（前後の徒歩の区切りの点を含む）から探すので、[move] は移動の全体を渡す。
    */
   fun guess(
     move: Move,
+    rideStart: Long,
+    rideEnd: Long,
     mode: MoveMode,
-    events: List<ActivityEvent>,
     network: RailNetwork,
   ): RailRoute? {
-    val spans = spans(move, events)
-    val trainSpans = spans.filter { it.kind == ActivityKind.IN_TRAIN }
-    val knownTrain = mode == MoveMode.TRAIN || trainSpans.isNotEmpty()
+    val knownTrain = mode == MoveMode.TRAIN
     if (!knownTrain && mode != MoveMode.VEHICLE) return null
-
-    // 乗っていた時間。電車の知らせがあればそれを、なければ乗り物の知らせを、どちらもなければ区間の全体を使う
-    val ride = trainSpans.ifEmpty { spans.filter { it.kind in trainLike } }
-    val rideStart = ride.minOfOrNull { it.startMs } ?: move.startMs
-    val rideEnd = ride.maxOfOrNull { it.endMs } ?: move.endMs
 
     val anchors = move.path.filter { it.accuracyM <= ANCHOR_ACCURACY_M }
     val origins = stationsNear(network, boarding(anchors, rideStart))
@@ -135,27 +149,6 @@ object RailGuess {
       }
     }
     return (decide(more.filter(sensible).mapNotNull(scorer::score), maxFit, allowNoFit) as? Decision.Accept)?.route
-  }
-
-  /** [kind] の動きが [startMs] から [endMs] まで続いたこと。 */
-  private data class Span(
-    val kind: ActivityKind,
-    val startMs: Long,
-    val endMs: Long,
-  )
-
-  /** 動きの知らせを、区間に重なる時間に直す。知らせは次の知らせまで続いたとみなす。 */
-  private fun spans(
-    move: Move,
-    events: List<ActivityEvent>,
-  ): List<Span> {
-    val sorted = events.sortedBy { it.timeMs }
-    return sorted.mapIndexedNotNull { i, event ->
-      val until = sorted.getOrNull(i + 1)?.timeMs ?: Long.MAX_VALUE
-      val from = max(event.timeMs, move.startMs)
-      val to = min(until, move.endMs)
-      if (to > from) Span(event.kind, from, to) else null
-    }
   }
 
   /** 乗る前後の点。直前の点も足す。駅で待つ間は点がまばらになるので。 */
@@ -245,6 +238,8 @@ object RailGuess {
     val fit: Double?,
     /** 同じ名前の駅で JR の在来線どうしを乗り継いでいる。正式な線名の境目で、乗り換えていないことが多い。 */
     val jrThrough: Boolean,
+    /** 乗った線路の道のり。 */
+    val lengthM: Double,
   )
 
   private class Scorer(
@@ -267,7 +262,9 @@ object RailGuess {
       val fit = if (counted.isEmpty()) null else counted.map { p -> min(FIT_CAP_M, tracks.minOf { distanceToTrack(p, it) }) }.average()
       val score = (fit ?: 0.0) + TRANSFER_PENALTY_M * (candidate.legs.size - 1) + DETOUR_WEIGHT * (length - straight)
       val jrThrough = candidate.legs.zipWithNext().any { (a, b) -> isJrThrough(a.second, b.first) }
-      return Scored(RailRoute(candidate.legs.map { network.lines[it.first.line].name }), score, fit, jrThrough)
+      val transfers = candidate.legs.zipWithNext { a, b -> if (a.second.name == b.first.name) a.second.name else "${a.second.name}・${b.first.name}" }
+      val stations = listOf(o.name) + transfers + d.name
+      return Scored(RailRoute(candidate.legs.map { network.lines[it.first.line].name }, stations), score, fit, jrThrough, length)
     }
 
     /**
@@ -309,14 +306,30 @@ object RailGuess {
     val ranked =
       scored
         .filter { if (it.fit == null) allowNoFit else it.fit <= maxFit }
-        .groupBy { it.route }
-        .map { (_, same) -> same.minBy { it.score } }
+        .groupBy { it.route.lines }
+        .map { (_, same) -> withStations(same.sortedBy { it.score }) }
         .sortedBy { it.score }
     val best = ranked.firstOrNull() ?: return Decision.None
     if (best.jrThrough) return Decision.Ambiguous
     val second = ranked.getOrNull(1)
     if (second != null && second.score - best.score < MARGIN_M) return Decision.Ambiguous
     return Decision.Accept(best.route)
+  }
+
+  /**
+   * 同じ路線の並びの候補をまとめ、乗った駅と降りた駅を決める。[same] は点数のよい順に並んでいる。
+   * 乗る前後の点には、電車が出てから次の駅のそばで取った点も入るので、同じ路線の隣の駅も候補に残る。
+   * そこで、差の小さい候補のうち、いちばん長く乗ったもの（いちばん手前で乗り、いちばん先で降りたもの）の駅を出す。
+   * 乗った駅と降りた駅が同じで乗り換えた駅だけが違う候補があれば、乗り換えた駅は絞れないので駅の名前を出さない。
+   */
+  private fun withStations(same: List<Scored>): Scored {
+    val best = same.first()
+    val near = same.filter { it.score - best.score < MARGIN_M }
+    val pick = near.maxBy { it.lengthM }
+    val ends = { s: Scored -> s.route.stations.first() to s.route.stations.last() }
+    val unsure = near.any { ends(it) == ends(pick) && it.route.stations != pick.route.stations }
+    val route = if (unsure) pick.route.copy(stations = emptyList()) else pick.route
+    return Scored(route, best.score, best.fit, best.jrThrough, pick.lengthM)
   }
 
   /** 点から線路までの距離（メートル）。点のまわりを平面に写して測る。 */

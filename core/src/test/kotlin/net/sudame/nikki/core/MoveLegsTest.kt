@@ -1,0 +1,167 @@
+package net.sudame.nikki.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 時刻と道のりはどれも架空の値である。 */
+class MoveLegsTest {
+  /** 8 時から 1 分ごとに点を打ち、[parts] の（分, 1 分に進むメートル）の順に北へ進む移動。 */
+  private fun trip(vararg parts: Pair<Int, Double>): Move {
+    val points = mutableListOf(point(at(8)))
+    var t = at(8)
+    var north = 0.0
+    for ((minutes, perMinute) in parts) {
+      repeat(minutes) {
+        t += MINUTE
+        north += perMinute
+        points += point(t, northM = north)
+      }
+    }
+    return Move(at(8), t, points)
+  }
+
+  private fun event(
+    minute: Int,
+    kind: ActivityKind,
+  ) = ActivityEvent(at(8, minute), kind)
+
+  private fun split(
+    move: Move,
+    events: List<ActivityEvent>,
+    steps: List<StepSample> = emptyList(),
+  ) = MoveLegs.split(move, events, steps)
+
+  @Test
+  fun `乗り換えの待ちを挟む乗り物と、その前後の徒歩を別の区切りにする`() {
+    // 徒歩 11 分、乗り物 7 分、乗り換えの待ち 6 分、乗り物 8 分、徒歩 9 分。徒歩の方が長く続いている
+    val move = trip(11 to 70.0, 7 to 450.0, 6 to 0.0, 8 to 450.0, 9 to 70.0)
+    val events =
+      listOf(
+        event(0, ActivityKind.WALKING),
+        event(11, ActivityKind.IN_VEHICLE),
+        event(18, ActivityKind.STILL),
+        event(24, ActivityKind.IN_VEHICLE),
+        event(32, ActivityKind.WALKING),
+        event(41, ActivityKind.STILL),
+      )
+    val steps = listOf(StepSample(at(8), at(8, 11), 1100), StepSample(at(8, 32), at(8, 41), 900))
+    val legs = split(move, events, steps)
+
+    assertEquals(listOf(MoveMode.WALK, MoveMode.VEHICLE, MoveMode.WALK), legs.map { it.mode })
+    assertEquals(listOf(at(8), at(8, 11), at(8, 32)), legs.map { it.startMs })
+    assertEquals(listOf(at(8, 11), at(8, 32), at(8, 41)), legs.map { it.endMs })
+    // 見本の点と道のりの測り方で地球の大きさが少し違うので、0.2% ほどずれてよい
+    assertEquals(770.0, legs[0].distanceM, 2.0)
+    assertEquals(6750.0, legs[1].distanceM, 15.0)
+    assertEquals(630.0, legs[2].distanceM, 2.0)
+    assertEquals(listOf(1100L, 0L, 900L), legs.map { it.steps })
+  }
+
+  @Test
+  fun `区切りの道のりを足すと移動の道のりになる`() {
+    // 知らせが点と点の間で変わっても、境目の位置を補って道のりを分ける
+    val move = trip(10 to 70.0, 10 to 450.0)
+    val events = listOf(ActivityEvent(at(8) + 10 * MINUTE + 30_000, ActivityKind.IN_VEHICLE), event(0, ActivityKind.WALKING))
+    val legs = split(move, events)
+
+    assertEquals(2, legs.size)
+    assertEquals(move.distanceM, legs.sumOf { it.distanceM }, 1.0)
+    assertEquals(legs[0].path.last(), legs[1].path.first())
+  }
+
+  @Test
+  fun `数分に満たない動きのぶれは、前後の区切りに吸収する`() {
+    val move = trip(15 to 70.0)
+    val events = listOf(event(0, ActivityKind.WALKING), event(5, ActivityKind.IN_VEHICLE), event(6, ActivityKind.WALKING))
+    val legs = split(move, events)
+
+    assertEquals(listOf(MoveMode.WALK), legs.map { it.mode })
+    assertEquals(at(8), legs.single().startMs)
+    assertEquals(at(8, 15), legs.single().endMs)
+  }
+
+  @Test
+  fun `違う動きの間のぶれは、長く続いた方へ吸収する`() {
+    val move = trip(10 to 70.0, 2 to 150.0, 18 to 450.0)
+    val events = listOf(event(0, ActivityKind.WALKING), event(10, ActivityKind.RUNNING), event(12, ActivityKind.IN_VEHICLE))
+    val legs = split(move, events)
+
+    assertEquals(listOf(MoveMode.WALK, MoveMode.VEHICLE), legs.map { it.mode })
+    assertEquals(at(8, 10), legs[1].startMs)
+  }
+
+  @Test
+  fun `違う動きの間で止まっていた時間は、半分ずつ前後に分ける`() {
+    val move = trip(10 to 70.0, 4 to 0.0, 10 to 450.0)
+    val events = listOf(event(0, ActivityKind.WALKING), event(10, ActivityKind.STILL), event(14, ActivityKind.IN_VEHICLE))
+    val legs = split(move, events)
+
+    assertEquals(listOf(MoveMode.WALK, MoveMode.VEHICLE), legs.map { it.mode })
+    assertEquals(at(8, 12), legs[0].endMs)
+  }
+
+  @Test
+  fun `移動の前から続く知らせと、知らせのない頭の時間は最初の区切りに入れる`() {
+    val move = trip(20 to 70.0)
+    val legs = split(move, listOf(ActivityEvent(at(7), ActivityKind.STILL), event(2, ActivityKind.WALKING)))
+
+    assertEquals(MoveMode.WALK, legs.single().mode)
+    assertEquals(at(8), legs.single().startMs)
+  }
+
+  @Test
+  fun `知らせがなければ、移動の全体を速さと歩数で決める`() {
+    val move = trip(20 to 70.0)
+    val steps = listOf(StepSample(at(8), at(8, 20), 2000))
+
+    assertEquals(listOf(MoveMode.WALK), split(move, emptyList(), steps).map { it.mode })
+    assertEquals(listOf(MoveMode.WALK), split(move, listOf(event(0, ActivityKind.STILL)), steps).map { it.mode })
+    assertEquals(2000L, split(move, emptyList(), steps).single().steps)
+  }
+
+  @Test
+  fun `知らせが歩きでも、歩けない速さなら徒歩にしない`() {
+    // 1 分に 200m（時速 12km）
+    val move = trip(20 to 200.0)
+    assertEquals(listOf(MoveMode.VEHICLE), split(move, listOf(event(0, ActivityKind.WALKING))).map { it.mode })
+  }
+
+  @Test
+  fun `知らせが遅れて徒歩の端に乗り物が少し混じっても、徒歩のままにする`() {
+    // 徒歩 10 分のあとの 2 分は、もう乗り物で進んでいる。平均では時速 8km を超えるが、ほとんどの時間は歩いている
+    val move = trip(10 to 70.0, 2 to 600.0, 10 to 600.0)
+    val events = listOf(event(0, ActivityKind.WALKING), event(12, ActivityKind.IN_VEHICLE))
+    val legs = split(move, events)
+
+    assertEquals(listOf(MoveMode.WALK, MoveMode.VEHICLE), legs.map { it.mode })
+    assertTrue(legs[0].distanceM / 12 > 8_000.0 / 60)
+  }
+
+  @Test
+  fun `区切りが同じ手段になったら 1 つにまとめる`() {
+    // 歩きの知らせのまま乗り物の速さで進み、そのあと乗り物の知らせが届いた
+    val move = trip(10 to 450.0, 10 to 450.0)
+    val events = listOf(event(0, ActivityKind.WALKING), event(10, ActivityKind.IN_VEHICLE))
+    val legs = split(move, events)
+
+    assertEquals(listOf(MoveMode.VEHICLE), legs.map { it.mode })
+    assertEquals(at(8), legs.single().startMs)
+    assertEquals(at(8, 20), legs.single().endMs)
+  }
+
+  @Test
+  fun `走りの知らせでも、乗り物の速さなら乗り物にする`() {
+    val move = trip(20 to 450.0)
+    assertEquals(listOf(MoveMode.VEHICLE), split(move, listOf(event(0, ActivityKind.RUNNING))).map { it.mode })
+    assertEquals(listOf(MoveMode.RUN), split(trip(20 to 180.0), listOf(event(0, ActivityKind.RUNNING))).map { it.mode })
+  }
+
+  @Test
+  fun `区切りの名前は手段と路線をつなぐ`() {
+    val walk = Leg(at(8), at(8, 10), MoveMode.WALK, emptyList(), 0)
+    val train = Leg(at(8, 10), at(8, 30), MoveMode.TRAIN, emptyList(), 0, RailRoute(listOf("見本線"), listOf("南の駅", "北の駅")))
+    assertEquals("徒歩", walk.label)
+    assertEquals("電車（見本線）", train.label)
+  }
+}

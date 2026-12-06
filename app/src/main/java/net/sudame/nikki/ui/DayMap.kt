@@ -75,10 +75,11 @@ fun DayMap(timeline: DayTimeline?) {
       uiSettings = MapUiSettings(mapToolbarEnabled = false, zoomControlsEnabled = false),
       onMapLoaded = { loaded = true },
     ) {
-      moves.forEach { move ->
+      // 区切りごとに手段の色で引く
+      moves.flatMap { it.legs }.filter { it.path.size >= 2 }.forEach { leg ->
         Polyline(
-          points = move.segment.path.map { LatLng(it.latitude, it.longitude) },
-          color = move.mode.color(),
+          points = leg.path.map { LatLng(it.latitude, it.longitude) },
+          color = leg.mode.color(),
           width = 10f,
         )
       }

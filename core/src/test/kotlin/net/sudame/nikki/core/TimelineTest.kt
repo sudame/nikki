@@ -65,7 +65,9 @@ class TimelineTest {
   @Test
   fun `区間ごとに歩数を数え、移動の手段を決める`() {
     val steps = listOf(StepSample(at(9), at(9, 20), 2000), StepSample(at(10), at(10, 10), 300))
-    val timeline = Timeline.build(DAY, TOKYO, input(steps = steps))
+    // 20 分で 2400m（時速 7.2km）急いで歩いた
+    val points = still(at(7), at(9)) + walk(at(9), at(9, 20), 0.0, 2400.0) + still(at(9, 20), at(12), northM = 2400.0)
+    val timeline = Timeline.build(DAY, TOKYO, input(points = points, steps = steps))
     val (_, move, office) = timeline.entries
 
     assertEquals(2000L, move.steps)
@@ -187,11 +189,49 @@ class TimelineTest {
         }.build()
     val activities = listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE), ActivityEvent(at(9, 20), ActivityKind.STILL))
     val move = Timeline.build(DAY, TOKYO, input(activities = activities).copy(railways = railways)).entries[1] as MoveEntry
-    assertEquals(RailRoute(listOf("見本線")), move.rail)
+    assertEquals(listOf("見本線"), move.rail?.lines)
     assertEquals(MoveMode.TRAIN, move.mode)
 
     val without = Timeline.build(DAY, TOKYO, input(activities = activities)).entries[1] as MoveEntry
     assertNull(without.rail)
     assertEquals(MoveMode.VEHICLE, without.mode)
+  }
+
+  @Test
+  fun `徒歩と電車と徒歩の移動を区切りに分け、電車の区切りに路線と駅を付ける`() {
+    val railways =
+      RailFixture()
+        .apply {
+          val line = line("見本線", straightLine(600.0 to 0.0, 5600.0 to 0.0))
+          station("南", line, 600.0, 0.0)
+          station("北", line, 5600.0, 0.0)
+        }.build()
+    // 歩いて駅へ行き、2 分待って乗り、降りてまた歩く。歩いた時間の方が乗っていた時間より長い
+    val points =
+      still(at(7), at(8)) +
+        walk(at(8), at(8, 8), 0.0, 600.0) +
+        still(at(8, 8), at(8, 10), northM = 600.0) +
+        walk(at(8, 10), at(8, 20), 600.0, 5600.0) +
+        point(at(8, 20), northM = 5600.0) +
+        walk(at(8, 20), at(8, 28), 5600.0, 6200.0) +
+        still(at(8, 28), at(10), northM = 6200.0)
+    val activities =
+      listOf(
+        ActivityEvent(at(8), ActivityKind.WALKING),
+        ActivityEvent(at(8, 8), ActivityKind.STILL),
+        ActivityEvent(at(8, 10), ActivityKind.IN_VEHICLE),
+        ActivityEvent(at(8, 20), ActivityKind.WALKING),
+        ActivityEvent(at(8, 28), ActivityKind.STILL),
+      )
+    val steps = listOf(StepSample(at(8, 2), at(8, 7), 900), StepSample(at(8, 21), at(8, 26), 800))
+    val timeline = Timeline.build(DAY, TOKYO, input(points = points, steps = steps, activities = activities).copy(railways = railways))
+    val move = timeline.entries[1] as MoveEntry
+
+    assertEquals(listOf(MoveMode.WALK, MoveMode.TRAIN, MoveMode.WALK), move.legs.map { it.mode })
+    assertEquals(listOf(900L, 0L, 800L), move.legs.map { it.steps })
+    assertEquals("南駅 見本線 北駅", move.legs[1].rail?.detail)
+    assertEquals(MoveMode.TRAIN, move.mode)
+    assertEquals(listOf("見本線"), move.rail?.lines)
+    assertEquals("徒歩 → 電車（見本線） → 徒歩", move.summary)
   }
 }
