@@ -153,6 +153,13 @@ object RailGuess {
   /** 短い乗車で比べる相手にする駅の、乗り降りした点からの距離の上限。 */
   private const val RIVAL_MAX_M = 300.0
 
+  /**
+   * 短い乗車で、降りた後から区切りの終わりまでの点を、駅を出て歩き出した点とみなす、降りた駅からの距離の上限。
+   * 鉄道データの駅はホームの中ほどの 1 点で、出口はそこから 100m を超えて離れることがあり、出てすぐの点が駅の前（[HOP_STATION_M]）を外れる。
+   * 降りた点から測る速さでは決めない。降りた点がホームのどこで取れたかで、出口までの距離が変わるため。
+   */
+  private const val HOP_WALK_OUT_M = 200.0
+
   private const val SHINKANSEN = "新幹線"
 
   /** 乗り換え 2 回の候補を調べる上限。これを超えたら絞れないとみなす。 */
@@ -363,6 +370,22 @@ object RailGuess {
   ): Double = Geo.distanceM(a.latitude, a.longitude, b.latitude, b.longitude)
 
   /**
+   * [points] を時刻順にたどった道のり。同じ時刻の点は、どの順に並べてもこれより長くならない長さで測り、並び順で答えが変わらないようにする。
+   * 時刻の隣り合う 2 つの組の間は、組の点どうしのいちばん遠い距離とし、同じ時刻の組の中は、組の差し渡しを点の数より 1 少ない回数だけ足す。
+   * 同じ時刻の点がなければ、点を順に結んだ道のりと同じになる。
+   */
+  private fun longestPathM(points: List<LocationPoint>): Double {
+    val groups =
+      points
+        .groupBy { it.timeMs }
+        .toSortedMap()
+        .values
+        .toList()
+    val farthest = { a: List<LocationPoint>, b: List<LocationPoint> -> a.maxOf { p -> b.maxOf { q -> Geo.distanceM(p, q) } } }
+    return groups.zipWithNext(farthest).sum() + groups.sumOf { (it.size - 1) * farthest(it, it) }
+  }
+
+  /**
    * 乗り物としか分からない短い移動を、線路と比べる点がなくても電車とみなすかを決める。
    * 取り込んだ日や地下鉄では、2〜3 駅だけの乗車に途中の点が残らない。車やバスと取り違えないよう、次をすべて満たすときだけ認める。
    * - 乗り換えなしで、線路の道のりが駅と駅の直線から大きく外れない
@@ -372,6 +395,7 @@ object RailGuess {
    *   精度の粗い点なら線路の上の途中の駅の近くにある。
    *   知らせは遅れて届くので、走り出した直後の点は前の徒歩の区切りに入る。線路から離れた道を走った車を外すため、区切りの外の点も見る
    * - その 2 点の間の時間で線路の道のりを進む速さが、路線バスでは出ない速さ（[HOP_MIN_SPEED]）以上で、在来線で出る速さ（[HOP_MAX_SPEED]）以下
+   * - その 2 点と同じころ（[CONFLICT_MS] のうち）に、駅を探すのに使わない精度の粗い点がない。精度の値の大小では、どちらにいたのかを決めない
    * これを満たしても、路線名を出すのは、出発と到着の駅の候補をつなぐ乗り継ぎ（乗り換えのあるものを含む）が 1 通りしかなく、
    * 途中の点が線路に合う候補もないときだけである（[decide]）。並ぶ路線の線路が少し長いだけで、速さの下限を片方だけが上回ることがあるので、
    * 速さで候補を絞ってから比べることはしない。
@@ -408,11 +432,21 @@ object RailGuess {
         }
       }
       if (conflicting(left, origin) || conflicting(arrived, destination)) return null
-      // 乗り物の区切りの始まりから乗る前の点まで、降りた後の点から区切りの終わりまでの点は、どれも駅の前になければならない。
-      // 区切りの途中で乗り換えの駅の前を通った点を乗る前の点にすると、乗り換える前の路線が抜ける
-      if (points.any { it.timeMs >= rideStart && it.timeMs < left.timeMs && !fronts(it, origin) }) return null
-      if (points.any { it.timeMs > arrived.timeMs && it.timeMs <= rideEnd && !fronts(it, destination) }) return null
-      if (Geo.pathLengthM(points.filter { it.timeMs in rideStart..rideEnd }) > HOP_PATH_RATIO * track.lengthM) return null
+      // 精度の粗い点は駅を探すのに使わないので、端と同じころにあれば、精度の値で端の点を選んだことになる
+      val coarse = { end: LocationPoint -> all.any { abs(it.timeMs - end.timeMs) <= CONFLICT_MS && it.accuracyM > ANCHOR_ACCURACY_M } }
+      if (coarse(left) || coarse(arrived)) return null
+      // 乗り物の区切りの始まりから乗る前の点までは、どれも駅の前になければならない。
+      // 区切りの途中で乗り換えの駅の前を通った点を乗る前の点にすると、乗り換える前の路線が抜ける。
+      // ここからは、精度の粗い点も含めて見る。精度の値で、どの点を見るかを決めないため
+      if (all.any { it.timeMs >= rideStart && it.timeMs < left.timeMs && !fronts(it, origin) }) return null
+      // 降りた後の点から区切りの終わりまでは、駅の前の点のほかに、駅を出て歩き出したとみなせる、降りた駅のそばの点だけを認める。
+      // 駅から離れた点や、同じ路線のほかの駅の前の点は、降りた駅からさらに乗り物で進んだ点とみなす
+      val walkedOut = { p: LocationPoint ->
+        Geo.distanceM(p.latitude, p.longitude, destination.latitude, destination.longitude) <= HOP_WALK_OUT_M &&
+          network.stationsNear(p.latitude, p.longitude, HOP_STATION_M).none { it.line == destination.line }
+      }
+      if (all.any { it.timeMs > arrived.timeMs && it.timeMs <= rideEnd && !fronts(it, destination) && !walkedOut(it) }) return null
+      if (longestPathM(all.filter { it.timeMs in rideStart..rideEnd }) > HOP_PATH_RATIO * track.lengthM) return null
       val between = all.filter { it.timeMs > left.timeMs && it.timeMs < arrived.timeMs }
       val near = { p: LocationPoint, stations: List<RailStation> ->
         stations.any { Geo.distanceM(p.latitude, p.longitude, it.latitude, it.longitude) <= NEAR_STATION_M }
@@ -462,8 +496,9 @@ object RailGuess {
      * 勝っているとは、どちらの端でも相手の駅の方が [RIVAL_SLACK_M] を超えて近くはなく、少なくとも一方の端で本物の駅の方が [RIVAL_SLACK_M] を超えて近いことである。
      * 点が 2 つの駅の中ほどにあるときや、乗る側と降りる側で近い駅が逆になるときは、相手にする。
      * ただし、相手の駅が乗り降りした点から [RIVAL_MAX_M] より遠いか、線路を在来線の上限の速さで走り、乗り換えに最低の時間をかけても、
-     * この時間のうちに乗り切れない乗り継ぎは相手にしない。速さの下限や線路との合い方では絞らない。
-     * 端と同じころに点がいくつもあれば、どの組み合わせから見ても本物の候補が勝っているときだけ相手にしない。精度の値ではどれかを選ばない
+     * 乗り降りした点の間の時間のうちに乗り切れない乗り継ぎは相手にしない。速さの下限や線路との合い方では絞らない。
+     * 端と同じころに点がいくつもあれば、どの組み合わせから見ても本物の候補が勝っているか乗り切れないときだけ相手にしない。
+     * 乗り切れるかも、組み合わせごとにその 2 点の間の時間で決める。精度の値ではどれかを選ばない
      */
     fun rivals(c: Rival): Boolean = lefts.any { l -> arriveds.any { a -> rivalsFrom(l, a, c) } }
 
@@ -474,7 +509,8 @@ object RailGuess {
     ): Boolean {
       val ends = listOf(distance(left, origin) to distance(left, c.origin), distance(arrived, destination) to distance(arrived, c.destination))
       if (ends.any { (_, rival) -> rival > RIVAL_MAX_M }) return false
-      if (c.lengthM / HOP_MAX_SPEED * 1000 + TRANSFER_MIN_MS * c.transfers > ms) return false
+      // 乗り切れるかは、この組み合わせの 2 点の間の時間で決める。端と同じころの別の点からなら、乗り切れることがある
+      if (c.lengthM / HOP_MAX_SPEED * 1000 + TRANSFER_MIN_MS * c.transfers > arrived.timeMs - left.timeMs) return false
       val rivalNearer = ends.any { (mine, rival) -> rival + RIVAL_SLACK_M < mine }
       val mineNearer = ends.any { (mine, rival) -> mine + RIVAL_SLACK_M < rival }
       return rivalNearer || !mineNearer

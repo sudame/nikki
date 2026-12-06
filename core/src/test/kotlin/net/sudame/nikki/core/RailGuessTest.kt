@@ -431,6 +431,128 @@ class RailGuessTest {
   }
 
   @Test
+  fun `乗り切れるかは、同じころの点の組み合わせごとの時間で決める`() {
+    // 私A の上で 9:00 に点が取れ、その 4 秒前に私A と横A の中ほどで点が取れていた。217 秒後に私C の上で点が取れた。
+    // 横会社線から合流線へ乗り換える乗り継ぎは、9:00 からでは乗り切れないが、4 秒前の点からなら乗り切れる。
+    // 4 秒前の点から見ると、私A と横A のどちらが近いとも言えない
+    val arrived = at(9) + 217_000L
+    val path =
+      still(at(8, 55), at(8, 59), -75000.0) + point(at(9) - 4_000L, -74905.0, 0.0) + point(at(9), -75000.0, 0.0) +
+        (0..3).map { point(arrived + it * MINUTE, -75000.0 - it * 80.0, 2800.0) }
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    assertNull(route(move, MoveMode.VEHICLE, at(9), arrived))
+  }
+
+  @Test
+  fun `同じ時刻の点の並び順によらず、道のりで短い移動を認めるかを決める`() {
+    // 短A で 8:59 から 30 秒おきに、140m 北と 140m 南の点が同じ時刻で 2 つずつ入っていた
+    val north = { t: Long -> point(t, SHORT_NORTH_M + 140.0, 0.0) }
+    val south = { t: Long -> point(t, SHORT_NORTH_M - 140.0, 0.0) }
+    val times = listOf(at(8, 59), at(8, 59) + 30_000L, at(9))
+    val arrived = at(9, 4)
+    val out = (0..3).map { point(arrived + it * MINUTE, SHORT_NORTH_M - it * 80.0, 3000.0) }
+    val alternating = times.flatMap { listOf(north(it), south(it)) }
+    val paired = times.flatMapIndexed { i, t -> if (i % 2 == 0) listOf(south(t), north(t)) else listOf(north(t), south(t)) }
+    val answers =
+      listOf(alternating, paired).map { wait ->
+        val path = wait + out
+        route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.VEHICLE, at(8, 59), arrived)
+      }
+    // 並べ方によっては道のりが線路の 1.3 倍を超えるので、どちらの並び順でも認めない
+    assertEquals(listOf(null, null), answers)
+  }
+
+  @Test
+  fun `同じ時刻の点が近くに重なっているだけなら、どの並び順でも短い移動に当てる`() {
+    // 短A で 8:59 から 30 秒おきに、20m 北と 20m 南の点が同じ時刻で 2 つずつ入っていた
+    val times = listOf(at(8, 59), at(8, 59) + 30_000L, at(9))
+    val arrived = at(9, 4)
+    val out = (0..3).map { point(arrived + it * MINUTE, SHORT_NORTH_M - it * 80.0, 3000.0) }
+    val orders =
+      listOf(listOf(20.0, -20.0), listOf(-20.0, 20.0)).map { offsets ->
+        val path = times.flatMap { t -> offsets.map { point(t, SHORT_NORTH_M + it, 0.0) } } + out
+        route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.VEHICLE, at(8, 59), arrived)?.lines
+      }
+    assertEquals(listOf(listOf("短線"), listOf("短線")), orders)
+  }
+
+  @Test
+  fun `乗る前の点と同じ時刻に精度の粗い点があれば、どちらが粗くても短い移動には当てない`() {
+    // 9:00 に、短A の上の点と、1.5km 離れた短B の前の点が入っていた。片方の精度が 160m で、駅を探すのには使わない
+    val answers =
+      listOf(10f to 160f, 160f to 10f).map { (atA, atB) ->
+        val path =
+          still(at(8, 55), at(8, 59), SHORT_NORTH_M) + point(at(9), SHORT_NORTH_M, 0.0, accuracyM = atA) +
+            point(at(9), SHORT_NORTH_M, 1500.0, accuracyM = atB) +
+            (0..3).map { point(at(9, 3) + it * MINUTE, SHORT_NORTH_M - it * 80.0, 3000.0) }
+        route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.VEHICLE, at(9), at(9, 3))
+      }
+    assertEquals(listOf(null, null), answers)
+  }
+
+  @Test
+  fun `降りた後の点と同じ時刻に精度の粗い点があれば、駅のそばでも短い移動には当てない`() {
+    // 短C に着いた時刻に、短C の上の精度 10m の点と、短C から 50m の精度 300m の点が入っていた
+    val coarse = point(at(9, 4), SHORT_NORTH_M + 50.0, 3000.0, accuracyM = 300f)
+    val move = shortHop(0.0, 3000.0, seconds = 240).let { m -> m.copy(path = (m.path + coarse).sortedBy { it.timeMs }) }
+    assertNull(route(move, MoveMode.VEHICLE, at(9), at(9, 4)))
+  }
+
+  @Test
+  fun `区切りの始まりの駅の前にない点は、精度が粗くても乗る前の点の手前にあれば当てない`() {
+    // 乗り物の区切りの途中で取れた乗り換えの駅の前の点を、乗る前の点にしない。家の点の精度が 160m でも同じ
+    val answers =
+      listOf(140f, 160f).map { acc ->
+        val path =
+          listOf(point(at(8, 40), -115000.0, -3000.0, accuracyM = acc), point(at(8, 40), -115000.0, 0.0), point(at(8, 49), -115000.0, 0.0)) +
+            (0..3).map { point(at(8, 53) + it * MINUTE, -115000.0 - it * 80.0, 3000.0) }
+        route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.VEHICLE, at(8, 40), at(8, 53))
+      }
+    assertEquals(listOf(null, null), answers)
+  }
+
+  @Test
+  fun `降りた後に駅から離れた点があれば、精度が粗くても短い移動には当てない`() {
+    // 短C の前で 9:03 に点が取れ、9:04 に 1.5km 先の点が取れた
+    val answers =
+      listOf(140f, 160f).map { acc ->
+        val path =
+          still(at(8, 55), at(9), SHORT_NORTH_M) + point(at(9, 3), SHORT_NORTH_M, 3000.0) + point(at(9, 4), SHORT_NORTH_M, 4500.0, accuracyM = acc)
+        route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.VEHICLE, at(9), at(9, 5))
+      }
+    assertEquals(listOf(null, null), answers)
+  }
+
+  @Test
+  fun `降りてから駅を出て歩き出した点が区切りの終わりに入っても、短い移動に当てる`() {
+    // 短A から短C まで 3 分で乗り、降りて 2 分後に、短C から 165m 北の点が乗り物の区切りに入った
+    val wait = still(at(8, 55), at(9), SHORT_NORTH_M)
+    val out = listOf(point(at(9, 3), SHORT_NORTH_M, 3000.0), point(at(9, 5), SHORT_NORTH_M + 165.0, 3000.0), point(at(9, 6), SHORT_NORTH_M + 240.0, 3000.0))
+    val path = wait + out
+    val ride = route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.VEHICLE, at(9), at(9, 5))
+    assertEquals(listOf("短線"), ride?.lines)
+    assertEquals(listOf(listOf("短A"), listOf("短C")), ride?.stations)
+  }
+
+  @Test
+  fun `降りた後の点が同じ路線の隣の駅の前にあれば、短い移動には当てない`() {
+    // 単A から単B まで乗り、2 分後に単B から 170m、隣の単D から 130m の点が乗り物の区切りに入った
+    val wait = still(at(8, 55), at(9), -65000.0)
+    val out = listOf(point(at(9, 3), -65000.0, 3010.0), point(at(9, 5), -65000.0, 3170.0))
+    val path = wait + out
+    assertNull(route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.VEHICLE, at(9), at(9, 5)))
+  }
+
+  @Test
+  fun `降りた後に駅から 200m より離れた点が区切りに入っていれば、短い移動には当てない`() {
+    // 短C の前に 9:02 に着き、3 分半後に、短C から 210m 北の点が取れた
+    val wait = still(at(8, 55), at(9), SHORT_NORTH_M)
+    val out = listOf(point(at(9, 2), SHORT_NORTH_M, 3000.0), point(at(9, 5) + 30_000L, SHORT_NORTH_M + 210.0, 3000.0))
+    val path = wait + out
+    assertNull(route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.VEHICLE, at(9), at(9, 5) + 30_000L))
+  }
+
+  @Test
   fun `乗り物の区切りの途中で取れた乗り換えの駅の前の点を、乗る前の点にしない`() {
     // 8:40 に家のそばで乗り物の区切りが始まり、3km 先の後T の前で 8:49 に点が取れ、後半線で後D まで乗った。
     // 8:40 には、家の点と同じ時刻に後T の前の点も入っていた
