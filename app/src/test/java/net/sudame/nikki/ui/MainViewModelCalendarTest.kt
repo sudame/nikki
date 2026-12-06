@@ -57,7 +57,16 @@ class MainViewModelCalendarTest {
     assertEquals(setOf("鍵A"), app.calendarChoices.chosen())
 
     // 選び直したら、その日を読み直す（1 日の一言から読み始める）
-    shadowOf(Looper.getMainLooper()).idle()
+    // 読み直しは IO のスレッドを経て戻るので、メインの Looper を回しながら待つ
+    waitUntil { viewModel.state.value.day.dayNoteLoaded }
     assertTrue(viewModel.state.value.day.dayNoteLoaded)
+  }
+
+  private fun waitUntil(condition: () -> Boolean) {
+    repeat(200) {
+      shadowOf(Looper.getMainLooper()).idle()
+      if (condition()) return
+      Thread.sleep(10)
+    }
   }
 }

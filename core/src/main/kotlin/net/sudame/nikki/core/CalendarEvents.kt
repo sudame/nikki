@@ -182,6 +182,15 @@ object CalendarEvents {
   ): String = listOf(accountType, accountName, ownerAccount, name).joinToString(KEY_SEPARATOR) { it.orEmpty() }
 
   /**
+   * 行 ID と [calendarKey] の組から、行 ID ごとの鍵を作る。名前のないカレンダーなどで鍵がぶつかったものだけ、行 ID を足して区別する。
+   * 区別した鍵はアカウントを入れ直すと変わるが、片方のチェックで両方が切り替わるよりよい。
+   */
+  fun distinctKeys(calendars: List<Pair<Long, String>>): Map<Long, String> {
+    val counts = calendars.groupingBy { it.second }.eachCount()
+    return calendars.associate { (id, key) -> id to if (counts.getValue(key) > 1) "$key$KEY_SEPARATOR#$id" else key }
+  }
+
+  /**
    * そのカレンダーの予定を読むか。[key] は [calendarKey]（一覧にないカレンダーなら null）。
    * [chosen] は本人が選んだカレンダーの鍵で、まだ一度も選んでいなければ null（すべて読む）。祝日のカレンダーは、選んでいても読まない。
    */
@@ -238,14 +247,19 @@ class CalendarSelection(
   /** 読み込みを始める。返した値を [loaded] に渡す。 */
   fun startLoad(): Int = changes
 
-  /** 端末のカレンダーの鍵 [keys] と、保存してあった選択 [stored] を読み終えた。画面に出す選択を返す。 */
+  /**
+   * 設定に並べる表示中のカレンダーの鍵 [keys] と、保存してあった選択 [stored] を読み終えた。画面に出す選択を返す。
+   * [existing] は非表示のものも含めた端末のすべてのカレンダーの鍵で、選んだものが端末にあるかはこれで見る。
+   * 選んだカレンダーを非表示にしただけなら、ほかのカレンダーを出し始めないためである。
+   */
   fun loaded(
     token: Int,
     keys: List<String>,
     stored: Set<String>?,
+    existing: List<String> = keys,
   ): Set<String>? {
     this.keys = keys
-    if (token == changes) chosen = CalendarEvents.effective(stored, keys)
+    if (token == changes) chosen = CalendarEvents.effective(stored, existing)
     return chosen
   }
 

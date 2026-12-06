@@ -119,6 +119,7 @@ class CalendarSourceTest {
     owner: String? = account,
     type: String? = "com.example",
     name: String? = display,
+    visible: Int = 1,
   ): Map<String, Any?> =
     mapOf(
       Calendars._ID to id,
@@ -127,6 +128,7 @@ class CalendarSourceTest {
       Calendars.OWNER_ACCOUNT to owner,
       Calendars.ACCOUNT_TYPE to type,
       Calendars.NAME to name,
+      Calendars.VISIBLE to visible,
     )
 
   private fun calendars(vararg rows: Map<String, Any?>): List<DeviceCalendar> {
@@ -248,7 +250,6 @@ class CalendarSourceTest {
     assertEquals(listOf("", "a@example.com", "b@example.com"), list.map { it.account })
     assertEquals(key("家族", "a@example.com"), list[1].key)
     assertEquals(Calendars.CONTENT_URI, FakeCalendar.lastUri)
-    assertEquals("${Calendars.VISIBLE} = 1", FakeCalendar.lastSelection)
   }
 
   @Test
@@ -263,5 +264,33 @@ class CalendarSourceTest {
   fun `カレンダーの名前がなければ、表示名で鍵を作る`() {
     val list = calendars(calendarRow(5, "旅行", "c@example.com", name = null))
     assertEquals(key("旅行", "c@example.com"), list.single().key)
+  }
+
+  @Test
+  fun `設定の一覧は表示中のカレンダーだけで、非表示のものも含めた一覧も読める`() {
+    FakeCalendar.calendarRows = listOf(calendarRow(1, "家族", "a@example.com"), calendarRow(2, "仕事", "b@example.com", visible = 0))
+    assertEquals(listOf("家族"), source.calendars().map { it.name })
+    assertEquals(listOf("家族", "仕事"), source.calendars(visibleOnly = false).map { it.name })
+  }
+
+  @Test
+  fun `選んだカレンダーを非表示にしただけなら、外したカレンダーは出さない`() {
+    // 仕事だけを選んだあと、仕事のカレンダーを非表示にした。非表示のカレンダーの予定は、端末が返さない
+    FakeCalendar.calendarRows = listOf(calendarRow(1, "家族", "a@example.com"), calendarRow(2, "仕事", "b@example.com", visible = 0))
+    val events = read(row("散歩", 1_100, 1_200, calendar = 1), chosen = setOf(key("仕事", "b@example.com")))
+    assertEquals(emptyList<String>(), events.map { it.title })
+  }
+
+  @Test
+  fun `名前がなく表示名も同じカレンダーは、鍵を分けて片方だけ選べる`() {
+    FakeCalendar.calendarRows =
+      listOf(
+        calendarRow(1, "予定", "a@example.com", name = null),
+        calendarRow(2, "予定", "a@example.com", name = null),
+      )
+    val list = source.calendars()
+    assertEquals(2, list.map { it.key }.toSet().size)
+    val events = read(row("一つ目", 1_100, 1_200, calendar = 1), row("二つ目", 1_100, 1_200, calendar = 2), chosen = setOf(list[0].key))
+    assertEquals(listOf("一つ目"), events.map { it.title })
   }
 }

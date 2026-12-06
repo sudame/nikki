@@ -5,12 +5,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import net.sudame.nikki.core.Entry
@@ -136,5 +145,38 @@ class TodayScreenTest {
     compose.onNodeWithText("ほか 2 件").performClick()
 
     assertEquals(listOf(FakeDays.library.startMs, HEADER_EVENTS), toggled)
+  }
+
+  @Test
+  fun toggleCanBeTappedOutsideItsText() {
+    var opened: Entry? = null
+    showWithToggle(FakeDays.eventsDay) { opened = it }
+
+    // 文字は小さいまま、押せる高さは指の大きさだけ取る。文字から外れた、押せる範囲の上の端を押しても開く
+    val toggle = compose.onNodeWithText("ほか 3 件")
+    toggle.assertHeightIsAtLeast(48.dp)
+    toggle.performTouchInput { click(Offset(centerX, 2f)) }
+
+    compose.onNodeWithText("たたむ").assertIsDisplayed()
+    assertNull(opened)
+  }
+
+  /** 開いた予定は、一覧の外へ流れて戻ってきても開いたまま。画面を低くして、滞在の行を一度描かれない所まで離す。 */
+  @Config(qualifiers = "w360dp-h400dp-xhdpi")
+  @Test
+  fun openEventsStayOpenAfterScrollingAway() {
+    showWithToggle(FakeDays.eventsDay)
+    val list = compose.onNode(hasScrollAction())
+
+    list.performScrollToNode(hasText("ほか 3 件"))
+    compose.onNodeWithText("ほか 3 件").performClick()
+    compose.onNodeWithText("たたむ").assertIsDisplayed()
+
+    list.performScrollToIndex(0)
+    // 滞在の行は画面の外で、描かれていない
+    compose.onAllNodesWithText("勉強会 6", substring = true).assertCountEquals(0)
+
+    list.performScrollToNode(hasText("勉強会 6", substring = true))
+    compose.onNodeWithText("たたむ").assertIsDisplayed()
   }
 }

@@ -238,6 +238,16 @@ class CalendarEventsTest {
   }
 
   @Test
+  fun `鍵がぶつかるカレンダーだけ、行 ID を足して区別する`() {
+    val keys = CalendarEvents.distinctKeys(listOf(1L to "a", 2L to "b", 3L to "b", 4L to "c"))
+    assertEquals("a", keys[1L])
+    assertEquals("c", keys[4L])
+    assertFalse(keys[2L] == keys[3L])
+    assertFalse(keys[2L] == "b")
+    assertEquals(4, keys.values.toSet().size)
+  }
+
+  @Test
   fun `選んだカレンダーだけを読み、選んでいなければすべて読む`() {
     assertTrue(CalendarEvents.reads("a", "someone@example.com", chosen = null))
     assertTrue(CalendarEvents.reads(null, "someone@example.com", chosen = null))

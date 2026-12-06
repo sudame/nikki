@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -233,11 +234,14 @@ private fun EventLines(
     textAlign = align,
     modifier =
       Modifier
-        .clip(RoundedCornerShape(4.dp))
         .clickable(onClick = onToggle)
-        .padding(vertical = 2.dp),
+        .heightIn(min = TOGGLE_TOUCH_HEIGHT)
+        .wrapContentHeight(),
   )
 }
+
+/** 「ほか n 件」を押せる高さ。文字は小さいまま、指で押せる高さを行として取る。 */
+private val TOGGLE_TOUCH_HEIGHT = 48.dp
 
 /** 予定 1 件を「10:00〜11:00 定例会議」のように小さく 1 行で出す。 */
 @Composable

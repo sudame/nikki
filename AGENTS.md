@@ -174,7 +174,7 @@ Google カレンダーの祝日のカレンダー（所有者が `…#holiday@gr
 名前のない予定（空白だけのものを含む）は `arrange` で落とす。
 1 つの滞在に添える予定と見出しの下の予定は、`CalendarEvents.fold` で `MAX_SHOWN`（3 件）までにし、残りは「ほか n 件」と畳む。開いたかどうかは `DayState.openEvents` に持つ。画面の `remember` に持つと、一覧の外へ流れたときに畳まれて行の高さが変わるためである。
 予定を出すカレンダーは設定の画面（`CalendarChoiceCard`）で選び、選んだカレンダーの鍵（`CalendarEvents.calendarKey`）を `CalendarChoices` が SharedPreferences に保存する。鍵はアカウントの種類・アカウント名・所有者・`Calendars.NAME`（なければ表示名）から作る。`Calendars._ID` はアカウントを入れ直すと変わるので使わない。
-まだ一度も選んでいなければ null で、すべて読む。選んだカレンダーが一つも端末になければ、すべて読む（`CalendarEvents.effective`）。読むかどうかは `CalendarEvents.reads`、チェックを変えたあとの集合は `CalendarEvents.choose`、読み込みの途中でチェックを変えたときの扱いは `CalendarSelection` が決める。
+まだ一度も選んでいなければ null で、すべて読む。選んだカレンダーが一つも端末になければ、すべて読む（`CalendarEvents.effective`）。端末にあるかは、非表示のものも含めた一覧（`CalendarSource.calendars(visibleOnly = false)`）で見る。鍵がぶつかったカレンダーは、`CalendarEvents.distinctKeys` が行 ID を足して区別する。読むかどうかは `CalendarEvents.reads`、チェックを変えたあとの集合は `CalendarEvents.choose`、読み込みの途中でチェックを変えたときの扱いは `CalendarSelection` が決める。
 
 ### 保存
 

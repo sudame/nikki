@@ -32,8 +32,12 @@ class CalendarSource(
 ) {
   fun granted(): Boolean = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
-  /** 表示中のカレンダーの一覧。祝日のカレンダーは選んでも読まないので、一覧にも出さない。 */
-  fun calendars(): List<DeviceCalendar> {
+  /**
+   * 端末のカレンダーの一覧。[visibleOnly] なら表示中のものだけ（設定の画面に並べる）、そうでなければ非表示のものも含める。
+   * 祝日のカレンダーは選んでも読まないので、一覧に入れない。
+   * 鍵がぶつかったものを区別するため、表示中かどうかによらず、いつも全部を読んでから鍵を作る。
+   */
+  fun calendars(visibleOnly: Boolean = true): List<DeviceCalendar> {
     if (!granted()) return emptyList()
     val projection =
       arrayOf(
@@ -43,30 +47,43 @@ class CalendarSource(
         Calendars.OWNER_ACCOUNT,
         Calendars.ACCOUNT_TYPE,
         Calendars.NAME,
+        Calendars.VISIBLE,
       )
-    val calendars = mutableListOf<DeviceCalendar>()
+
+    class Row(
+      val id: Long,
+      val key: String,
+      val name: String,
+      val account: String,
+      val visible: Boolean,
+    )
+    val rows = mutableListOf<Row>()
     try {
       context.contentResolver
-        .query(Calendars.CONTENT_URI, projection, "${Calendars.VISIBLE} = 1", null, null)
+        .query(Calendars.CONTENT_URI, projection, null, null, null)
         ?.use { cursor ->
           while (cursor.moveToNext()) {
             if (CalendarEvents.isHolidayCalendar(cursor.getString(3))) continue
             val display = cursor.getString(1).orEmpty()
             val account = cursor.getString(2).orEmpty()
             val key = CalendarEvents.calendarKey(cursor.getString(4), account, cursor.getString(3), cursor.getString(5) ?: display)
-            calendars += DeviceCalendar(cursor.getLong(0), key, display, account)
+            rows += Row(cursor.getLong(0), key, display, account, cursor.getInt(6) == 1)
           }
         }
     } catch (e: SecurityException) {
       return emptyList()
     }
-    return calendars.sortedWith(compareBy({ it.account }, { it.name }, { it.id }))
+    val keys = CalendarEvents.distinctKeys(rows.map { it.id to it.key })
+    return rows
+      .filter { !visibleOnly || it.visible }
+      .map { DeviceCalendar(it.id, keys.getValue(it.id), it.name, it.account) }
+      .sortedWith(compareBy({ it.account }, { it.name }, { it.id }))
   }
 
   /**
    * [fromMs] から [toMs] までにかかる予定。繰り返しの予定は 1 回ずつに分けて返す。
    * [chosen] は本人が選んだカレンダーの鍵で、null ならすべての表示中のカレンダーを読む。
-   * 選んだカレンダーが一つも端末になければ、すべて読む（`CalendarEvents.effective`）。
+   * 選んだカレンダーが一つも端末になければ（非表示のものは端末にあると数える）、すべて読む（`CalendarEvents.effective`）。
    * 終日の予定は UTC の 0 時で持つので、端末の時刻帯によっては範囲の外に落ちる。呼ぶ側で前後に 1 日ずつ広げて読む。
    */
   fun read(
@@ -76,7 +93,8 @@ class CalendarSource(
   ): List<CalendarEvent> {
     if (!granted()) return emptyList()
     // 予定の行にはカレンダーの行 ID しかないので、選んでいるときだけ一覧を読んで鍵に直す
-    val keys = if (chosen == null) emptyMap() else calendars().associate { it.id to it.key }
+    // 選んだものが端末にあるかは、非表示のものも含めて見る。選んだカレンダーを非表示にしただけで、ほかを出し始めないためである
+    val keys = if (chosen == null) emptyMap() else calendars(visibleOnly = false).associate { it.id to it.key }
     val shown = CalendarEvents.effective(chosen, keys.values.toList())
     val uri =
       Instances.CONTENT_URI

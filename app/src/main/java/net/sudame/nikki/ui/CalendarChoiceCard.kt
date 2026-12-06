@@ -31,7 +31,7 @@ fun CalendarChoiceCard(
   Card(Modifier.padding(top = 12.dp)) {
     Text("タイムラインに出すカレンダー", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
     Text(
-      "チェックを付けたカレンダーの予定を、その時刻の滞在に小さく添えます。予定の中身は保存しません。",
+      "チェックを付けたカレンダーの予定を、その時刻の滞在に添えます。予定の中身は保存しません。",
       fontSize = 12.sp,
       color = Palette.sub,
       lineHeight = 18.sp,

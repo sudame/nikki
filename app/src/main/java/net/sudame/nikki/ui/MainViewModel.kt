@@ -206,8 +206,12 @@ class MainViewModel(
   private fun loadCalendars() {
     val token = selection.startLoad()
     viewModelScope.launch {
-      val (calendars, stored) = withContext(Dispatchers.IO) { app.calendar.calendars() to app.calendarChoices.chosen() }
-      val chosen = selection.loaded(token, calendars.map { it.key }, stored)
+      // 設定には表示中のものだけを並べ、選んだものが端末にあるかは非表示のものも含めて見る
+      val (calendars, all, stored) =
+        withContext(Dispatchers.IO) {
+          Triple(app.calendar.calendars(), app.calendar.calendars(visibleOnly = false), app.calendarChoices.chosen())
+        }
+      val chosen = selection.loaded(token, calendars.map { it.key }, stored, existing = all.map { it.key })
       _state.update { it.copy(calendars = calendars, chosenCalendars = chosen) }
     }
   }

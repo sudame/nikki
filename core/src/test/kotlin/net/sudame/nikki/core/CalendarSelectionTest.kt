@@ -49,4 +49,11 @@ class CalendarSelectionTest {
     val token = selection.startLoad()
     assertEquals(setOf("b"), selection.loaded(token, listOf("a", "b"), stored = setOf("b")))
   }
+
+  @Test
+  fun `選んだカレンダーを非表示にしただけなら、ほかのカレンダーを出さないまま`() {
+    // 一覧には表示中の a と b だけが並ぶ。選んだ h は非表示だが、端末にはある
+    selection.loaded(selection.startLoad(), listOf("a", "b"), stored = setOf("h"), existing = listOf("a", "b", "h"))
+    assertEquals(setOf("h"), selection.chosen)
+  }
 }
