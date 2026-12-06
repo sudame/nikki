@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class Db(
   context: Context,
   name: String? = "nikki.db",
-) : SQLiteOpenHelper(context, name, null, 8) {
+) : SQLiteOpenHelper(context, name, null, 10) {
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -155,8 +155,8 @@ class Db(
     if (oldVersion < 7) {
       db.execSQL("DELETE FROM place_ref")
     }
-    // 版 8：Sleep API が知らせた眠りを残す
-    if (oldVersion < 8) createSleepSegment(db)
+    // 版 10：Sleep API が知らせた眠りを残す
+    if (oldVersion < 10) createSleepSegment(db)
   }
 }
 

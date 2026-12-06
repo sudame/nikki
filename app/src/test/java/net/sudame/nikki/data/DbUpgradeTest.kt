@@ -74,18 +74,18 @@ class DbUpgradeTest {
   }
 
   @Test
-  fun `版 7 から上げると、Sleep API の眠りを残す表が足され、同じ区間は新しい判定で上書きする`() {
-    val name = "upgrade7.db"
+  fun `版 9 から上げると、Sleep API の眠りを残す表が足され、同じ区間は新しい判定で上書きする`() {
+    val name = "upgrade9.db"
     context.deleteDatabase(name)
     Db(context, name).writableDatabase.close()
     SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
       db.execSQL("DROP TABLE sleep_segment")
       db.execSQL("INSERT INTO place_ref VALUES ('1,2', 'x')")
-      db.version = 7
+      db.version = 9
     }
 
     val repository = Repository(Db(context, name))
-    // 版 7 までの覚えは消さない
+    // 前の版までの覚えは消さない
     assertEquals("x", repository.placeRef("1,2"))
     assertEquals(0, repository.sleepSegments(0, 10_000).size)
     repository.addSleepSegment(SleepSegment(1_000, 5_000, SleepStatus.MISSING_DATA))
