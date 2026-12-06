@@ -89,6 +89,30 @@ class DbUpgradeTest {
     assertWeatherWorks(repository)
   }
 
+  @Test
+  fun `天気の表がすでにある版 8 からでも上げられ、保存した天気は残る`() {
+    // 天気の表を版 8 で足していた途中のビルドの DB。版 9 で表を作り直そうとして落ちないことを確かめる
+    val name = "upgrade8-weather.db"
+    context.deleteDatabase(name)
+    val date = LocalDate.of(2026, 11, 1)
+    val spot = WeatherSpot.of(35.0, 139.0)
+    Repository(Db(context, name)).saveWeather(date, SpotWeather(spot, DayWeather(1, 10.0, 2.0), listOf(HourWeather(100, 5.0, 1))))
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.version = 8
+    }
+
+    val repository = Repository(Db(context, name))
+    assertEquals(
+      10.0,
+      repository
+        .weather(date, listOf(spot))
+        .single()
+        .day!!
+        .maxC,
+      0.0,
+    )
+  }
+
   /** 天気の表があり、保存して読み戻せる。 */
   private fun assertWeatherWorks(repository: Repository) {
     val date = LocalDate.of(2026, 11, 1)

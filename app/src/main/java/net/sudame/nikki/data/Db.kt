@@ -84,11 +84,12 @@ class Db(
   /**
    * Open-Meteo から引いた天気。鍵は丸めた地点（`WeatherSpot.key`）と日付。保存するのは過ぎた日の、そろったものだけ（`Weathers.storable`）。
    * `weather_day` に行があれば、その日の地点はもう問い合わせない。
+   * 表を別の版で足していたビルドの DB もあるので、すでにあれば作らない。
    */
   private fun createWeather(db: SQLiteDatabase) {
     db.execSQL(
       """
-      CREATE TABLE weather_day (
+      CREATE TABLE IF NOT EXISTS weather_day (
         spot TEXT NOT NULL,
         date TEXT NOT NULL,
         code INTEGER NOT NULL,
@@ -100,7 +101,7 @@ class Db(
     )
     db.execSQL(
       """
-      CREATE TABLE weather_hour (
+      CREATE TABLE IF NOT EXISTS weather_hour (
         spot TEXT NOT NULL,
         date TEXT NOT NULL,
         time_ms INTEGER NOT NULL,
