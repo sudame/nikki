@@ -205,4 +205,20 @@ class MoveLegsTest {
     assertEquals(listOf(MoveMode.WALK), legs.map { it.mode })
     assertEquals(1500L, legs.single().steps)
   }
+
+  @Test
+  fun `地下で乗り換えて点の空きに境目が 2 つ入っても、道のりを重ねて数えない`() {
+    // 10 時と 10 時 40 分の点だけで、その間は 1200m。乗り物、乗り換えの徒歩、乗り物の順に知らせが来た
+    val move = Move(at(10), at(10, 40), listOf(point(at(10)), point(at(10, 40), northM = 1200.0)))
+    val events =
+      listOf(
+        ActivityEvent(at(10), ActivityKind.IN_VEHICLE),
+        ActivityEvent(at(10, 10), ActivityKind.WALKING),
+        ActivityEvent(at(10, 22), ActivityKind.IN_VEHICLE),
+      )
+    val legs = split(move, events)
+
+    assertEquals(move.distanceM, legs.sumOf { it.distanceM }, 1.0)
+    assertTrue(legs.zipWithNext().all { (a, b) -> a.path.last() == b.path.first() })
+  }
 }

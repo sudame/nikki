@@ -220,13 +220,28 @@ class RailGuessTest {
   }
 
   @Test
-  fun `乗る直前の点のそばに駅がなければ、路線名だけを出す`() {
+  fun `乗り物の知らせが遅れて届いても、電車が出た駅の名前を出す`() {
     val move = ride(0.0 to 0.0, 0.0 to 5000.0)
-    // 知らせが遅れ、乗った区切りが駅と駅の間を走っている 9:02 から始まった
-    val late = route(move, fromMs = at(9, 2))
-    assertEquals(listOf("東西線"), late?.lines)
-    assertEquals(emptyList<List<String>>(), late?.stations)
-    assertEquals("東西線", late?.detail)
+    // 9:00 に東A を出て、9:01 は東中のそばを走っている。乗り物の知らせは 9:02 に届いた
+    assertEquals(listOf(listOf("東A"), listOf("東B")), route(move, fromMs = at(9, 2))?.stations)
+  }
+
+  @Test
+  fun `乗り物の区切りが走っている途中から始まっても、電車が動き出した駅を出す`() {
+    // 東A から乗り、止まらずに通り過ぎた東B のあたりから乗り物の区切りが始まった
+    val move = ride(0.0 to 0.0, 0.0 to 5000.0, 0.0 to 10000.0)
+    assertEquals(listOf(listOf("東A"), listOf("東C")), route(move, fromMs = at(9, 10))?.stations)
+  }
+
+  @Test
+  fun `電車が動き出した点のそばに駅がなければ、路線名だけを出す`() {
+    // 線路の外から速く進んできて、そのまま東A から東B まで乗った
+    val ride = ride(0.0 to 0.0, 0.0 to 5000.0)
+    val move = Move(at(8, 59), ride.endMs, listOf(point(at(8, 59), eastM = -1000.0)) + ride.path)
+    val route = route(move, fromMs = at(9))
+    assertEquals(listOf("東西線"), route?.lines)
+    assertEquals(emptyList<List<String>>(), route?.stations)
+    assertEquals("東西線", route?.detail)
   }
 
   @Test

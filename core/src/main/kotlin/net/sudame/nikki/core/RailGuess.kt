@@ -89,6 +89,9 @@ object RailGuess {
   /** 乗っている間に精度のよい点が 1 つもなく、これより長く乗っていれば、地下にいたとみなす。 */
   private const val UNDERGROUND_MS = 6 * 60_000L
 
+  /** 駅で待つか歩いているとみなす速さの上限（秒速 2.2m、時速 8km）。これより速ければ電車で進んでいる。 */
+  private const val STOP_SPEED = 8_000.0 / 3600
+
   private const val SHINKANSEN = "新幹線"
 
   /** 乗り換え 2 回の候補を調べる上限。これを超えたら絞れないとみなす。 */
@@ -110,8 +113,14 @@ object RailGuess {
     if (!knownTrain && mode != MoveMode.VEHICLE) return null
 
     val anchors = move.path.filter { it.accuracyM <= ANCHOR_ACCURACY_M }
-    val origins = stationsNear(network, boarding(anchors, rideStart))
-    val destinations = stationsNear(network, alighting(anchors, rideEnd))
+    // 乗った駅と降りた駅は、遅く動いていたのが速く動き出した点と、速く動いていたのが遅くなった点にいちばん近い駅とする。
+    // 知らせは遅れて届くので、知らせの時刻の点は、もう電車が出たあとの車内の点のことがある
+    // 途中の駅で 1 分ほど止まると、そこでも速さが変わるので、乗った駅はいちばん早く、降りた駅はいちばん遅く変わった点とする
+    val boardedAt = turns(anchors, rideStart - LOOKBACK_MS, rideStart + AFTER_RIDE_MS, toFast = true).firstOrNull()
+    val leftAt = turns(anchors, rideEnd - AFTER_RIDE_MS, rideEnd + BEFORE_RIDE_MS, toFast = false).lastOrNull()
+    // 速さの変わった点のそばの駅も候補にする。知らせが遅れると、乗る前後の時間に駅にいた点が入らないため
+    val origins = stationsNear(network, (boarding(anchors, rideStart) + boardedAt.orEmpty()).distinct())
+    val destinations = stationsNear(network, (alighting(anchors, rideEnd) + leftAt.orEmpty()).distinct())
     if (origins.isEmpty() || destinations.isEmpty()) return null
 
     val ridePoints = move.path.filter { it.accuracyM <= FIT_ACCURACY_M && it.timeMs > rideStart && it.timeMs < rideEnd }
@@ -121,9 +130,6 @@ object RailGuess {
     val middle = move.path.filter { it.accuracyM <= FIT_ACCURACY_M && it.timeMs > rideStart + AFTER_RIDE_MS && it.timeMs < rideEnd - AFTER_RIDE_MS }
     val allowNoFit = knownTrain || (rideEnd - rideStart >= UNDERGROUND_MS && middle.isEmpty())
     val scorer = Scorer(network, ridePoints)
-    // 乗った駅と降りた駅は、乗る直前の点と降りた直後の点にいちばん近い駅とする
-    val boardedAt = anchors.lastOrNull { it.timeMs in rideStart - LOOKBACK_MS..rideStart }
-    val leftAt = anchors.firstOrNull { it.timeMs in rideEnd..rideEnd + LOOKBACK_MS }
     val sure = { c: Scored -> nearest(network, boardedAt, c.origin) && nearest(network, leftAt, c.destination) }
     // 出発の駅から乗れる路線に途中で乗り換える乗り継ぎや、到着の駅を通る路線から乗り換える乗り継ぎは、遠回りなので外す
     val originLines = origins.map { it.line }.toSet()
@@ -156,15 +162,51 @@ object RailGuess {
     return (decide(more.filter(sensible).mapNotNull(scorer::score), maxFit, allowNoFit, sure) as? Decision.Accept)?.route
   }
 
-  /** [station] が、[point] からいちばん近い同じ路線の駅か。 */
+  /**
+   * [fromMs] から [toMs] までの点のうち、動きの速さが変わった点。[toFast] なら遅いのから速いのへ、そうでなければ速いのから遅いのへ変わった点とする。
+   * 前か後ろに点がなければ、その側は遅かったとみなす。時刻順に返す。
+   * 返すのは、変わった点と、遅かった側の隣の点の組である。駅で待つ間は点がまばらなので、
+   * 遅い区間の点の間に発車があると、変わった点はもう駅を出た車内の点になり、遅かった側の隣の点が駅にいた点になる。
+   */
+  private fun turns(
+    points: List<LocationPoint>,
+    fromMs: Long,
+    toMs: Long,
+    toFast: Boolean,
+  ): List<List<LocationPoint>> {
+    fun slow(
+      a: LocationPoint?,
+      b: LocationPoint?,
+    ): Boolean {
+      if (a == null || b == null || b.timeMs <= a.timeMs) return true
+      return Geo.distanceM(a, b) / ((b.timeMs - a.timeMs) / 1000.0) <= STOP_SPEED
+    }
+    return points.indices
+      .filter { i -> points[i].timeMs in fromMs..toMs }
+      .filter { i ->
+        val before = slow(points.getOrNull(i - 1), points[i])
+        val after = slow(points[i], points.getOrNull(i + 1))
+        if (toFast) before && !after else !before && after
+      }.map { i -> listOfNotNull(points[i], points.getOrNull(if (toFast) i - 1 else i + 1)) }
+  }
+
+  /**
+   * [station] が、[points] のうち同じ路線の駅がそばにある最初の点から、いちばん近い同じ路線の駅か。
+   * [points] は速さの変わった点と、その遅かった側の隣の点である。
+   */
   private fun nearest(
     network: RailNetwork,
-    point: LocationPoint?,
+    points: List<LocationPoint>?,
     station: RailStation,
   ): Boolean {
-    if (point == null) return false
-    val near = network.stationsNear(point.latitude, point.longitude, STATION_M).filter { it.line == station.line }
-    return near.minByOrNull { Geo.distanceM(point.latitude, point.longitude, it.latitude, it.longitude) }?.id == station.id
+    val near =
+      points.orEmpty().firstNotNullOfOrNull { p ->
+        network
+          .stationsNear(p.latitude, p.longitude, STATION_M)
+          .filter { it.line == station.line }
+          .minByOrNull { Geo.distanceM(p.latitude, p.longitude, it.latitude, it.longitude) }
+      }
+    return near?.id == station.id
   }
 
   /** 乗る前後の点。直前の点も足す。駅で待つ間は点がまばらになるので。 */
@@ -337,7 +379,7 @@ object RailGuess {
    * 同じ路線の並びの候補をまとめ、駅の名前を決める。[same] は点数のよい順に並んでいる。
    * 乗る前後の点には、電車が出てから次の駅のそばで取った点や、降りてから次の駅の方へ歩いた点も入るので、
    * 同じ路線の隣の駅も候補に残り、点数ではほとんど差がつかない。
-   * そこで、点数の差が小さい候補のうち、乗った駅と降りた駅が乗る直前と降りた直後の点にいちばん近い駅であるものを選ぶ。
+   * そこで、点数の差が小さい候補のうち、乗った駅と降りた駅が、電車が出た点と着いた点（速さの変わった点）にいちばん近い駅であるものを選ぶ。
    * それが 1 通りに決まらなければ（乗り換えた駅だけが違う候補が残ったときを含む）、駅の名前を出さない。
    */
   private fun withStations(

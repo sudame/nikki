@@ -120,7 +120,10 @@ class RailDataTest {
     val path = walkIn + at(from, at(8, 58)) + ride + at(to, at(9, 20)) + walkOut
     val move = Move(at(8, 50), at(9, 25), path)
     // 乗った区切りは、遅れて届いた乗り物の知らせから歩きの知らせまで
-    assertEquals(listOf("京成本線"), RailGuess.guess(move, at(9, 2), at(9, 21), MoveMode.VEHICLE, network)?.lines)
+    val route = RailGuess.guess(move, at(9, 2), at(9, 21), MoveMode.VEHICLE, network)
+    assertEquals(listOf("京成本線"), route?.lines)
+    // 知らせは電車が出てから届いたが、乗った駅は電車が動き出した点から決める
+    assertEquals(listOf(listOf("青砥"), listOf("京成船橋")), route?.stations)
   }
 
   @Test

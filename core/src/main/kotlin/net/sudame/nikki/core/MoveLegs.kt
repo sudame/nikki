@@ -51,10 +51,15 @@ object MoveLegs {
     val runs = absorbShort(runs(move, events))
     val ends = listOf(positionAt(move.path, move.startMs), positionAt(move.path, move.endMs))
     if (runs.isEmpty()) return listOf(leg(move, ends[0], ends[1], null, steps))
-    val bounds =
-      listOf(ends[0]) +
-        runs.zipWithNext { a, b -> boundary(move.path, (a.endMs + b.startMs) / 2, a.kind, b.kind) } +
-        ends[1]
+    val times = runs.zipWithNext { a, b -> (a.endMs + b.startMs) / 2 }
+    val gaps = times.map { gapAt(move.path, it) }
+    val inner =
+      times.mapIndexed { i, t ->
+        // 同じ点の空きに境目が 2 つ以上あれば、寄せると経路が行って戻るので、時刻で割って補う
+        val shared = gaps[i] != null && (gaps.getOrNull(i - 1) == gaps[i] || gaps.getOrNull(i + 1) == gaps[i])
+        if (shared) positionAt(move.path, t) else boundary(move.path, t, runs[i].kind, runs[i + 1].kind)
+      }
+    val bounds = listOf(ends[0]) + inner + ends[1]
     val legs = runs.mapIndexed { i, run -> leg(move, bounds[i], bounds[i + 1], run.kind, steps) }
     // 速さで手段を直した結果、隣と同じ手段になった区切りはまとめる
     return legs.fold(mutableListOf()) { merged, leg ->
@@ -89,16 +94,24 @@ object MoveLegs {
     after: ActivityKind,
   ): LocationPoint {
     val at = positionAt(path, timeMs)
-    val next = path.indexOfFirst { it.timeMs >= timeMs }
-    if (next <= 0 || path[next].timeMs == timeMs) return at
+    val next = gapAt(path, timeMs) ?: return at
     val a = path[next - 1]
     val b = path[next]
-    if (b.timeMs - a.timeMs <= GAP_MS) return at
     return when {
       onFoot(before) && !onFoot(after) -> a.copy(timeMs = timeMs)
       !onFoot(before) && onFoot(after) -> b.copy(timeMs = timeMs)
       else -> at
     }
+  }
+
+  /** [timeMs] が [GAP_MS] より空いた 2 点の間にあれば、後ろの点の位置。点の上か、空きの外なら null。 */
+  private fun gapAt(
+    path: List<LocationPoint>,
+    timeMs: Long,
+  ): Int? {
+    val next = path.indexOfFirst { it.timeMs >= timeMs }
+    if (next <= 0 || path[next].timeMs == timeMs) return null
+    return next.takeIf { path[next].timeMs - path[next - 1].timeMs > GAP_MS }
   }
 
   /** [kind] の動きが [startMs] から [endMs] まで続いたこと。 */
