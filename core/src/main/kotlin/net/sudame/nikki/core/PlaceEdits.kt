@@ -31,7 +31,7 @@ object PlaceEdits {
     if (name.isEmpty()) return null
     // 自動で付いた名前をそのまま残しただけなら、名前付きの場所は作らない。候補を選んだときは作る
     if (picked == null && name == shown.orEmpty()) return null
-    return if (picked?.placeId != null && name == picked.name) {
+    return if (picked?.placeId != null && name == picked.name.forScreen) {
       PlaceEdit(name = "", placeId = picked.placeId, separate = separate)
     } else {
       PlaceEdit(name = name, placeId = null, separate = separate)
@@ -45,12 +45,12 @@ object PlaceEdits {
   fun rename(
     place: KnownPlace,
     typed: String,
-    fetched: String?,
+    fetched: ShownOnly?,
   ): KnownPlace? {
     val name = typed.trim()
     if (name.isEmpty()) return null
     // 候補から選んだだけの場所で、引いた名前のまま保存しても、施設の名前は保存しない
-    if (place.name.isBlank() && name == fetched) return null
+    if (place.name.isBlank() && name == fetched?.forScreen) return null
     if (name == place.name) return null
     return place.copy(name = name)
   }

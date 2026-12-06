@@ -22,7 +22,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
-import net.sudame.nikki.core.Entry
+import net.sudame.nikki.core.DayGap
+import net.sudame.nikki.core.TraceRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -42,15 +43,17 @@ class TodayScreenTest {
   val compose = createComposeRule()
 
   @Test
-  fun tappingStayPassesThatEntry() {
-    var opened: Entry? = null
+  fun tappingStayPassesThatRow() {
+    var opened: TraceRow? = null
     compose.setScreen {
-      TodayScreen(FakeDays.state(FakeDays.normalDay), noTodayActions.copy(onEntry = { opened = it }))
+      TodayScreen(FakeDays.state(FakeDays.normalDay), noTodayActions.copy(onRow = { opened = it }))
     }
 
     compose.onNodeWithText("喫茶こもれび").performClick()
 
-    assertEquals(FakeDays.cafe, opened)
+    assertEquals(FakeDays.cafe, opened?.trace)
+    // 一言は指す時刻を含む行に添えて渡す
+    assertEquals(listOf(FakeDays.cafeNote), opened?.notes)
   }
 
   @Test
@@ -122,10 +125,10 @@ class TodayScreenTest {
   fun tappingMoveOpensSheetWithLegsTitle() {
     val state = FakeDays.state(FakeDays.legsDay)
     compose.setScreen {
-      var openEntry by remember { mutableStateOf<Entry?>(null) }
-      TodayScreen(state, noTodayActions.copy(onEntry = { openEntry = it }))
-      openEntry?.let { entry ->
-        EntrySheet(entry, null, CandidatesState(), state.day.date, state.zone, onDismiss = { openEntry = null }) { _, _ -> }
+      var openRow by remember { mutableStateOf<TraceRow?>(null) }
+      TodayScreen(state, noTodayActions.copy(onRow = { openRow = it }))
+      openRow?.let { row ->
+        TraceSheet(row, null, CandidatesState(), state.day.date, state.zone, onDismiss = { openRow = null }) { _, _ -> }
       }
     }
 
@@ -135,16 +138,16 @@ class TodayScreenTest {
     captureScreenRoboImage("today/today_move_sheet.png")
   }
 
-  /** MainActivity と同じく、押した区間のシートを開く。シートは別の窓に出るので、画面全体を撮る。 */
+  /** MainActivity と同じく、押した行のシートを開く。シートは別の窓に出るので、画面全体を撮る。 */
   @OptIn(ExperimentalRoborazziApi::class)
   @Test
   fun tappingStayOpensSheet() {
     val state = FakeDays.state(FakeDays.normalDay)
     compose.setScreen {
-      var openEntry by remember { mutableStateOf<Entry?>(null) }
-      TodayScreen(state, noTodayActions.copy(onEntry = { openEntry = it }))
-      openEntry?.let { entry ->
-        EntrySheet(entry, state.day.names[entry.startMs], CandidatesState(), state.day.date, state.zone, onDismiss = { openEntry = null }) { _, _ -> }
+      var openRow by remember { mutableStateOf<TraceRow?>(null) }
+      TodayScreen(state, noTodayActions.copy(onRow = { openRow = it }))
+      openRow?.let { row ->
+        TraceSheet(row, state.day.names[row.startMs], CandidatesState(), state.day.date, state.zone, onDismiss = { openRow = null }) { _, _ -> }
       }
     }
 
@@ -157,14 +160,14 @@ class TodayScreenTest {
   /** ViewModel と同じ開け閉め（[withEventsToggled]）で、押した結果を画面に戻す。 */
   private fun showWithToggle(
     day: DayState,
-    onEntry: (Entry) -> Unit = {},
+    onRow: (TraceRow) -> Unit = {},
   ) {
     compose.setScreen {
       var state by remember { mutableStateOf(FakeDays.state(day)) }
       TodayScreen(
         state,
         noTodayActions.copy(
-          onEntry = onEntry,
+          onRow = onRow,
           onToggleEvents = { key -> state = state.copy(day = state.day.withEventsToggled(key)) },
         ),
       )
@@ -183,7 +186,7 @@ class TodayScreenTest {
 
   @Test
   fun moreThanThreeEventsFoldAndOpenOnTap() {
-    var opened: Entry? = null
+    var opened: TraceRow? = null
     showWithToggle(FakeDays.eventsDay) { opened = it }
 
     compose.onNodeWithText("勉強会 3", substring = true).assertIsDisplayed()
@@ -232,7 +235,7 @@ class TodayScreenTest {
 
   @Test
   fun toggleCanBeTappedOutsideItsText() {
-    var opened: Entry? = null
+    var opened: TraceRow? = null
     showWithToggle(FakeDays.eventsDay) { opened = it }
 
     // 文字は小さいまま、押せる高さは指の大きさだけ取る。文字から外れた、押せる範囲の上の端を押しても開く
@@ -276,5 +279,45 @@ class TodayScreenTest {
     compose.setScreen { TodayScreen(FakeDays.state(FakeDays.sleepOnlyDay), noTodayActions) }
 
     compose.onNodeWithText("起床 7:10（6時間30分） · 就寝 24:40").assertIsDisplayed()
+  }
+
+  /** 何時間も記録が抜けた間は、移動ではなく「記録なし」の控えめな行で出し、その間を指す一言を添える。日の終わりの記録なしは行にしない。 */
+  @Test
+  fun gapShowsAsQuietRowWithItsNote() {
+    var opened: TraceRow? = null
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.gapDay), noTodayActions.copy(onRow = { opened = it })) }
+
+    compose.onNodeWithText("記録なし · 2時間25分").assertIsDisplayed()
+    compose.onAllNodesWithText("記録なし", substring = true).assertCountEquals(1)
+    compose.onNodeWithText("電池が切れていた").assertIsDisplayed()
+
+    compose.onNodeWithText("記録なし · 2時間25分").performClick()
+    assertEquals(
+      FakeDays.gapDay.timeline!!
+        .traces
+        .first { it is DayGap },
+      opened?.trace,
+    )
+  }
+
+  /** 記録なしの行を押すと、題を「記録なし」にしたシートを開き、一言だけを書ける。 */
+  @OptIn(ExperimentalRoborazziApi::class)
+  @Test
+  fun tappingGapOpensSheetForNote() {
+    val state = FakeDays.state(FakeDays.gapDay)
+    compose.setScreen {
+      var openRow by remember { mutableStateOf<TraceRow?>(null) }
+      TodayScreen(state, noTodayActions.copy(onRow = { openRow = it }))
+      openRow?.let { row ->
+        TraceSheet(row, null, CandidatesState(), state.day.date, state.zone, onDismiss = { openRow = null }) { _, _ -> }
+      }
+    }
+
+    compose.onNodeWithText("記録なし · 2時間25分").performClick()
+
+    compose.onNodeWithText("10:40〜13:05").assertIsDisplayed()
+    compose.onAllNodesWithText("この場所の名前").assertCountEquals(0)
+    // 行に添えた一言と、シートの一言の欄の 2 か所に出る
+    compose.onAllNodesWithText("電池が切れていた").assertCountEquals(2)
   }
 }

@@ -25,6 +25,7 @@ import net.sudame.nikki.core.CalendarSelection
 import net.sudame.nikki.core.DayClock
 import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayInput
+import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.DaySummary
 import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.DayWeather
@@ -40,11 +41,11 @@ import net.sudame.nikki.core.PlaceCandidates
 import net.sudame.nikki.core.PlaceEdits
 import net.sudame.nikki.core.PlaceNames
 import net.sudame.nikki.core.RankedCandidate
+import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.Sleep
 import net.sudame.nikki.core.SleepMark
 import net.sudame.nikki.core.StartTrigger
 import net.sudame.nikki.core.Stay
-import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.SunTimes
 import net.sudame.nikki.core.Timeline
 import net.sudame.nikki.core.Weathers
@@ -95,7 +96,7 @@ data class DayState(
   val stayWeather: Map<Long, HourWeather> = emptyMap(),
   /** いちばん長くいた滞在の地点での、日の出と日の入り。 */
   val sun: SunTimes? = null,
-  /** その日の就寝と起床の点。時刻の位置のタイムラインの区間に出す。 */
+  /** その日の就寝と起床の点。時刻を含むタイムラインの行に添える。 */
   val sleep: List<SleepMark> = emptyList(),
   /** はじめて来た場所の滞在。滞在の始まりの時刻で引く。 */
   val firstVisits: Set<Long> = emptySet(),
@@ -145,7 +146,7 @@ data class UiState(
   val month: MonthState,
   val places: List<KnownPlace> = emptyList(),
   /** 候補から選んだだけの場所の、引いた名前。場所の ID で引く。 */
-  val placeNames: Map<Long, String> = emptyMap(),
+  val placeNames: Map<Long, ShownOnly> = emptyMap(),
   /** [placeNames] を引き終えたか。引いている間は「読み込んでいます」と出す。 */
   val placeNamesLoaded: Boolean = false,
   val setup: Setup = Setup(),
@@ -202,7 +203,7 @@ class MainViewModel(
    * 1 年前の滞在に引いた名前。引けなかったこと（null）も 5 分だけ覚える。
    * 失敗した滞在まで、行を画面に出し入れするたびに Places API や Jev へ問い直さないためである。
    */
-  private val yearsAgoNameMemo = TimedMemo<StayEntry, PlaceName>(YEARS_AGO_NAME_TTL_MS, System::currentTimeMillis)
+  private val yearsAgoNameMemo = TimedMemo<DayStay, PlaceName>(YEARS_AGO_NAME_TTL_MS, System::currentTimeMillis)
 
   /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。 */
   fun refresh() {
@@ -278,7 +279,7 @@ class MainViewModel(
             _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = DayEvents())) }
             return@launch
           }
-        val stays = timeline.entries.filterIsInstance<StayEntry>().map { it.segment }
+        val stays = timeline.stays.map { it.trace }
         val sun = Weathers.mainStay(stays)?.let { SunTimes.of(date, it.latitude, it.longitude, zone) }
         _state.update { it.copy(day = it.day.copy(timeline = timeline, sun = sun)) }
         // 天気の問い合わせを、予定を読んだり名前を引いたりするのと並べて走らせる。どれかが遅くても、ほかを待たせない
@@ -339,10 +340,9 @@ class MainViewModel(
       withContext(Dispatchers.IO) {
         val gen = generation
         val firstMs = firstPointTime(gen)
-        timeline.entries
-          .filterIsInstance<StayEntry>()
-          .filter { entry ->
-            val probe = FirstVisit.probe(entry.segment, entry.place, firstMs, timeline.startMs) ?: return@filter false
+        timeline.stays
+          .filter { stay ->
+            val probe = FirstVisit.probe(stay.trace, stay.place, firstMs, timeline.startMs) ?: return@filter false
             firstVisitCache[probe] ?: (!app.repository.visitedBefore(probe)).also { keep(gen) { firstVisitCache[probe] = it } }
           }.map { it.startMs }
           .toSet()
@@ -404,11 +404,11 @@ class MainViewModel(
             withContext(Dispatchers.IO) {
               app.repository.importedVisits(DayClock.startOf(glance.date, zone), DayClock.endOf(glance.date, zone))
             }
-          for (entry in glance.stays) {
-            val hit = yearsAgoNameMemo.get(entry)
-            val name = (if (hit != null) hit.value else yearsAgoName(entry, visits)) ?: continue
+          for (stay in glance.stays) {
+            val hit = yearsAgoNameMemo.get(stay)
+            val name = (if (hit != null) hit.value else yearsAgoName(stay, visits)) ?: continue
             _state.update {
-              if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNames = it.day.yearsAgoNames + (entry.startMs to name)))
+              if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNames = it.day.yearsAgoNames + (stay.startMs to name)))
             }
           }
         } catch (e: CancellationException) {
@@ -427,9 +427,9 @@ class MainViewModel(
   }
 
   private suspend fun yearsAgoName(
-    entry: StayEntry,
+    stay: DayStay,
     visits: List<ImportedVisit>,
-  ): PlaceName? = withContext(Dispatchers.IO) { autoName(entry, visits) }.also { yearsAgoNameMemo.put(entry, it) }
+  ): PlaceName? = withContext(Dispatchers.IO) { autoName(stay, visits) }.also { yearsAgoNameMemo.put(stay, it) }
 
   private suspend fun buildDay(date: LocalDate): DayTimeline {
     val start = DayClock.startOf(date, zone)
@@ -467,7 +467,7 @@ class MainViewModel(
     val margin = 24 * 3_600_000L
     return try {
       val events = app.calendar.read(timeline.startMs - margin, timeline.endMs + margin, app.calendarChoices.chosen())
-      CalendarEvents.arrange(date, zone, events, timeline.entries)
+      CalendarEvents.arrange(date, zone, events, timeline.traces)
     } catch (e: Exception) {
       Log.w(TAG, "カレンダーの予定を読めなかった", e)
       DayEvents()
@@ -480,10 +480,10 @@ class MainViewModel(
   ) {
     // 取り込んだ日なら、Google の滞在の場所 ID から施設の名前を引ける
     val visits = withContext(Dispatchers.IO) { app.repository.importedVisits(timeline.startMs, timeline.endMs) }
-    timeline.entries.filterIsInstance<StayEntry>().forEach { entry ->
-      val name = withContext(Dispatchers.IO) { autoName(entry, visits) } ?: return@forEach
+    timeline.stays.forEach { stay ->
+      val name = withContext(Dispatchers.IO) { autoName(stay, visits) } ?: return@forEach
       _state.update {
-        if (it.day.date != date) it else it.copy(day = it.day.copy(names = it.day.names + (entry.startMs to name)))
+        if (it.day.date != date) it else it.copy(day = it.day.copy(names = it.day.names + (stay.startMs to name)))
       }
     }
   }
@@ -517,16 +517,16 @@ class MainViewModel(
    * 見ている日と 1 年前の今日から同時に呼ばれるので、1 つずつ順に引く。同じ場所の施設を並行して選ぶと、place_ref の保存が競合するためである。
    */
   private suspend fun autoName(
-    entry: StayEntry,
+    day: DayStay,
     visits: List<ImportedVisit>,
-  ): PlaceName? = naming.withLock { autoNameNow(entry, visits) }
+  ): PlaceName? = naming.withLock { autoNameNow(day, visits) }
 
   private suspend fun autoNameNow(
-    entry: StayEntry,
+    day: DayStay,
     visits: List<ImportedVisit>,
   ): PlaceName? {
-    val stay = entry.segment
-    val place = entry.place
+    val stay = day.trace
+    val place = day.place
     return when {
       place != null && place.name.isNotBlank() -> {
         null
@@ -574,12 +574,12 @@ class MainViewModel(
     }
   }
 
-  /** 一言を書く。書いたら、いま見ている日を読み直す。 */
+  /** 一言を書く。[atMs] は指す時刻。書いたら、いま見ている日を読み直す。 */
   fun saveNote(
     id: Long?,
-    timeMs: Long,
+    atMs: Long,
     text: String,
-  ) = write { app.repository.saveNote(id, timeMs, text) }
+  ) = write { app.repository.saveNote(id, atMs, text) }
 
   fun saveDayNote(text: String) {
     val date = _state.value.day.date

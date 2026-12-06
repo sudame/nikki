@@ -22,7 +22,7 @@ import java.time.Instant
 class StepSource(
   private val context: Context,
 ) {
-  /** 歩数を読む許可。これがあれば区間ごとの歩数を出せる。 */
+  /** 歩数を読む許可。これがあれば足どりごとの歩数を出せる。 */
   val permissions = setOf(HealthPermission.getReadPermission(StepsRecord::class))
 
   /**

@@ -219,19 +219,24 @@ class Repository(
     db.writableDatabase.delete("place", "id = ?", arrayOf(id.toString()))
   }
 
+  /** 指す時刻が [fromMs] から [toMs] まで（終わりは含まない）の一言。 */
   fun notes(
     fromMs: Long,
     toMs: Long,
   ): List<Note> =
-    query("SELECT id, time_ms, text FROM note WHERE time_ms >= ? AND time_ms < ? ORDER BY time_ms", fromMs, toMs) {
-      Note(it.getLong(0), it.getLong(1), it.getString(2))
+    query("SELECT id, time_ms, written_ms, text FROM note WHERE time_ms >= ? AND time_ms < ? ORDER BY time_ms", fromMs, toMs) {
+      Note(it.getLong(0), it.getLong(1), if (it.isNull(2)) null else it.getLong(2), it.getString(3))
     }
 
-  /** 一言を書く。[id] があれば書き換え、空なら消す。 */
+  /**
+   * 一言を書く。[id] があれば書き換え、空なら消す。新しく書くときは、指す時刻 [atMs] と書いた時刻 [writtenMs] を残す。
+   * 書き換えても、指す時刻と書いた時刻は変えない。書いた時刻は、はじめに書いた記録として残す。
+   */
   fun saveNote(
     id: Long?,
-    timeMs: Long,
+    atMs: Long,
     text: String,
+    writtenMs: Long = System.currentTimeMillis(),
   ) {
     val trimmed = text.trim()
     val w = db.writableDatabase
@@ -249,7 +254,8 @@ class Repository(
           "note",
           null,
           ContentValues().apply {
-            put("time_ms", timeMs)
+            put("time_ms", atMs)
+            put("written_ms", writtenMs)
             put("text", trimmed)
           },
         )

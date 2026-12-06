@@ -18,7 +18,7 @@ class AutoPlaceTest {
     primaryType: String? = "cafe",
   ): PlaceCandidate {
     val at = point(0, northM = northM)
-    return PlaceCandidate("見本の$id", at.latitude, at.longitude, placeId = id, types = types, primaryType = primaryType)
+    return PlaceCandidate(ShownOnly("見本の$id"), at.latitude, at.longitude, placeId = id, types = types, primaryType = primaryType)
   }
 
   private fun station(
@@ -51,7 +51,7 @@ class AutoPlaceTest {
   fun `場所 ID のない施設と同じ施設の重なりは候補に数えない`() {
     val cafe = shop("cafe", 30.0)
     val noId = shop("noid", 10.0).copy(placeId = null)
-    assertEquals(AutoPick.Decided(cafe), decide(listOf(cafe, noId, cafe.copy(name = ""))))
+    assertEquals(AutoPick.Decided(cafe), decide(listOf(cafe, noId, cafe.copy(name = ShownOnly("")))))
   }
 
   @Test

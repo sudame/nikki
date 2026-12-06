@@ -39,7 +39,7 @@ val noTodayActions =
   TodayActions(
     onPrev = {},
     onNext = {},
-    onEntry = {},
+    onRow = {},
     onDayNote = {},
     onToggleEvents = {},
     onDate = {},

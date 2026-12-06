@@ -78,37 +78,34 @@ class YearsAgoTest {
     assertEquals("3年前", YearsAgo.label(3))
   }
 
-  private fun stayEntry(
+  private fun stay(
     from: Long,
     to: Long,
     northM: Double = 0.0,
-    photos: List<Photo> = emptyList(),
     place: KnownPlace? = null,
-  ): StayEntry {
+  ): DayStay {
     val p = point(from, northM = northM)
-    return StayEntry(Stay(from, to, p.latitude, p.longitude, listOf(p)), place, 0, photos, emptyList())
+    return DayStay(Stay(from, to, p.latitude, p.longitude, listOf(p)), place, 0)
   }
 
-  private fun moveEntry(
+  private fun move(
     from: Long,
     to: Long,
-    photos: List<Photo> = emptyList(),
-  ): MoveEntry =
-    MoveEntry(Move(from, to, listOf(point(from), point(to))), listOf(Leg(from, to, MoveMode.WALK, listOf(point(from), point(to)), 0)), 0, photos, emptyList())
+  ): DayMove = DayMove(Move(from, to, listOf(point(from), point(to))), listOf(Leg(from, to, MoveMode.WALK, listOf(point(from), point(to)), 0)), 0)
 
   private fun timeline(
-    entries: List<Entry>,
-    loose: List<Photo> = emptyList(),
-  ): DayTimeline = DayTimeline(DAY, at(4), at(4, 0, DAY.plusDays(1)), 0, emptyList(), entries, loose, emptyList())
+    traces: List<DayTrace>,
+    photos: List<Photo> = emptyList(),
+  ): DayTimeline = dayTimeline(traces, photos = photos)
 
   @Test
   fun `主な滞在は、日の端にかからない長い滞在から 3 件を時刻順に選ぶ`() {
-    val night = stayEntry(at(4), at(8))
-    val cafe = stayEntry(at(9), at(9, 30), northM = 500.0)
-    val office = stayEntry(at(10), at(17), northM = 1000.0)
-    val shop = stayEntry(at(17, 30), at(17, 45), northM = 1500.0)
-    val park = stayEntry(at(18), at(19), northM = 2000.0)
-    val home = stayEntry(at(20), at(4, 0, DAY.plusDays(1)))
+    val night = stay(at(4), at(8))
+    val cafe = stay(at(9), at(9, 30), northM = 500.0)
+    val office = stay(at(10), at(17), northM = 1000.0)
+    val shop = stay(at(17, 30), at(17, 45), northM = 1500.0)
+    val park = stay(at(18), at(19), northM = 2000.0)
+    val home = stay(at(20), at(4, 0, DAY.plusDays(1)))
     val glance = YearsAgo.glance(1, timeline(listOf(night, cafe, office, shop, park, home)))!!
     assertEquals(listOf(cafe, office, park), glance.stays)
     assertEquals(DAY, glance.date)
@@ -117,23 +114,23 @@ class YearsAgoTest {
 
   @Test
   fun `日の端にかかる滞在しかなければ、それを出す`() {
-    val home = stayEntry(at(4), at(4, 0, DAY.plusDays(1)))
+    val home = stay(at(4), at(4, 0, DAY.plusDays(1)))
     assertEquals(listOf(home), YearsAgo.glance(2, timeline(listOf(home)))!!.stays)
   }
 
   @Test
   fun `同じ場所の滞在は 1 度だけ出す`() {
-    val first = stayEntry(at(9), at(11))
-    val other = stayEntry(at(11, 30), at(12), northM = 500.0)
-    val again = stayEntry(at(13), at(16), northM = 20.0)
+    val first = stay(at(9), at(11))
+    val other = stay(at(11, 30), at(12), northM = 500.0)
+    val again = stay(at(13), at(16), northM = 20.0)
     assertEquals(listOf(other, again), YearsAgo.glance(1, timeline(listOf(first, other, again)))!!.stays)
   }
 
   @Test
   fun `同じ名前付きの場所の滞在も 1 度だけ出す`() {
     val place = KnownPlace(1, "見本の図書館", 0.0, 0.0)
-    val first = stayEntry(at(9), at(10), place = place)
-    val again = stayEntry(at(13), at(16), northM = 80.0, place = place)
+    val first = stay(at(9), at(10), place = place)
+    val again = stay(at(13), at(16), northM = 80.0, place = place)
     assertEquals(listOf(again), YearsAgo.glance(1, timeline(listOf(first, again)))!!.stays)
   }
 
@@ -143,10 +140,7 @@ class YearsAgoTest {
     val glance =
       YearsAgo.glance(
         1,
-        timeline(
-          listOf(stayEntry(at(9), at(12), photos = photos.take(3)), moveEntry(at(12), at(13), photos = photos.slice(3..4))),
-          loose = photos.drop(5),
-        ),
+        timeline(listOf(stay(at(9), at(12)), move(at(12), at(13))), photos = photos),
       )!!
     assertEquals(listOf(0L, 2L, 4L, 6L), glance.photos.map { it.id })
   }
@@ -154,18 +148,18 @@ class YearsAgoTest {
   @Test
   fun `写真が少なければ全部出す`() {
     val photos = listOf(Photo(1, at(10)), Photo(2, at(11)))
-    assertEquals(photos, YearsAgo.glance(1, timeline(listOf(stayEntry(at(9), at(12), photos = photos))))!!.photos)
+    assertEquals(photos, YearsAgo.glance(1, timeline(listOf(stay(at(9), at(12))), photos))!!.photos)
   }
 
   @Test
   fun `滞在も写真もない日は出さない`() {
     assertNull(YearsAgo.glance(1, timeline(emptyList())))
-    assertNull(YearsAgo.glance(1, timeline(listOf(moveEntry(at(9), at(10))))))
+    assertNull(YearsAgo.glance(1, timeline(listOf(move(at(9), at(10))))))
   }
 
   @Test
   fun `滞在がなくても写真があれば出す`() {
-    val glance = YearsAgo.glance(1, timeline(listOf(moveEntry(at(9), at(10), photos = listOf(Photo(1, at(9, 30)))))))!!
+    val glance = YearsAgo.glance(1, timeline(listOf(move(at(9), at(10))), listOf(Photo(1, at(9, 30)))))!!
     assertTrue(glance.stays.isEmpty())
     assertEquals(1, glance.photos.size)
   }

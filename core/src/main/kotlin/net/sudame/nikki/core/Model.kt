@@ -15,14 +15,6 @@ data class StepSample(
   val count: Long,
 )
 
-/** 端末の写真 1 枚。位置は写真に残っているときだけ入る。 */
-data class Photo(
-  val id: Long,
-  val takenMs: Long,
-  val latitude: Double? = null,
-  val longitude: Double? = null,
-)
-
 /** 自分で名前を付けた場所。中心から [radiusM] 以内の滞在にこの名前を使う。 */
 data class KnownPlace(
   val id: Long,
@@ -38,13 +30,6 @@ data class KnownPlace(
     const val DEFAULT_RADIUS_M = 30.0
   }
 }
-
-/** タイムラインに書く一言。[timeMs] を含む区間に出す。 */
-data class Note(
-  val id: Long,
-  val timeMs: Long,
-  val text: String,
-)
 
 /**
  * 動きの種類。Activity Recognition が知らせるのは [IN_VEHICLE] までで、乗り物の種類は分からない。

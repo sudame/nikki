@@ -59,3 +59,24 @@ fun walk(
     point(fromMs + i * MINUTE, northM = fromNorthM + (toNorthM - fromNorthM) * ratio)
   }
 }
+
+/** [traces] の前後とすき間を記録なしで埋めて、[date] のタイムラインにする。足どりは時刻順に重ならず並べて渡す。 */
+fun dayTimeline(
+  traces: List<DayTrace>,
+  totalSteps: Long = 0,
+  photos: List<Photo> = emptyList(),
+  notes: List<Note> = emptyList(),
+  date: LocalDate = DAY,
+): DayTimeline {
+  val start = DayClock.startOf(date, TOKYO)
+  val end = DayClock.endOf(date, TOKYO)
+  val filled = mutableListOf<DayTrace>()
+  var cursor = start
+  for (trace in traces) {
+    if (trace.startMs > cursor) filled += DayGap(Gap(cursor, trace.startMs))
+    filled += trace
+    cursor = trace.endMs
+  }
+  if (cursor < end) filled += DayGap(Gap(cursor, end))
+  return DayTimeline(date, start, end, totalSteps, emptyList(), filled, photos, notes)
+}

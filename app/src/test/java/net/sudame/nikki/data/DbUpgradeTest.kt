@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import net.sudame.nikki.core.DayWeather
 import net.sudame.nikki.core.FirstVisit
 import net.sudame.nikki.core.HourWeather
+import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.SleepSegment
 import net.sudame.nikki.core.SleepStatus
 import net.sudame.nikki.core.SpotWeather
@@ -231,5 +232,51 @@ class DbUpgradeTest {
 
     val repository = Repository(Db(context, name))
     assertEquals(listOf(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL)), repository.sleepSegments(0, 10_000))
+  }
+
+  @Test
+  fun `版 10 から上げると、一言に書いた時刻の列が足され、前の一言は指す時刻のまま書いた時刻が分からない`() {
+    val name = "upgrade10.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("DROP TABLE note")
+      db.execSQL("CREATE TABLE note (id INTEGER PRIMARY KEY AUTOINCREMENT, time_ms INTEGER NOT NULL, text TEXT NOT NULL)")
+      db.execSQL("INSERT INTO note (time_ms, text) VALUES (1000, '前に書いた一言')")
+      db.version = 10
+    }
+
+    val repository = Repository(Db(context, name))
+    assertEquals(listOf(Note(1, 1000, null, "前に書いた一言")), repository.notes(0, 10_000))
+    repository.saveNote(null, 2000, "新しい一言", writtenMs = 9_000)
+    assertEquals(Note(2, 2000, 9_000, "新しい一言"), repository.notes(0, 10_000).last())
+  }
+
+  @Test
+  fun `書いた時刻の列がすでにある DB を上げても開け、書いた時刻はそのまま残る`() {
+    val name = "upgrade-note.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("INSERT INTO note (time_ms, text, written_ms) VALUES (1000, '一言', 5000)")
+      db.version = 10
+    }
+
+    val repository = Repository(Db(context, name))
+    assertEquals(listOf(Note(1, 1000, 5000, "一言")), repository.notes(0, 10_000))
+  }
+
+  @Test
+  fun `一言の表がない古い DB を上げると、表を作る`() {
+    val name = "upgrade-nonote.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("DROP TABLE note")
+      db.version = 10
+    }
+
+    val repository = Repository(Db(context, name))
+    assertTrue(repository.notes(0, 10_000).isEmpty())
   }
 }

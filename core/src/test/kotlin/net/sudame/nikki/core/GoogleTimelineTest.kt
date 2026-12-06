@@ -99,10 +99,11 @@ class GoogleTimelineTest {
     val records = GoogleTimeline.convert(segments)
     val timeline = Timeline.build(DAY, TOKYO, DayInput(records.points, emptyList(), emptyList(), emptyList(), emptyList(), records.activities))
 
-    assertEquals(listOf(StayEntry::class, MoveEntry::class, StayEntry::class), timeline.entries.map { it::class })
-    assertEquals(MoveMode.TRAIN, (timeline.entries[1] as MoveEntry).mode)
-    assertEquals(at(9), timeline.entries[0].endMs)
-    assertEquals(at(9, 30), timeline.entries[2].startMs)
+    val recorded = timeline.traces.filter { it !is DayGap }
+    assertEquals(listOf(DayStay::class, DayMove::class, DayStay::class), recorded.map { it::class })
+    assertEquals(MoveMode.TRAIN, timeline.moves.single().mode)
+    assertEquals(at(9), recorded[0].endMs)
+    assertEquals(at(9, 30), recorded[2].startMs)
   }
 
   @Test

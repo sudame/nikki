@@ -11,6 +11,7 @@ import android.provider.CalendarContract.Instances
 import androidx.core.content.ContextCompat
 import net.sudame.nikki.core.CalendarEvent
 import net.sudame.nikki.core.CalendarEvents
+import net.sudame.nikki.core.ShownOnly
 
 /**
  * 端末の表示中のカレンダー 1 つ。設定の画面で、予定を出すかどうかを選ぶ。
@@ -123,7 +124,7 @@ class CalendarSource(
             if (!CalendarEvents.reads(keys[cursor.getLong(7)], cursor.getString(6), shown)) continue
             events +=
               CalendarEvent(
-                title = cursor.getString(0).orEmpty(),
+                title = ShownOnly(cursor.getString(0).orEmpty()),
                 startMs = cursor.getLong(1),
                 endMs = cursor.getLong(2),
                 allDay = cursor.getInt(3) == 1,

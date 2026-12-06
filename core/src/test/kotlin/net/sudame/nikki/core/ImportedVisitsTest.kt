@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ImportedVisitsTest {
-  private val stay = StayDetector.segments(still(at(9), at(10))).single() as Stay
+  private val stay = StayDetector.traces(still(at(9), at(10))).single() as Stay
   private val here = point(0)
   private val far = point(0, northM = 500.0)
 

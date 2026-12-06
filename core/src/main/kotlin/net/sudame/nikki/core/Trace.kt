@@ -1,28 +1,43 @@
 package net.sudame.nikki.core
 
-/** 滞在か移動の区間。 */
-sealed interface Segment {
+/**
+ * 足どり。滞在（[Stay]）・移動（[Move]）・記録なし（[Gap]）のどれか。
+ * 足どりは時刻順に並び、重ならず、すき間なく続く。この決まりは足どりにだけかけ、できごと（[Happening]）にはかけない。
+ * `android.os.Trace` と名前がぶつかるので、同じファイルで両方を使わない。
+ */
+sealed interface Trace {
   val startMs: Long
   val endMs: Long
 }
 
-/** 同じ場所にいた区間。中心は区間の点の平均。 */
+/** 同じ場所にいた足どり。中心は点の平均。 */
 data class Stay(
   override val startMs: Long,
   override val endMs: Long,
   val latitude: Double,
   val longitude: Double,
   val points: List<LocationPoint>,
-) : Segment
+) : Trace
 
-/** 滞在と滞在の間の区間。[path] は前後の滞在の端の点も含めた経路。 */
+/** 動いていた足どり。[path] は前後の足どりの端の点も含めた経路。 */
 data class Move(
   override val startMs: Long,
   override val endMs: Long,
   val path: List<LocationPoint>,
-) : Segment {
+) : Trace {
   val distanceM: Double get() = Geo.pathLengthM(path)
 }
+
+/**
+ * 記録なし。位置が分からない足どり。
+ * [before] は記録なしに入る前の最後の点、[after] は抜けた後の最初の点。記録の始まる前や終わった後なら null。
+ */
+data class Gap(
+  override val startMs: Long,
+  override val endMs: Long,
+  val before: LocationPoint? = null,
+  val after: LocationPoint? = null,
+) : Trace
 
 /** 滞在を判定するときの数値。実際に使いながら調整する。 */
 data class StayRules(
@@ -39,21 +54,36 @@ data class StayRules(
    * 止まっている間は 10 分おきにしか点を取らないので、[outlierToleranceMs] だけでは足りない。
    */
   val loneOutlierToleranceMs: Long = 30 * 60_000L,
+  /**
+   * 移動の途中で点と点がこれより空いたら、その間は記録なし（[Gap]）とする。
+   * 止まっている間も 10 分おきに点を取るので、5 回続けて取れなければ記録が抜けたとみなす。
+   * 地下鉄に乗っている間は点が取れないが、1 時間を超えて 1 点も取れない乗車はまれなので、それより短い空きは移動のままにする。
+   */
+  val gapMs: Long = 60 * 60_000L,
+  /**
+   * 空きの両端を直線でこの速さ（秒速メートル）より速く離れていれば、[gapMs] を超えても記録なしにせず移動とする。
+   * 時速 100km を超えて離れるのは飛行機か新幹線で、途中でどこかに寄る暇もないので、乗り物で動き続けていたとみなせる。
+   */
+  val gapTravelMps: Double = 100 / 3.6,
 )
 
 object StayDetector {
   /**
-   * 時刻順に並べた点を、滞在と移動の区間に分ける。
-   * 区間は時刻順に並び、隣り合う区間の端はつながっている。
+   * 時刻順に並べた点を、足どりに分ける。
+   * 足どりは最初の点から最後の点までをすき間なく覆い、隣り合う足どりの端はつながっている。
+   *
+   * 点が長く空いても、前後が同じ場所なら滞在は切れない（その間も同じ場所にいたとみなす）。
+   * 前後で場所が変わっていれば、空きの間は移動にせず記録なしにする（[StayRules.gapMs]）。
+   * 何時間も点が取れなかった間を、平均の速さから乗り物の移動として出さないためである。
    */
-  fun segments(
+  fun traces(
     points: List<LocationPoint>,
     rules: StayRules = StayRules(),
-  ): List<Segment> {
+  ): List<Trace> {
     val usable = points.filter { it.accuracyM <= rules.maxAccuracyM }.sortedBy { it.timeMs }
     if (usable.isEmpty()) return emptyList()
     val stays = mergeNeighbors(findStays(usable, rules), usable, rules)
-    return withMoves(stays, usable)
+    return withMoves(stays, usable, rules)
   }
 
   private fun findStays(
@@ -165,8 +195,9 @@ object StayDetector {
   private fun withMoves(
     stays: List<Stay>,
     points: List<LocationPoint>,
-  ): List<Segment> {
-    val segments = mutableListOf<Segment>()
+    rules: StayRules,
+  ): List<Trace> {
+    val traces = mutableListOf<Trace>()
     var cursor: LocationPoint? = null
     var index = 0
     for (stay in stays) {
@@ -174,16 +205,48 @@ object StayDetector {
       cursor?.let { before += it }
       while (index < points.size && points[index].timeMs < stay.startMs) before += points[index++]
       before += stay.points.first()
-      val startMs = cursor?.timeMs ?: before.first().timeMs
-      if (before.size >= 2 && startMs < stay.startMs) segments += Move(startMs, stay.startMs, before)
-      segments += stay
+      traces += between(before, rules)
+      traces += stay
       while (index < points.size && points[index].timeMs <= stay.endMs) index++
       cursor = stay.points.last()
     }
     val after = mutableListOf<LocationPoint>()
     cursor?.let { after += it }
     while (index < points.size) after += points[index++]
-    if (after.size >= 2) segments += Move(after.first().timeMs, after.last().timeMs, after)
-    return segments
+    traces += between(after, rules)
+    return traces
+  }
+
+  /** 滞在と滞在の間の点 [path] を、移動と記録なしに分ける。点の空きが記録なしに当たらなければ、全体で 1 つの移動になる。 */
+  private fun between(
+    path: List<LocationPoint>,
+    rules: StayRules,
+  ): List<Trace> {
+    if (path.isEmpty()) return emptyList()
+    val traces = mutableListOf<Trace>()
+    var from = 0
+    for (i in 1 until path.size) {
+      val a = path[i - 1]
+      val b = path[i]
+      if (!lost(a, b, rules)) continue
+      traces += moveOf(path.subList(from, i))
+      traces += Gap(a.timeMs, b.timeMs, a, b)
+      from = i
+    }
+    traces += moveOf(path.subList(from, path.size))
+    return traces.filterNot { it is Move && it.endMs <= it.startMs }
+  }
+
+  private fun moveOf(path: List<LocationPoint>): Move = Move(path.first().timeMs, path.last().timeMs, path)
+
+  /** 2 つの点の間で記録が抜けていたか。長く空き、乗り物で動き続けていたとみなせるほど速く離れていなければ、抜けていたとする。 */
+  private fun lost(
+    a: LocationPoint,
+    b: LocationPoint,
+    rules: StayRules,
+  ): Boolean {
+    val ms = b.timeMs - a.timeMs
+    if (ms <= rules.gapMs) return false
+    return Geo.distanceM(a, b) / (ms / 1000.0) < rules.gapTravelMps
   }
 }

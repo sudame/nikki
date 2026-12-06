@@ -2,36 +2,33 @@ package net.sudame.nikki.core
 
 import java.time.LocalDate
 import java.time.ZoneId
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-/** タイムラインの 1 行。滞在か移動に、歩数・写真・一言を添える。 */
-sealed interface Entry {
-  val segment: Segment
-  val steps: Long
-  val photos: List<Photo>
-  val notes: List<Note>
-  val startMs: Long get() = segment.startMs
-  val endMs: Long get() = segment.endMs
+/**
+ * 1 日の足どり。点から判定した足どり（[trace]）をその日の窓で切り取り、その日に分かったことを添えたもの。
+ * 写真や一言などのできごとは持たない（[DayTimeline] が別に持つ）。
+ */
+sealed interface DayTrace {
+  val trace: Trace
+  val startMs: Long get() = trace.startMs
+  val endMs: Long get() = trace.endMs
 }
 
-data class StayEntry(
-  override val segment: Stay,
+/** 1 日の滞在。[place] は当たった名前付きの場所、[steps] はその間の歩数。 */
+data class DayStay(
+  override val trace: Stay,
   val place: KnownPlace?,
-  override val steps: Long,
-  override val photos: List<Photo>,
-  override val notes: List<Note>,
-) : Entry
+  val steps: Long,
+) : DayTrace
 
-data class MoveEntry(
-  override val segment: Move,
+/** 1 日の移動。手段ごとの区切りと歩数を添える。 */
+data class DayMove(
+  override val trace: Move,
   /** 手段ごとの区切り。時刻順に並び、移動の全体を覆う。 */
   val legs: List<Leg>,
-  override val steps: Long,
-  override val photos: List<Photo>,
-  override val notes: List<Note>,
-) : Entry {
+  val steps: Long,
+) : DayTrace {
   /**
    * 道のり。区切りの道のりの和で、日の境目で切った移動では日の中の分だけを数える。
    * [Move.distanceM] は、経路が途切れないよう残した日の外の点までを測る。
@@ -62,17 +59,39 @@ data class MoveEntry(
   val legDurationsMs: List<Long> get() = legs.map { Format.span(it.startMs, it.endMs) }
 }
 
-/** 1 日分のタイムライン。どの区間にも入れられなかった写真と一言は [loosePhotos] と [looseNotes] に残す。 */
+/** 1 日の記録なし。 */
+data class DayGap(
+  override val trace: Gap,
+) : DayTrace
+
+/**
+ * 1 日分のタイムライン。
+ * [traces] は 1 日の窓（[startMs] から [endMs] まで）を、時刻順に、重ならず、すき間なく埋める。
+ * [photos] と [notes] はその日のできごとで、足どりとは別に持つ。
+ */
 data class DayTimeline(
   val date: LocalDate,
   val startMs: Long,
   val endMs: Long,
   val totalSteps: Long,
   val hourlySteps: List<Long>,
-  val entries: List<Entry>,
-  val loosePhotos: List<Photo>,
-  val looseNotes: List<Note>,
-)
+  val traces: List<DayTrace>,
+  val photos: List<Photo>,
+  val notes: List<Note>,
+) {
+  init {
+    require(traces.isNotEmpty()) { "足どりが 1 つもない" }
+    require(traces.first().startMs == startMs && traces.last().endMs == endMs) { "足どりが 1 日の窓を覆っていない" }
+    require(traces.all { it.startMs < it.endMs }) { "長さのない足どりがある" }
+    require(traces.zipWithNext().all { (a, b) -> a.endMs == b.startMs }) { "足どりにすき間か重なりがある" }
+  }
+
+  val stays: List<DayStay> get() = traces.filterIsInstance<DayStay>()
+  val moves: List<DayMove> get() = traces.filterIsInstance<DayMove>()
+
+  /** 位置の記録が 1 つもない日。足どりは記録なしだけになる。 */
+  val unrecorded: Boolean get() = traces.all { it is DayGap }
+}
 
 /** その日のタイムラインを組み立てるための材料。前後の日にまたがる点を含めてよい。 */
 data class DayInput(
@@ -89,8 +108,8 @@ data class DayInput(
 object Timeline {
   /**
    * [date] のタイムラインを組み立てる。
-   * 区間は前後の日の点も使って判定し、その日の範囲で切り取る。
-   * 日をまたぐ滞在を、日の境目で 2 つに分けて判定しないためである。
+   * 足どりは前後の日の点も使って判定し、その日の窓で切り取る。日をまたぐ滞在を、日の境目で 2 つに分けて判定しないためである。
+   * 点のない窓の始まりと終わりは記録なしで埋める。
    */
   fun build(
     date: LocalDate,
@@ -100,19 +119,15 @@ object Timeline {
   ): DayTimeline {
     val dayStart = DayClock.startOf(date, zone)
     val dayEnd = DayClock.endOf(date, zone)
-    val segments = StayDetector.segments(input.points, rules).mapNotNull { clip(it, dayStart, dayEnd) }
+    val traces = fill(StayDetector.traces(input.points, rules).mapNotNull { clip(it, dayStart, dayEnd) }, dayStart, dayEnd)
 
-    val photos = input.photos.filter { it.takenMs in dayStart until dayEnd }.sortedBy { it.takenMs }
-    val notes = input.notes.filter { it.timeMs in dayStart until dayEnd }.sortedBy { it.timeMs }
-    val photoSlots = assign(segments, photos) { it.takenMs }
-    val noteSlots = assign(segments, notes) { it.timeMs }
-
-    val entries =
-      segments.mapIndexed { i, segment ->
-        val steps = Steps.between(input.steps, segment.startMs, segment.endMs)
-        when (segment) {
-          is Stay -> StayEntry(segment, matchPlace(segment, input.places), steps, photoSlots.placed[i], noteSlots.placed[i])
-          is Move -> moveEntry(segment, steps, input, photoSlots.placed[i], noteSlots.placed[i])
+    val days =
+      traces.map { trace ->
+        val steps = Steps.between(input.steps, trace.startMs, trace.endMs)
+        when (trace) {
+          is Stay -> DayStay(trace, matchPlace(trace, input.places), steps)
+          is Move -> dayMove(trace, steps, input)
+          is Gap -> DayGap(trace)
         }
       }
 
@@ -122,26 +137,24 @@ object Timeline {
       endMs = dayEnd,
       totalSteps = Steps.between(input.steps, dayStart, dayEnd),
       hourlySteps = Steps.hourly(input.steps, dayStart, dayEnd),
-      entries = entries,
-      loosePhotos = photoSlots.loose,
-      looseNotes = noteSlots.loose,
+      traces = days,
+      photos = input.photos.filter { it.takenMs in dayStart until dayEnd }.sortedBy { it.takenMs },
+      notes = input.notes.filter { it.atMs in dayStart until dayEnd }.sortedBy { it.atMs },
     )
   }
 
   /** 移動を手段ごとの区切りに分け、乗り物の区切りには路線を推測する。路線を推測できたら、その区切りの手段は電車とする。 */
-  private fun moveEntry(
+  private fun dayMove(
     move: Move,
     steps: Long,
     input: DayInput,
-    photos: List<Photo>,
-    notes: List<Note>,
-  ): MoveEntry {
+  ): DayMove {
     val legs =
       MoveLegs.split(move, input.activities, input.steps).map { leg ->
         val rail = input.railways?.let { RailGuess.guess(move, leg.startMs, leg.endMs, leg.mode, it) }
         if (rail != null) leg.copy(mode = MoveMode.TRAIN, rail = rail) else leg
       }
-    return MoveEntry(move, legs, steps, photos, notes)
+    return DayMove(move, legs, steps)
   }
 
   /** 中心から半径の内にある名前付きの場所のうち、いちばん近いもの。 */
@@ -155,17 +168,54 @@ object Timeline {
       .minByOrNull { it.second }
       ?.first
 
-  private fun clip(
-    segment: Segment,
+  /** 窓の中の足どりの前と後ろの、点のない時間を記録なしで埋める。足どりは窓の中ですき間なく続いている。 */
+  private fun fill(
+    traces: List<Trace>,
     startMs: Long,
     endMs: Long,
-  ): Segment? {
-    if (segment.endMs <= startMs || segment.startMs >= endMs) return null
-    val from = max(segment.startMs, startMs)
-    val to = min(segment.endMs, endMs)
-    return when (segment) {
-      is Stay -> segment.copy(startMs = from, endMs = to)
-      is Move -> segment.copy(startMs = from, endMs = to, path = clipPath(segment.path, from, to))
+  ): List<Trace> {
+    if (traces.isEmpty()) return listOf(Gap(startMs, endMs))
+    val head =
+      traces
+        .first()
+        .startMs
+        .takeIf { it > startMs }
+        ?.let { Gap(startMs, it, after = firstPoint(traces.first())) }
+    val tail =
+      traces
+        .last()
+        .endMs
+        .takeIf { it < endMs }
+        ?.let { Gap(it, endMs, before = lastPoint(traces.last())) }
+    return listOfNotNull(head) + traces + listOfNotNull(tail)
+  }
+
+  private fun firstPoint(trace: Trace): LocationPoint? =
+    when (trace) {
+      is Stay -> trace.points.firstOrNull()
+      is Move -> trace.path.firstOrNull()
+      is Gap -> trace.after
+    }
+
+  private fun lastPoint(trace: Trace): LocationPoint? =
+    when (trace) {
+      is Stay -> trace.points.lastOrNull()
+      is Move -> trace.path.lastOrNull()
+      is Gap -> trace.before
+    }
+
+  private fun clip(
+    trace: Trace,
+    startMs: Long,
+    endMs: Long,
+  ): Trace? {
+    if (trace.endMs <= startMs || trace.startMs >= endMs) return null
+    val from = max(trace.startMs, startMs)
+    val to = min(trace.endMs, endMs)
+    return when (trace) {
+      is Stay -> trace.copy(startMs = from, endMs = to)
+      is Move -> trace.copy(startMs = from, endMs = to, path = clipPath(trace.path, from, to))
+      is Gap -> trace.copy(startMs = from, endMs = to)
     }
   }
 
@@ -179,37 +229,6 @@ object Timeline {
     val last = path.indexOfLast { it.timeMs <= to }.let { if (it < 0) 0 else min(it + 1, path.lastIndex) }
     return if (first <= last) path.subList(first, last + 1) else emptyList()
   }
-
-  private class Slots<T>(
-    val placed: List<List<T>>,
-    val loose: List<T>,
-  )
-
-  /**
-   * 時刻を含む区間に入れる。境目ちょうどの時刻は、その時刻に始まる区間に入れる。
-   * 区間と区間のすき間に落ちたものは、時刻のいちばん近い区間に入れる。
-   * 区間が 1 つもなければ、どこにも入れない。
-   */
-  private fun <T> assign(
-    segments: List<Segment>,
-    items: List<T>,
-    timeOf: (T) -> Long,
-  ): Slots<T> {
-    if (segments.isEmpty()) return Slots(emptyList(), items)
-    val placed = List(segments.size) { mutableListOf<T>() }
-    for (item in items) {
-      val t = timeOf(item)
-      val inside = segments.indexOfLast { t >= it.startMs && t <= it.endMs }
-      val index = if (inside >= 0) inside else segments.indices.minBy { gap(segments[it], t) }
-      placed[index] += item
-    }
-    return Slots(placed, emptyList())
-  }
-
-  private fun gap(
-    segment: Segment,
-    t: Long,
-  ): Long = min(abs(segment.startMs - t), abs(segment.endMs - t))
 }
 
 object PlaceChoice {

@@ -7,7 +7,7 @@ import java.time.ZoneId
 data class YearsAgoGlance(
   val years: Int,
   val date: LocalDate,
-  val stays: List<StayEntry>,
+  val stays: List<DayStay>,
   val photos: List<Photo>,
 )
 
@@ -46,7 +46,7 @@ object YearsAgo {
     timeline: DayTimeline,
   ): YearsAgoGlance? {
     val stays = mainStays(timeline)
-    val photos = spread(timeline.entries.flatMap { it.photos } + timeline.loosePhotos)
+    val photos = spread(timeline.photos)
     if (stays.isEmpty() && photos.isEmpty()) return null
     return YearsAgoGlance(years, timeline.date, stays, photos)
   }
@@ -55,10 +55,10 @@ object YearsAgo {
    * 主な滞在。長い順に、同じ場所を除いて [MAX_STAYS] 件選び、時刻順に並べる。
    * 日の始まりや終わりにかかる滞在（たいていは寝ていた場所）は、ほかに滞在がないときだけ選ぶ。
    */
-  private fun mainStays(timeline: DayTimeline): List<StayEntry> {
-    val all = timeline.entries.filterIsInstance<StayEntry>()
+  private fun mainStays(timeline: DayTimeline): List<DayStay> {
+    val all = timeline.stays
     val inner = all.filter { it.startMs > timeline.startMs && it.endMs < timeline.endMs }
-    val picked = mutableListOf<StayEntry>()
+    val picked = mutableListOf<DayStay>()
     for (entry in inner.ifEmpty { all }.sortedByDescending { it.endMs - it.startMs }) {
       if (picked.size == MAX_STAYS) break
       if (picked.none { samePlace(it, entry) }) picked += entry
@@ -67,11 +67,11 @@ object YearsAgo {
   }
 
   private fun samePlace(
-    a: StayEntry,
-    b: StayEntry,
+    a: DayStay,
+    b: DayStay,
   ): Boolean {
     if (a.place != null && a.place.id == b.place?.id) return true
-    return Geo.distanceM(a.segment.latitude, a.segment.longitude, b.segment.latitude, b.segment.longitude) <= FirstVisit.NEAR_M
+    return Geo.distanceM(a.trace.latitude, a.trace.longitude, b.trace.latitude, b.trace.longitude) <= FirstVisit.NEAR_M
   }
 
   /** 1 日の写真から、時刻順にまんべんなく [MAX_PHOTOS] 枚まで選ぶ。 */

@@ -55,14 +55,17 @@ class RepositoryTest {
 
   @Test
   fun `一言は書き換えられ、空にすると消える`() {
-    repository.saveNote(null, 100, "  朝ごはん  ")
+    repository.saveNote(null, 100, "  朝ごはん  ", writtenMs = 5_000)
     val note = repository.notes(0, 1000).single()
     assertEquals("朝ごはん", note.text)
+    assertEquals(100L, note.atMs)
+    assertEquals(5_000L, note.writtenMs)
 
-    repository.saveNote(note.id, note.timeMs, "昼ごはん")
-    assertEquals("昼ごはん", repository.notes(0, 1000).single().text)
+    // 書き換えても、指す時刻と書いた時刻は変わらない
+    repository.saveNote(note.id, note.atMs, "昼ごはん", writtenMs = 9_000)
+    assertEquals(note.copy(text = "昼ごはん"), repository.notes(0, 1000).single())
 
-    repository.saveNote(note.id, note.timeMs, " ")
+    repository.saveNote(note.id, note.atMs, " ")
     assertEquals(0, repository.notes(0, 1000).size)
   }
 

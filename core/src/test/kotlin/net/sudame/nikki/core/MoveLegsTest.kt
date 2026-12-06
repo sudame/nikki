@@ -253,7 +253,7 @@ class MoveLegsTest {
     // 経った時間で端数を配ると 13 分・20 分・9 分になり、8:10 に 13 分を足しても 8:22 にならない
     val bounds = listOf(at(8, 10), at(8, 22) + 50_000, at(8, 43) + 10_000, at(8, 52) + 10_000)
     val legs = bounds.zipWithNext { a, b -> Leg(a, b, MoveMode.WALK, emptyList(), 0) }
-    val entry = MoveEntry(Move(bounds.first(), bounds.last(), emptyList()), legs, 0, emptyList(), emptyList())
+    val entry = DayMove(Move(bounds.first(), bounds.last(), emptyList()), legs, 0)
 
     assertEquals(listOf(12 * MINUTE, 21 * MINUTE, 9 * MINUTE), entry.legDurationsMs)
     assertEquals(Format.span(entry.startMs, entry.endMs), entry.legDurationsMs.sum())
