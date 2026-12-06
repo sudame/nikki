@@ -149,6 +149,20 @@ class RailDataTest {
   }
 
   @Test
+  fun `2 駅だけの乗車で、降りてから駅を出て歩き出した点が区切りの終わりに入っても当てる`() {
+    // 降りて 2 分後に、駅から 165m 離れた点が乗り物の区切りに入った
+    val from = station("学芸大学", "東横線")
+    val to = station("自由が丘", "東横線")
+    val wait = (55..59).map { at(from, at(8, it)) } + at(from, at(9))
+    val out = listOf(at(to, at(9, 4)), near(to, at(9, 6), northM = 0.0, eastM = -165.0), near(to, at(9, 7), northM = 0.0, eastM = -240.0))
+    val path = wait + out
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    val route = RailGuess.guess(move, at(9, 1), at(9, 6), MoveMode.VEHICLE, network)
+    assertEquals(listOf("東横線"), route?.lines)
+    assertEquals(listOf(listOf("学芸大学"), listOf("自由が丘")), route?.stations)
+  }
+
+  @Test
   fun `駅前から隣の駅前へバスほどの速さで着いた乗り物には付けない`() {
     val from = station("学芸大学", "東横線")
     val to = station("都立大学", "東横線")
