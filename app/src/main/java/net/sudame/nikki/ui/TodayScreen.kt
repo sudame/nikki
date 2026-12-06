@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -78,6 +79,8 @@ import net.sudame.nikki.core.MoveMode
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
 import net.sudame.nikki.core.RailRoute
+import net.sudame.nikki.core.Sleep
+import net.sudame.nikki.core.SleepMark
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.SunTimes
 import net.sudame.nikki.core.Weathers
@@ -148,8 +151,11 @@ fun TodayScreen(
 
     if (timeline != null) {
       val now = System.currentTimeMillis()
-      items(timeline.entries, key = { "${it::class.simpleName}-${it.startMs}" }) { entry ->
+      // 就寝と起床の点は、時刻を含む区間の中に小さく添える
+      val sleep = Sleep.assign(timeline.entries, day.sleep)
+      itemsIndexed(timeline.entries, key = { _, it -> "${it::class.simpleName}-${it.startMs}" }) { index, entry ->
         val ongoing = isToday && entry == timeline.entries.last() && entry is StayEntry && now - entry.endMs < NOW_WINDOW_MS
+        val marks = sleep.placed.getOrElse(index) { emptyList() }
         when (entry) {
           is StayEntry -> {
             StayRow(
@@ -160,6 +166,7 @@ fun TodayScreen(
               entry.startMs in day.openEvents,
               entry.startMs in day.firstVisits,
               ongoing,
+              marks,
               day.date,
               state.zone,
               onToggleEvents = { actions.onToggleEvents(entry.startMs) },
@@ -167,11 +174,12 @@ fun TodayScreen(
           }
 
           is MoveEntry -> {
-            MoveRow(entry, day.date, state.zone) { actions.onEntry(entry) }
+            MoveRow(entry, marks, day.date, state.zone) { actions.onEntry(entry) }
           }
         }
       }
       if (timeline.entries.isEmpty()) item(key = "empty") { EmptyDay(isToday) }
+      if (sleep.loose.isNotEmpty()) item(key = "sleep") { SleepLine(sleep.loose, day.date, state.zone, Modifier.padding(start = 16.dp)) }
       if (timeline.loosePhotos.isNotEmpty() || timeline.looseNotes.isNotEmpty()) {
         item(key = "loose") { LooseCard(timeline.loosePhotos, timeline.looseNotes) }
       }
@@ -453,6 +461,7 @@ private fun StayRow(
   eventsOpen: Boolean,
   first: Boolean,
   ongoing: Boolean,
+  sleep: List<SleepMark>,
   date: LocalDate,
   zone: ZoneId,
   onToggleEvents: () -> Unit,
@@ -483,6 +492,7 @@ private fun StayRow(
           weather?.let(Weathers::hourText),
         )
       DotLine(parts, Modifier.padding(top = 2.dp))
+      SleepLine(sleep, date, zone, Modifier.padding(top = 2.dp))
       // その時刻にあったカレンダーの予定
       EventLines(events, eventsOpen, date, zone, onToggleEvents)
       Extras(entry.photos, entry.notes)
@@ -493,6 +503,7 @@ private fun StayRow(
 @Composable
 private fun MoveRow(
   entry: MoveEntry,
+  sleep: List<SleepMark>,
   date: LocalDate,
   zone: ZoneId,
   onClick: () -> Unit,
@@ -512,9 +523,22 @@ private fun MoveRow(
           LegLine(leg.mode, leg.rail, moveParts(durations[i], leg.distanceM, leg.steps), Format.clock(leg.startMs, date, zone))
         }
       }
+      SleepLine(sleep, date, zone, Modifier.padding(top = 4.dp))
       Extras(entry.photos, entry.notes)
     }
   }
+}
+
+/** 就寝と起床の時刻を、控えめな 1 行で出す。点がなければ何も出さない。 */
+@Composable
+private fun SleepLine(
+  marks: List<SleepMark>,
+  date: LocalDate,
+  zone: ZoneId,
+  modifier: Modifier = Modifier,
+) {
+  if (marks.isEmpty()) return
+  Text(Format.sleep(marks, date, zone), fontSize = 12.sp, color = Palette.sub, modifier = modifier)
 }
 
 private fun moveParts(

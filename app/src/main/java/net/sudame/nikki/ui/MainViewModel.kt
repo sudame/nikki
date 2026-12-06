@@ -40,6 +40,8 @@ import net.sudame.nikki.core.PlaceCandidates
 import net.sudame.nikki.core.PlaceEdits
 import net.sudame.nikki.core.PlaceNames
 import net.sudame.nikki.core.RankedCandidate
+import net.sudame.nikki.core.Sleep
+import net.sudame.nikki.core.SleepMark
 import net.sudame.nikki.core.StartTrigger
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayEntry
@@ -52,6 +54,7 @@ import net.sudame.nikki.nikki
 import net.sudame.nikki.sources.DeviceCalendar
 import net.sudame.nikki.sources.ImportResult
 import net.sudame.nikki.sources.PlaceName
+import net.sudame.nikki.tracking.SleepWatcher
 import net.sudame.nikki.tracking.Tracker
 import java.time.Duration
 import java.time.LocalDate
@@ -71,6 +74,7 @@ data class Setup(
   val photosPartial: Boolean = false,
   val stepsAvailable: Boolean = false,
   val steps: Boolean = false,
+  val sleep: Boolean = false,
   val calendar: Boolean = false,
 ) {
   /** 記録そのものに要る許可。欠けていたら「きょう」の画面で知らせる。ほかの許可は設定の画面で扱う。 */
@@ -91,6 +95,8 @@ data class DayState(
   val stayWeather: Map<Long, HourWeather> = emptyMap(),
   /** いちばん長くいた滞在の地点での、日の出と日の入り。 */
   val sun: SunTimes? = null,
+  /** その日の就寝と起床の点。時刻の位置のタイムラインの区間に出す。 */
+  val sleep: List<SleepMark> = emptyList(),
   /** はじめて来た場所の滞在。滞在の始まりの時刻で引く。 */
   val firstVisits: Set<Long> = emptySet(),
   /** 1 年前・2 年前…の同じ日のふり返り。新しい順。 */
@@ -204,6 +210,7 @@ class MainViewModel(
     _state.update { it.copy(today = now) }
     // 画面にいるうちに始める。Health Connect の応答を待つと、その間に裏へ回ることがある
     Tracker.start(app, StartTrigger.APP_OPENED)
+    SleepWatcher.register(app)
     viewModelScope.launch {
       val setup = readSetup()
       _state.update { it.copy(setup = setup) }
@@ -276,6 +283,8 @@ class MainViewModel(
         _state.update { it.copy(day = it.day.copy(timeline = timeline, sun = sun)) }
         // 天気の問い合わせを、予定を読んだり名前を引いたりするのと並べて走らせる。どれかが遅くても、ほかを待たせない
         launch { loadWeather(date, stays) }
+        val sleep = withContext(Dispatchers.IO) { readSleep(date) }
+        _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(sleep = sleep)) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
         _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = events)) }
         // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める。
@@ -438,6 +447,15 @@ class MainViewModel(
         railways = app.railways,
       )
     return Timeline.build(date, zone, input)
+  }
+
+  /** その日の就寝と起床。眠りを日の境目で切らずにまとめるため、前後の日の記録も読む。 */
+  private suspend fun readSleep(date: LocalDate): List<SleepMark> {
+    val start = DayClock.startOf(date, zone)
+    val end = DayClock.endOf(date, zone)
+    val health = app.sleep.read(start - Sleep.MARGIN_MS, end + Sleep.MARGIN_MS)
+    val device = app.repository.sleepSegments(start - Sleep.MARGIN_MS, end + Sleep.MARGIN_MS)
+    return Sleep.marks(health, device, start, end)
   }
 
   /** カレンダーの予定を読み、滞在に添える。読めなくても、タイムラインはそのまま出す。 */
@@ -692,6 +710,7 @@ class MainViewModel(
       photosPartial = app.photos.granted() && !app.photos.fullAccess(),
       stepsAvailable = app.steps.available(),
       steps = app.steps.grantedAll(),
+      sleep = app.sleep.granted(),
       calendar = app.calendar.granted(),
     )
   }

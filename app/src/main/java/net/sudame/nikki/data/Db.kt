@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class Db(
   context: Context,
   name: String? = "nikki.db",
-) : SQLiteOpenHelper(context, name, null, 9) {
+) : SQLiteOpenHelper(context, name, null, 10) {
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -79,6 +79,25 @@ class Db(
     createImportedVisit(db)
     createPlaceRef(db)
     createWeather(db)
+    createSleepSegment(db)
+  }
+
+  /**
+   * Sleep API が知らせた眠りの区間。登録した後の分しか届かないので、届いたものをすべて残す。
+   * `status` は `SleepStatus` の名前で、成功以外も残す（使うのは成功だけ）。同じ区間がまた届いたら上書きする。
+   * 版の番号を入れ替えた途中のビルドで、表がすでにある DB を上げても開けるよう、あれば作らない。
+   */
+  private fun createSleepSegment(db: SQLiteDatabase) {
+    db.execSQL(
+      """
+      CREATE TABLE IF NOT EXISTS sleep_segment (
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        PRIMARY KEY (start_ms, end_ms)
+      )
+      """,
+    )
   }
 
   /**
@@ -192,6 +211,8 @@ class Db(
     if (oldVersion < 8) createPointSpot(db)
     // 版 9：引いた天気を保存し、同じ日を二度問わない
     if (oldVersion < 9) createWeather(db)
+    // 版 10：Sleep API が知らせた眠りを残す
+    if (oldVersion < 10) createSleepSegment(db)
   }
 }
 

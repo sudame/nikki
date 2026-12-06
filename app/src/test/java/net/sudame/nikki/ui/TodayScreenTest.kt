@@ -262,4 +262,19 @@ class TodayScreenTest {
     list.performScrollToNode(hasText("勉強会 6", substring = true))
     compose.onNodeWithText("たたむ").assertIsDisplayed()
   }
+
+  @Test
+  fun sleepMarksAppearInsideTheStaysAtThoseTimes() {
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.sleepDay), noTodayActions) }
+
+    compose.onNodeWithText("起床 7:10（6時間30分）").assertIsDisplayed()
+    compose.onNodeWithText("就寝 24:40").assertExists()
+  }
+
+  @Test
+  fun sleepMarksWithoutAnyStayAppearOnTheirOwnLine() {
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.sleepOnlyDay), noTodayActions) }
+
+    compose.onNodeWithText("起床 7:10（6時間30分） · 就寝 24:40").assertIsDisplayed()
+  }
 }

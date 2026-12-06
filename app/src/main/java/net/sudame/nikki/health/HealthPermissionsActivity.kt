@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.sp
 import net.sudame.nikki.ui.NikkiTheme
 import net.sudame.nikki.ui.Palette
 
-/** Health Connect の権限の画面から開く、歩数を何に使うかの説明。 */
+/** Health Connect の権限の画面から開く、歩数と睡眠を何に使うかの説明。 */
 class HealthPermissionsActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -29,10 +29,11 @@ class HealthPermissionsActivity : ComponentActivity() {
             .safeDrawingPadding()
             .padding(24.dp),
         ) {
-          Text("歩数の使いみち", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
+          Text("歩数と睡眠の使いみち", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
           Text(
             "nikki は、Health Connect の歩数を読んで、1 日のタイムラインの区間ごとに何歩歩いたかを出します。" +
-              "歩数は端末の外には送らず、書き込みもしません。",
+              "睡眠の記録からは、就寝と起床の時刻をタイムラインに出します。" +
+              "どちらも端末の外には送らず、書き込みもしません。",
             fontSize = 15.sp,
             color = Palette.ink,
             lineHeight = 22.sp,

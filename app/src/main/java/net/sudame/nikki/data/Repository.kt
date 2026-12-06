@@ -13,6 +13,8 @@ import net.sudame.nikki.core.ImportedVisit
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.LocationPoint
 import net.sudame.nikki.core.Note
+import net.sudame.nikki.core.SleepSegment
+import net.sudame.nikki.core.SleepStatus
 import net.sudame.nikki.core.SpotWeather
 import net.sudame.nikki.core.WeatherSpot
 import java.time.LocalDate
@@ -309,6 +311,29 @@ class Repository(
       android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
     )
   }
+
+  /** Sleep API が知らせた眠りの区間を残す。同じ区間がまた届いたら、新しい判定で上書きする。 */
+  fun addSleepSegment(segment: SleepSegment) {
+    db.writableDatabase.insertWithOnConflict(
+      "sleep_segment",
+      null,
+      ContentValues().apply {
+        put("start_ms", segment.startMs)
+        put("end_ms", segment.endMs)
+        put("status", segment.status.name)
+      },
+      android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
+    )
+  }
+
+  /** [fromMs] から [toMs] までに重なる、Sleep API の眠りの区間。成功以外も返す。 */
+  fun sleepSegments(
+    fromMs: Long,
+    toMs: Long,
+  ): List<SleepSegment> =
+    query("SELECT start_ms, end_ms, status FROM sleep_segment WHERE start_ms < ? AND end_ms > ? ORDER BY start_ms", toMs, fromMs) { cursor ->
+      SleepStatus.entries.firstOrNull { it.name == cursor.getString(2) }?.let { SleepSegment(cursor.getLong(0), cursor.getLong(1), it) }
+    }.filterNotNull()
 
   fun geocoded(key: String): String? = query("SELECT name FROM geocode WHERE key = ?", key) { it.getString(0) }.firstOrNull()
 

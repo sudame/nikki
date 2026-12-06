@@ -13,6 +13,8 @@ import net.sudame.nikki.core.MoveEntry
 import net.sudame.nikki.core.MoveMode
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.RailRoute
+import net.sudame.nikki.core.SleepMark
+import net.sudame.nikki.core.SleepMarkKind
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.YearsAgoGlance
@@ -299,5 +301,26 @@ object FakeDays {
       names = mapOf(goal.startMs to PlaceName("みなと公園", fromGoogle = true)),
       dayNoteLoaded = true,
     )
+  }
+
+  /** 自宅で起きて出かけ、帰って寝た日。起床は朝の自宅の滞在に、就寝は夜の自宅の滞在に出る。 */
+  val wake = SleepMark(at(7, 10), SleepMarkKind.WAKE, sleptMs = 390 * 60_000L)
+  val bed = SleepMark(at(24, 40), SleepMarkKind.BED)
+  val sleepDay: DayState by lazy {
+    val out = move(at(8, 10), at(8, 30), MoveMode.WALK, 0.008)
+    val park = stay(at(8, 30), at(18, 0), dLat = 0.008, dLon = 0.008)
+    val back = move(at(18, 0), at(18, 20), MoveMode.WALK, 0.008)
+    val night = stay(at(18, 20), at(28, 0), place = known("自宅"))
+    DayState(
+      date = date,
+      timeline = timeline(listOf(home, out, park, back, night)),
+      dayNoteLoaded = true,
+      sleep = listOf(wake, bed),
+    )
+  }
+
+  /** 位置の記録はないが、眠りの記録だけある日。点は区間に入れられないので、単独の 1 行で出る。 */
+  val sleepOnlyDay: DayState by lazy {
+    DayState(date = date, timeline = timeline(emptyList()), dayNoteLoaded = true, sleep = listOf(wake, bed))
   }
 }

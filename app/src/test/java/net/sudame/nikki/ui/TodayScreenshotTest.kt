@@ -56,4 +56,10 @@ class TodayScreenshotTest {
   /** 区切りが 6 つあり、駅や路線の名前が長い移動。 */
   @Test
   fun manyLegs() = capture(FakeDays.manyLegsDay, "many_legs")
+
+  @Test
+  fun sleepDay() = capture(FakeDays.sleepDay, "sleep_day")
+
+  @Test
+  fun sleepOnlyDay() = capture(FakeDays.sleepOnlyDay, "sleep_only_day")
 }

@@ -6,6 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import net.sudame.nikki.core.DayWeather
 import net.sudame.nikki.core.FirstVisit
 import net.sudame.nikki.core.HourWeather
+import net.sudame.nikki.core.SleepSegment
+import net.sudame.nikki.core.SleepStatus
 import net.sudame.nikki.core.SpotWeather
 import net.sudame.nikki.core.WeatherSpot
 import org.junit.Assert.assertEquals
@@ -149,6 +151,7 @@ class DbUpgradeTest {
     Db(context, name).writableDatabase.close()
     SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
       db.execSQL("DROP TABLE place_ref")
+      db.execSQL("DROP TABLE sleep_segment")
       db.execSQL("DROP TABLE weather_day")
       db.execSQL("DROP TABLE weather_hour")
       db.execSQL("DROP TABLE place")
@@ -171,5 +174,62 @@ class DbUpgradeTest {
     val home = repository.places().single()
     assertEquals(30.0, home.radiusM, 0.0)
     assertNull(home.placeId)
+  }
+
+  @Test
+  fun `版 9 から上げると、Sleep API の眠りを残す表が足され、同じ区間は新しい判定で上書きする`() {
+    val name = "upgrade9.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("DROP TABLE sleep_segment")
+      db.execSQL("INSERT INTO place_ref VALUES ('1,2', 'x')")
+      db.version = 9
+    }
+
+    val repository = Repository(Db(context, name))
+    // 前の版までの覚えは消さない
+    assertEquals("x", repository.placeRef("1,2"))
+    assertEquals(0, repository.sleepSegments(0, 10_000).size)
+    repository.addSleepSegment(SleepSegment(1_000, 5_000, SleepStatus.MISSING_DATA))
+    repository.addSleepSegment(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL))
+    repository.addSleepSegment(SleepSegment(8_000, 9_000, SleepStatus.NOT_DETECTED))
+    assertEquals(
+      listOf(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL), SleepSegment(8_000, 9_000, SleepStatus.NOT_DETECTED)),
+      repository.sleepSegments(0, 10_000),
+    )
+    // 範囲に重なる区間だけを返す
+    assertEquals(listOf(SleepSegment(8_000, 9_000, SleepStatus.NOT_DETECTED)), repository.sleepSegments(5_000, 8_500))
+  }
+
+  @Test
+  fun `版 7 から上げても、覚えた施設を残したまま眠りの表が足される`() {
+    val name = "upgrade7.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("DROP TABLE sleep_segment")
+      db.execSQL("INSERT INTO place_ref VALUES ('1,2', 'x')")
+      db.version = 7
+    }
+
+    val repository = Repository(Db(context, name))
+    assertEquals("x", repository.placeRef("1,2"))
+    repository.addSleepSegment(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL))
+    assertEquals(listOf(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL)), repository.sleepSegments(0, 10_000))
+  }
+
+  @Test
+  fun `眠りの表がすでにある DB を上げても開け、残っていた区間はそのまま読める`() {
+    val name = "upgrade-existing.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("INSERT INTO sleep_segment VALUES (1000, 5000, 'SUCCESSFUL')")
+      db.version = 9
+    }
+
+    val repository = Repository(Db(context, name))
+    assertEquals(listOf(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL)), repository.sleepSegments(0, 10_000))
   }
 }

@@ -12,6 +12,7 @@ import net.sudame.nikki.sources.JevClient
 import net.sudame.nikki.sources.PhotoSource
 import net.sudame.nikki.sources.PlaceNamer
 import net.sudame.nikki.sources.PlacesClient
+import net.sudame.nikki.sources.SleepSource
 import net.sudame.nikki.sources.StepSource
 import net.sudame.nikki.sources.TimelineImporter
 import net.sudame.nikki.sources.WeatherClient
@@ -22,6 +23,7 @@ import java.io.IOException
 class NikkiApp : Application() {
   val repository by lazy { Repository(Db(this)) }
   val steps by lazy { StepSource(this) }
+  val sleep by lazy { SleepSource(this) }
   val photos by lazy { PhotoSource(this) }
   val calendar by lazy { CalendarSource(this) }
   val calendarChoices by lazy { CalendarChoices(this) }

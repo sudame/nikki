@@ -24,7 +24,9 @@
 
     <!-- 歩数 -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />
-    <!-- 取り込んだ過去の日にも歩数を出すため。許可した日より 30 日以上前の記録を読む -->
+    <!-- 睡眠 -->
+    <uses-permission android:name="android.permission.health.READ_SLEEP" />
+    <!-- 取り込んだ過去の日にも歩数と睡眠を出すため。許可した日より 30 日以上前の記録を読む -->
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />
 
     <queries>
@@ -81,6 +83,9 @@
 
         <receiver
             android:name=".tracking.ActivityReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".tracking.SleepReceiver"
             android:exported="false" />
         <receiver
             android:name=".tracking.BootReceiver"
