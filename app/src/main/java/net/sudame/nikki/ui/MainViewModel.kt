@@ -24,6 +24,7 @@ import net.sudame.nikki.core.Format
 import net.sudame.nikki.core.ImportedVisits
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.Months
+import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceCandidates
 import net.sudame.nikki.core.PlaceNames
 import net.sudame.nikki.core.RankedCandidate
@@ -32,6 +33,7 @@ import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.Timeline
 import net.sudame.nikki.nikki
 import net.sudame.nikki.sources.ImportResult
+import net.sudame.nikki.sources.PlaceName
 import net.sudame.nikki.tracking.Tracker
 import java.time.Duration
 import java.time.LocalDate
@@ -58,8 +60,8 @@ data class Setup(
 data class DayState(
   val date: LocalDate,
   val timeline: DayTimeline? = null,
-  /** 名前付きの場所に当たらなかった滞在の地名。滞在の始まりの時刻で引く。 */
-  val geocoded: Map<Long, String> = emptyMap(),
+  /** 本人が付けた名前のない滞在に、自動で付けた名前。滞在の始まりの時刻で引く。 */
+  val names: Map<Long, PlaceName> = emptyMap(),
   val dayNote: String = "",
   /** 1 日の一言を読み終えたか。読み終わる前に開くと、空の欄で上書きしてしまう。 */
   val dayNoteLoaded: Boolean = false,
@@ -92,6 +94,8 @@ data class UiState(
   val day: DayState,
   val month: MonthState,
   val places: List<KnownPlace> = emptyList(),
+  /** 候補から選んだだけの場所の、引いた名前。場所の ID で引く。 */
+  val placeNames: Map<Long, String> = emptyMap(),
   val setup: Setup = Setup(),
   val importing: ImportState = ImportState(),
   val candidates: CandidatesState = CandidatesState(),
@@ -108,7 +112,7 @@ class MainViewModel(
   private var dayJob: Job? = null
 
   /** シートで出した候補。同じ場所でシートを開き直したときに、問い合わせ直さない。 */
-  private val candidateCache = mutableMapOf<String, List<RankedCandidate>>()
+  private val candidateCache = mutableMapOf<String, List<PlaceCandidate>>()
 
   /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。 */
   fun refresh() {
@@ -175,12 +179,23 @@ class MainViewModel(
   ) {
     // 取り込んだ日なら、Google の滞在の場所 ID から施設の名前を引ける
     val visits = withContext(Dispatchers.IO) { app.repository.importedVisits(timeline.startMs, timeline.endMs) }
-    timeline.entries.filterIsInstance<StayEntry>().filter { it.place == null }.forEach { entry ->
+    timeline.entries.filterIsInstance<StayEntry>().forEach { entry ->
       val stay = entry.segment
-      val placeId = ImportedVisits.placeIdFor(stay, visits)
-      val name = withContext(Dispatchers.IO) { app.placeNamer.name(stay.latitude, stay.longitude, placeId) } ?: return@forEach
+      val place = entry.place
+      val name =
+        withContext(Dispatchers.IO) {
+          when {
+            // 本人が付けた名前があれば、それを使う（画面は place.name を出す）
+            place != null && place.name.isNotBlank() -> null
+
+            // 候補から選んだだけの場所は、覚えた場所 ID から名前を引く
+            place?.placeId != null -> app.placeNamer.nameOf(place.placeId!!)?.let { PlaceName(it, fromGoogle = true) }
+
+            else -> app.placeNamer.name(stay.latitude, stay.longitude, ImportedVisits.placeIdFor(stay, visits))
+          }
+        } ?: return@forEach
       _state.update {
-        if (it.day.date != date) it else it.copy(day = it.day.copy(geocoded = it.day.geocoded + (entry.startMs to name)))
+        if (it.day.date != date) it else it.copy(day = it.day.copy(names = it.day.names + (entry.startMs to name)))
       }
     }
   }
@@ -203,6 +218,15 @@ class MainViewModel(
     viewModelScope.launch {
       val places = withContext(Dispatchers.IO) { app.repository.places() }
       _state.update { it.copy(places = places) }
+      // 候補から選んだだけの場所は、名前を引いて一覧に出す
+      val names =
+        withContext(Dispatchers.IO) {
+          places
+            .filter { it.name.isBlank() && it.placeId != null }
+            .mapNotNull { place -> app.placeNamer.nameOf(place.placeId!!)?.let { place.id to it } }
+            .toMap()
+        }
+      _state.update { it.copy(placeNames = names) }
     }
   }
 
@@ -218,19 +242,25 @@ class MainViewModel(
     write { app.repository.saveDayNote(date, text) }
   }
 
-  /** 滞在の場所に名前を付ける。すでに名前のある場所なら名前を変える。 */
+  /**
+   * 滞在の場所に名前を付ける。
+   * [current] があって [separate] でなければ、その場所の名前を変える。そうでなければ、滞在の中心を新しい場所として登録する。
+   * 候補から選んだだけなら [name] は空で、[placeId] を覚える（Places API の規約で、施設の名前は保存しない）。
+   */
   fun namePlace(
     stay: Stay,
     current: KnownPlace?,
     name: String,
+    placeId: String?,
+    separate: Boolean,
   ) {
     val trimmed = name.trim()
-    if (trimmed.isEmpty()) return
+    if (trimmed.isEmpty() && placeId == null) return
     write {
-      if (current != null) {
-        app.repository.updatePlace(current.copy(name = trimmed))
+      if (current != null && !separate) {
+        app.repository.updatePlace(current.copy(name = trimmed, placeId = placeId))
       } else {
-        app.repository.addPlace(trimmed, stay.latitude, stay.longitude)
+        app.repository.addPlace(trimmed, stay.latitude, stay.longitude, placeId = placeId)
       }
     }
   }
@@ -248,9 +278,10 @@ class MainViewModel(
 
   /** 滞在の近くの店や施設を、名前を選ぶ候補として読む。シートを開いたときだけ問い合わせる。 */
   fun loadCandidates(stay: Stay) {
-    val key = PlaceNames.cacheKey(stay.latitude, stay.longitude)
+    // 並べる前の一覧を約 20m 四方で覚え、開くたびに今の滞在の中心から並べ直す
+    val key = PlaceNames.placeKey(stay.latitude, stay.longitude)
     candidateCache[key]?.let { cached ->
-      _state.update { it.copy(candidates = CandidatesState(stay.startMs, list = cached)) }
+      _state.update { it.copy(candidates = CandidatesState(stay.startMs, list = PlaceCandidates.rank(stay.latitude, stay.longitude, cached))) }
       return
     }
     if (!app.places.available()) {
@@ -260,8 +291,8 @@ class MainViewModel(
     _state.update { it.copy(candidates = CandidatesState(stay.startMs, loading = true)) }
     viewModelScope.launch {
       val found = withContext(Dispatchers.IO) { app.placeNamer.candidates(stay.latitude, stay.longitude) }
+      if (found != null) candidateCache[key] = found
       val ranked = found?.let { PlaceCandidates.rank(stay.latitude, stay.longitude, it) }
-      if (ranked != null) candidateCache[key] = ranked
       _state.update {
         if (it.candidates.stayStartMs != stay.startMs) {
           it

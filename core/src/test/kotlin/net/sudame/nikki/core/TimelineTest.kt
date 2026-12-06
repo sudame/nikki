@@ -28,6 +28,27 @@ class TimelineTest {
   }
 
   @Test
+  fun `駅と近くの店を別々に登録すれば、それぞれの滞在に正しく当たる`() {
+    val station = KnownPlace(2, "見本の駅", point(0).latitude, point(0).longitude)
+    val bar = KnownPlace(3, "見本の店", point(0, northM = 80.0).latitude, point(0).longitude)
+    val atStation = StayDetector.segments(still(at(8), at(8, 15), northM = 10.0)).single() as Stay
+    val atBar = StayDetector.segments(still(at(20), at(22), northM = 75.0)).single() as Stay
+
+    assertEquals("見本の駅", Timeline.matchPlace(atStation, listOf(station, bar))?.name)
+    assertEquals("見本の店", Timeline.matchPlace(atBar, listOf(station, bar))?.name)
+  }
+
+  @Test
+  fun `離れた滞在で名前を変えるときは、別の場所として登録するのを勧める`() {
+    val station = KnownPlace(2, "見本の駅", point(0).latitude, point(0).longitude)
+    val near = StayDetector.segments(still(at(8), at(8, 15), northM = 5.0)).single() as Stay
+    val far = StayDetector.segments(still(at(20), at(22), northM = 25.0)).single() as Stay
+
+    assertEquals(false, PlaceChoice.suggestSeparate(near, station))
+    assertEquals(true, PlaceChoice.suggestSeparate(far, station))
+  }
+
+  @Test
   fun `半径の外の場所は当てない`() {
     val far = KnownPlace(2, "遠く", point(0, northM = 500.0).latitude, point(0).longitude, radiusM = 100.0)
     val stay = StayDetector.segments(still(at(9), at(9, 30))).single() as Stay

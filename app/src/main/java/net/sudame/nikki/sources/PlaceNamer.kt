@@ -33,16 +33,33 @@ class PlaceNamer(
   /** キーが使えなかったら、アプリを開いている間は Places API を使わない。 */
   @Volatile private var denied = false
 
+  /** 滞在の名前と、それが Places API から引いたもの（帰属の表示が要る）かどうか。 */
   suspend fun name(
     latitude: Double,
     longitude: Double,
     placeId: String? = null,
-  ): String? {
+  ): PlaceName? {
     if (places.available() && !denied) {
-      if (placeId != null) nameOf(placeId)?.let { return it }
-      nearestPlaceId(latitude, longitude)?.let { id -> nameOf(id)?.let { return it } }
+      if (placeId != null) (lookupName(placeId) as? Lookup.Found)?.let { return PlaceName(it.value, fromGoogle = true) }
+      val key = PlaceNames.placeKey(latitude, longitude)
+      nearestPlaceId(key, latitude, longitude)?.let { id ->
+        when (val result = lookupName(id)) {
+          is Lookup.Found -> return PlaceName(result.value, fromGoogle = true)
+
+          // 保存した場所 ID の施設が消えていたら、覚えを消す。次に開いたとき、近くの施設を探し直す
+          Lookup.None -> repository.deletePlaceRef(key)
+
+          Lookup.Failed, Lookup.Denied -> Unit
+        }
+      }
     }
-    return geocoded(latitude, longitude)
+    return geocoded(latitude, longitude)?.let { PlaceName(it, fromGoogle = false) }
+  }
+
+  /** 名前付きの場所に覚えた場所 ID から、施設の名前を引く。引けなければ null。 */
+  fun nameOf(placeId: String): String? {
+    if (!places.available() || denied) return null
+    return (lookupName(placeId) as? Lookup.Found)?.value
   }
 
   /** 名前を選ぶ候補。問い合わせに失敗したら null。 */
@@ -59,22 +76,25 @@ class PlaceNamer(
     }
   }
 
-  private fun nameOf(placeId: String): String? {
-    if (names.containsKey(placeId)) return names[placeId]
-    return when (val result = places.name(placeId)) {
-      is Lookup.Found -> result.value.also { names[placeId] = it }
-      Lookup.None -> null.also { names[placeId] = null }
-      Lookup.Failed -> null
-      Lookup.Denied -> null.also { denied = true }
+  /** 場所 ID から名前を引く。アプリを開いている間は、見つかった名前と、見つからなかったことを覚える。 */
+  private fun lookupName(placeId: String): Lookup<String> {
+    if (names.containsKey(placeId)) return names[placeId]?.let { Lookup.Found(it) } ?: Lookup.None
+    val result = places.name(placeId)
+    when (result) {
+      is Lookup.Found -> names[placeId] = result.value
+      Lookup.None -> names[placeId] = null
+      Lookup.Failed -> Unit
+      Lookup.Denied -> denied = true
     }
+    return result
   }
 
   /** 滞在の場所のいちばん近くにある施設の場所 ID。保存したものがなければ引いて保存する。 */
   private fun nearestPlaceId(
+    key: String,
     latitude: Double,
     longitude: Double,
   ): String? {
-    val key = PlaceNames.placeKey(latitude, longitude)
     repository.placeRef(key)?.let { return it.ifBlank { null } }
     return when (val result = places.nearestPlaceId(latitude, longitude)) {
       is Lookup.Found -> result.value.also { repository.savePlaceRef(key, it) }
@@ -131,3 +151,9 @@ class PlaceNamer(
       addressLine = if (address.maxAddressLineIndex >= 0) address.getAddressLine(0) else null,
     )
 }
+
+/** 滞在に付けた名前。[fromGoogle] なら Places API から引いたもので、画面で「Google Maps」の帰属を示す。 */
+data class PlaceName(
+  val text: String,
+  val fromGoogle: Boolean,
+)

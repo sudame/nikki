@@ -132,8 +132,8 @@ class Repository(
     ActivityKind.entries.firstOrNull { it.name == cursor.getString(1) }?.let { ActivityEvent(cursor.getLong(0), it) }
 
   fun places(): List<KnownPlace> =
-    query("SELECT id, name, latitude, longitude, radius FROM place ORDER BY name") {
-      KnownPlace(it.getLong(0), it.getString(1), it.getDouble(2), it.getDouble(3), it.getDouble(4))
+    query("SELECT id, name, latitude, longitude, radius, place_id FROM place ORDER BY name") {
+      KnownPlace(it.getLong(0), it.getString(1), it.getDouble(2), it.getDouble(3), it.getDouble(4), if (it.isNull(5)) null else it.getString(5))
     }
 
   fun addPlace(
@@ -141,6 +141,7 @@ class Repository(
     latitude: Double,
     longitude: Double,
     radiusM: Double = KnownPlace.DEFAULT_RADIUS_M,
+    placeId: String? = null,
   ): Long =
     db.writableDatabase.insert(
       "place",
@@ -150,6 +151,7 @@ class Repository(
         put("latitude", latitude)
         put("longitude", longitude)
         put("radius", radiusM)
+        put("place_id", placeId)
       },
     )
 
@@ -161,6 +163,7 @@ class Repository(
         put("latitude", place.latitude)
         put("longitude", place.longitude)
         put("radius", place.radiusM)
+        put("place_id", place.placeId)
       },
       "id = ?",
       arrayOf(place.id.toString()),
@@ -240,6 +243,11 @@ class Repository(
     query("SELECT date FROM day_note WHERE date >= ? AND date <= ?", from.toString(), to.toString()) {
       LocalDate.parse(it.getString(0))
     }.toSet()
+
+  /** 保存した施設の場所 ID が消えていたときに、その覚えを消す。次に開いたとき、近くの施設を探し直す。 */
+  fun deletePlaceRef(key: String) {
+    db.writableDatabase.delete("place_ref", "key = ?", arrayOf(key))
+  }
 
   /** 滞在の場所の、施設の場所 ID。まだ調べていなければ null、近くに施設がなければ空文字。 */
   fun placeRef(key: String): String? = query("SELECT place_id FROM place_ref WHERE key = ?", key) { it.getString(0) }.firstOrNull()

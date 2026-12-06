@@ -189,7 +189,7 @@ private fun App(
         }
 
         else -> {
-          PlacesScreen(state.places, viewModel::renamePlace, viewModel::deletePlace) {
+          PlacesScreen(state.places, state.placeNames, viewModel::renamePlace, viewModel::deletePlace) {
             Column {
               SetupCard(state.setup, setupActions)
               ImportCard(state.importing, onPickTimeline)
@@ -203,9 +203,8 @@ private fun App(
   openEntry?.let { entry ->
     // 滞在のシートを開いたら、近くの店や施設を候補として読む
     LaunchedEffect(entry.startMs) { if (entry is StayEntry) viewModel.loadCandidates(entry.segment) }
-    val geocoded = state.day.geocoded[entry.startMs]
-    EntrySheet(entry, geocoded, state.candidates, state.day.date, state.zone, onDismiss = { openEntry = null }) { placeName, note ->
-      if (placeName != null && entry is StayEntry) viewModel.namePlace(entry.segment, entry.place, placeName)
+    EntrySheet(entry, state.day.names[entry.startMs], state.candidates, state.day.date, state.zone, onDismiss = { openEntry = null }) { edit, note ->
+      if (edit != null && entry is StayEntry) viewModel.namePlace(entry.segment, entry.place, edit.name, edit.placeId, edit.separate)
       val existing = entry.notes.firstOrNull()
       if (existing != null || note.isNotBlank()) viewModel.saveNote(existing?.id, existing?.timeMs ?: entry.startMs, note)
       openEntry = null

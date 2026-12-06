@@ -24,6 +24,9 @@ class DbUpgradeTest {
       db.execSQL("CREATE TABLE point (time_ms INTEGER NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, accuracy REAL NOT NULL)")
       db.execSQL("CREATE TABLE activity (time_ms INTEGER NOT NULL, kind TEXT NOT NULL)")
       db.execSQL("CREATE TABLE geocode (key TEXT PRIMARY KEY, name TEXT NOT NULL)")
+      db.execSQL(
+        "CREATE TABLE place (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, radius REAL NOT NULL)",
+      )
       db.execSQL("INSERT INTO point VALUES (100, 35.0, 139.0, 10.0)")
       db.execSQL("INSERT INTO activity VALUES (100, 'STILL')")
       db.version = 1
@@ -45,6 +48,11 @@ class DbUpgradeTest {
     Db(context, name).writableDatabase.close()
     SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
       db.execSQL("DROP TABLE place_ref")
+      db.execSQL("DROP TABLE place")
+      db.execSQL(
+        "CREATE TABLE place (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, radius REAL NOT NULL)",
+      )
+      db.execSQL("INSERT INTO place (name, latitude, longitude, radius) VALUES ('自宅', 35.68, 139.76, 150)")
       db.execSQL("INSERT INTO geocode VALUES ('pid:a', '見本の喫茶店')")
       db.execSQL("INSERT INTO geocode VALUES ('near:1,2', '見本の公園')")
       db.execSQL("INSERT INTO geocode VALUES ('1,2', '見本の町')")
@@ -56,5 +64,9 @@ class DbUpgradeTest {
     assertNull(repository.geocoded("near:1,2"))
     assertEquals("見本の町", repository.geocoded("1,2"))
     assertNull(repository.placeRef("1,2"))
+    // 名前付きの場所の範囲は 30m に狭まり、場所 ID の列が足される
+    val home = repository.places().single()
+    assertEquals(30.0, home.radiusM, 0.0)
+    assertNull(home.placeId)
   }
 }

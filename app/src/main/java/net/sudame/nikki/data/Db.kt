@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class Db(
   context: Context,
   name: String? = "nikki.db",
-) : SQLiteOpenHelper(context, name, null, 4) {
+) : SQLiteOpenHelper(context, name, null, 5) {
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -43,7 +43,8 @@ class Db(
         name TEXT NOT NULL,
         latitude REAL NOT NULL,
         longitude REAL NOT NULL,
-        radius REAL NOT NULL
+        radius REAL NOT NULL,
+        place_id TEXT
       )
       """,
     )
@@ -125,6 +126,12 @@ class Db(
     if (oldVersion < 4) {
       createPlaceRef(db)
       db.execSQL("DELETE FROM geocode WHERE key LIKE 'pid:%' OR key LIKE 'near:%'")
+    }
+    // 版 5：候補から選んだ施設は、名前ではなく場所 ID で覚える（Places API の規約）
+    // あわせて、名前付きの場所の範囲を 150m から 30m に狭める。駅と近くの店のような、隣り合う場所を分けるため
+    if (oldVersion < 5) {
+      db.execSQL("ALTER TABLE place ADD COLUMN place_id TEXT")
+      db.execSQL("UPDATE place SET radius = 30 WHERE radius = 150")
     }
   }
 }

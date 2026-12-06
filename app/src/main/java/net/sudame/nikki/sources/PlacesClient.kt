@@ -62,14 +62,14 @@ class PlacesClient(
 
   override fun name(placeId: String): Lookup<String> =
     request("$BASE/places/${URLEncoder.encode(placeId, "UTF-8")}?languageCode=ja", "displayName", null)
-      .parse(::displayNameOf)
+      .parse(byId = true, read = ::displayNameOf)
 
   override fun nearestPlaceId(
     latitude: Double,
     longitude: Double,
   ): Lookup<String> =
     request("$BASE/places:searchNearby", "places.id", nearbyBody(latitude, longitude, 1, NEAREST_RADIUS_M))
-      .parse(::nearestIdOf)
+      .parse(read = ::nearestIdOf)
 
   override fun candidates(
     latitude: Double,
@@ -106,18 +106,11 @@ class PlacesClient(
     val code: Int,
     val body: String?,
   ) {
-    /** 本文を [read] で読む。読めて値があれば見つかった、値がなければ見つからなかったとする。 */
-    fun <T> parse(read: (String) -> T?): Lookup<T> =
-      when {
-        code == HttpURLConnection.HTTP_OK && body != null -> read(body)?.let { Lookup.Found(it) } ?: Lookup.None
-
-        // 消えた場所 ID（404）や形の違う ID（400）は、引き直しても直らない
-        code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_BAD_REQUEST -> Lookup.None
-
-        code == HttpURLConnection.HTTP_FORBIDDEN -> Lookup.Denied
-
-        else -> Lookup.Failed
-      }
+    /** 本文を [read] で読む。振り分けは [lookupOf] が決める。 */
+    fun <T> parse(
+      byId: Boolean = false,
+      read: (String) -> T?,
+    ): Lookup<T> = lookupOf(code, body, byId, read)
   }
 
   private fun request(
@@ -141,9 +134,9 @@ class PlacesClient(
       }
       val code = connection.responseCode
       if (code != HttpURLConnection.HTTP_OK) {
-        // 本文には問い合わせた内容が入りうるので、ログには番号だけを出す
+        // 本文には問い合わせた内容が入りうるので、ログには番号だけを出す。本文はキーの問題かどうかを見分けるのにだけ使う
         Log.w(TAG, "Places API が $code を返した")
-        return Response(code, null)
+        return Response(code, connection.errorStream?.bufferedReader()?.use { it.readText() })
       }
       Response(code, connection.inputStream.bufferedReader().use { it.readText() })
     } catch (e: IOException) {
@@ -172,6 +165,32 @@ class PlacesClient(
     /** 名前を選ぶ候補は、滞在の判定の半径より少し広く探す。滞在の中心が実際の場所からずれていても、候補に入るようにする。 */
     private const val CANDIDATE_RADIUS_M = 150.0
     private const val CANDIDATE_COUNT = 10
+
+    /**
+     * 応答の番号と本文を、問い合わせの結果に振り分ける。通信に失敗したときの番号は 0。
+     * [byId] は場所 ID で引いたときに true。そのときだけ、400 と 404 を「その場所 ID は引き直しても直らない」とみなす。
+     */
+    fun <T> lookupOf(
+      code: Int,
+      body: String?,
+      byId: Boolean,
+      read: (String) -> T?,
+    ): Lookup<T> {
+      val keyRejected =
+        code == HttpURLConnection.HTTP_FORBIDDEN ||
+          // 無効なキーにも 400 が返る。キーの問題なら、どの問い合わせも通らない
+          (code == HttpURLConnection.HTTP_BAD_REQUEST && body?.contains("API_KEY") == true)
+      return when {
+        code == HttpURLConnection.HTTP_OK && body != null -> read(body)?.let { Lookup.Found(it) } ?: Lookup.None
+
+        keyRejected -> Lookup.Denied
+
+        // 消えた場所 ID（404）や形の違う場所 ID（400）は、引き直しても直らない
+        byId && (code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_BAD_REQUEST) -> Lookup.None
+
+        else -> Lookup.Failed
+      }
+    }
 
     /** Place Details の応答から名前を取り出す。名前がなければ null。 */
     fun displayNameOf(json: String): String? =

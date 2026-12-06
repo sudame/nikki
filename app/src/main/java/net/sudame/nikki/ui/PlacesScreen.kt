@@ -31,6 +31,7 @@ import net.sudame.nikki.core.KnownPlace
 @Composable
 fun PlacesScreen(
   places: List<KnownPlace>,
+  placeNames: Map<Long, String>,
   onRename: (KnownPlace, String) -> Unit,
   onDelete: (KnownPlace) -> Unit,
   header: @Composable () -> Unit,
@@ -43,7 +44,7 @@ fun PlacesScreen(
     }
     item {
       Text(
-        "タイムラインの滞在を押すと、その場所に名前を付けられます。名前は、中心から 150m 以内の滞在に使います。",
+        "タイムラインの滞在を押すと、その場所に名前を付けられます。名前は、中心から 30m 以内の滞在に使います。近くに名前付きの場所がいくつかあるときは、いちばん近い場所の名前を使います。",
         fontSize = 13.sp,
         color = Palette.sub,
         modifier = Modifier.padding(bottom = 8.dp),
@@ -56,7 +57,9 @@ fun PlacesScreen(
       Card(Modifier.clip(RoundedCornerShape(16.dp)).clickable { editing = place }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
-            Text(place.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
+            val own = place.name.ifBlank { null }
+            Text(own ?: placeNames[place.id] ?: "（名前を読み込んでいます）", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
+            if (own == null) GoogleMapsAttribution()
             Text("%.4f, %.4f".format(java.util.Locale.US, place.latitude, place.longitude), fontSize = 11.sp, color = Palette.faint)
           }
           Text("›", fontSize = 20.sp, color = Palette.faint)
@@ -64,21 +67,32 @@ fun PlacesScreen(
       }
     }
   }
-  editing?.let { place -> PlaceDialog(place, onDismiss = { editing = null }, onRename = { onRename(place, it) }, onDelete = { onDelete(place) }) }
+  editing?.let { place ->
+    PlaceDialog(
+      place,
+      place.name.ifBlank {
+        placeNames[place.id].orEmpty()
+      },
+      onDismiss = { editing = null },
+      onRename = { onRename(place, it) },
+      onDelete = { onDelete(place) },
+    )
+  }
 }
 
 @Composable
 private fun PlaceDialog(
   place: KnownPlace,
+  shownName: String,
   onDismiss: () -> Unit,
   onRename: (String) -> Unit,
   onDelete: () -> Unit,
 ) {
-  var name by remember { mutableStateOf(place.name) }
+  var name by remember { mutableStateOf(shownName) }
   var confirmDelete by remember { mutableStateOf(false) }
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text(if (confirmDelete) "「${place.name}」を消しますか？" else "場所の名前") },
+    title = { Text(if (confirmDelete) "「$shownName」を消しますか？" else "場所の名前") },
     text = {
       if (confirmDelete) {
         Text("記録は消えません。この辺りの滞在には、また自動で地名が付きます。")

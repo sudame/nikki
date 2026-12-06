@@ -53,13 +53,63 @@ class PlaceNamerTest {
 
   private fun town() = repository.saveGeocoded(PlaceNames.cacheKey(35.68, 139.76), "見本の町")
 
+  private suspend fun PlaceNamer.text(
+    latitude: Double,
+    longitude: Double,
+    placeId: String? = null,
+  ) = name(latitude, longitude, placeId)?.text
+
+  @Test
+  fun `Places API から引いた名前には帰属の印を付け、町名には付けない`() =
+    runBlocking {
+      town()
+      val google = PlaceNamer(context, repository, FakeLookup(names = mapOf("a" to Lookup.Found("見本の喫茶店"))))
+      assertEquals(PlaceName("見本の喫茶店", fromGoogle = true), google.name(35.68, 139.76, "a"))
+      val plain = PlaceNamer(context, repository, FakeLookup(enabled = false))
+      assertEquals(PlaceName("見本の町", fromGoogle = false), plain.name(35.68, 139.76))
+    }
+
+  @Test
+  fun `保存した場所 ID の施設が消えていたら、覚えを消して次は探し直す`() =
+    runBlocking {
+      town()
+      repository.savePlaceRef(placeKey, "gone")
+      val lookup = FakeLookup(names = mapOf("gone" to Lookup.None, "new" to Lookup.Found("見本の新しい店")), nearest = Lookup.Found("new"))
+      assertEquals("見本の町", PlaceNamer(context, repository, lookup).text(35.68, 139.76))
+      assertNull(repository.placeRef(placeKey))
+      assertEquals("見本の新しい店", PlaceNamer(context, repository, lookup).text(35.68, 139.76))
+    }
+
+  @Test
+  fun `名前付きの場所の場所 ID から名前を引く`() {
+    val lookup = FakeLookup(names = mapOf("a" to Lookup.Found("見本の喫茶店")))
+    assertEquals("見本の喫茶店", PlaceNamer(context, repository, lookup).nameOf("a"))
+    assertNull(PlaceNamer(context, repository, FakeLookup(enabled = false)).nameOf("a"))
+  }
+
+  @Test
+  fun `応答を番号と本文で振り分ける`() {
+    val read: (String) -> String? = { it }
+    assertEquals(Lookup.Found("x"), PlacesClient.lookupOf(200, "x", byId = false, read = read))
+    // 無効なキーは 400 で返るが、場所 ID の問題ではない
+    assertEquals(Lookup.Denied, PlacesClient.lookupOf(400, """{"error": {"details": [{"reason": "API_KEY_INVALID"}]}}""", byId = true, read = read))
+    assertEquals(Lookup.Denied, PlacesClient.lookupOf(403, null, byId = false, read = read))
+    // 場所 ID で引いたときの 400 と 404 は、その場所 ID の問題
+    assertEquals(Lookup.None, PlacesClient.lookupOf(404, null, byId = true, read = read))
+    assertEquals(Lookup.None, PlacesClient.lookupOf(400, "{}", byId = true, read = read))
+    // 近くを探したときの 400 は、保存しない失敗として扱う
+    assertEquals(Lookup.Failed, PlacesClient.lookupOf(400, "{}", byId = false, read = read))
+    assertEquals(Lookup.Failed, PlacesClient.lookupOf(500, null, byId = true, read = read))
+    assertEquals(Lookup.Failed, PlacesClient.lookupOf(0, null, byId = false, read = read))
+  }
+
   private val placeKey = PlaceNames.placeKey(35.68, 139.76)
 
   @Test
   fun `場所 ID があれば、その施設の名前を使う`() =
     runBlocking {
       val lookup = FakeLookup(names = mapOf("a" to Lookup.Found("見本の喫茶店")))
-      assertEquals("見本の喫茶店", PlaceNamer(context, repository, lookup).name(35.68, 139.76, "a"))
+      assertEquals("見本の喫茶店", PlaceNamer(context, repository, lookup).text(35.68, 139.76, "a"))
       assertEquals(0, lookup.nearestCalls)
     }
 
@@ -67,7 +117,7 @@ class PlaceNamerTest {
   fun `場所 ID がなければ、いちばん近い施設の名前を使い、場所 ID だけを保存する`() =
     runBlocking {
       val lookup = FakeLookup(names = mapOf("b" to Lookup.Found("見本の公園")), nearest = Lookup.Found("b"))
-      assertEquals("見本の公園", PlaceNamer(context, repository, lookup).name(35.68, 139.76))
+      assertEquals("見本の公園", PlaceNamer(context, repository, lookup).text(35.68, 139.76))
       assertEquals("b", repository.placeRef(placeKey))
       // 施設の名前は保存しない（Places API の規約）
       assertNull(repository.geocoded("pid:b"))
@@ -78,7 +128,7 @@ class PlaceNamerTest {
     runBlocking {
       repository.savePlaceRef(placeKey, "b")
       val lookup = FakeLookup(names = mapOf("b" to Lookup.Found("見本の公園")))
-      assertEquals("見本の公園", PlaceNamer(context, repository, lookup).name(35.68, 139.76))
+      assertEquals("見本の公園", PlaceNamer(context, repository, lookup).text(35.68, 139.76))
       assertEquals(0, lookup.nearestCalls)
     }
 
@@ -87,11 +137,11 @@ class PlaceNamerTest {
     runBlocking {
       val lookup = FakeLookup(names = mapOf("a" to Lookup.Found("見本の喫茶店")))
       val namer = PlaceNamer(context, repository, lookup)
-      namer.name(35.68, 139.76, "a")
-      namer.name(35.68, 139.76, "a")
+      namer.text(35.68, 139.76, "a")
+      namer.text(35.68, 139.76, "a")
       assertEquals(1, lookup.nameCalls)
       // アプリを開き直すと、引き直す
-      PlaceNamer(context, repository, lookup).name(35.68, 139.76, "a")
+      PlaceNamer(context, repository, lookup).text(35.68, 139.76, "a")
       assertEquals(2, lookup.nameCalls)
     }
 
@@ -101,8 +151,8 @@ class PlaceNamerTest {
       town()
       val lookup = FakeLookup(names = mapOf("gone" to Lookup.None))
       val namer = PlaceNamer(context, repository, lookup)
-      assertEquals("見本の町", namer.name(35.68, 139.76, "gone"))
-      assertEquals("見本の町", namer.name(35.68, 139.76, "gone"))
+      assertEquals("見本の町", namer.text(35.68, 139.76, "gone"))
+      assertEquals("見本の町", namer.text(35.68, 139.76, "gone"))
       assertEquals(1, lookup.nameCalls)
     }
 
@@ -111,8 +161,8 @@ class PlaceNamerTest {
     runBlocking {
       town()
       val lookup = FakeLookup(nearest = Lookup.None)
-      assertEquals("見本の町", PlaceNamer(context, repository, lookup).name(35.68, 139.76))
-      assertEquals("見本の町", PlaceNamer(context, repository, lookup).name(35.68, 139.76))
+      assertEquals("見本の町", PlaceNamer(context, repository, lookup).text(35.68, 139.76))
+      assertEquals("見本の町", PlaceNamer(context, repository, lookup).text(35.68, 139.76))
       assertEquals(1, lookup.nearestCalls)
     }
 
@@ -121,9 +171,9 @@ class PlaceNamerTest {
     runBlocking {
       town()
       val lookup = FakeLookup(names = mapOf("b" to Lookup.Found("見本の公園")), nearest = Lookup.Failed)
-      assertEquals("見本の町", PlaceNamer(context, repository, lookup).name(35.68, 139.76))
+      assertEquals("見本の町", PlaceNamer(context, repository, lookup).text(35.68, 139.76))
       lookup.nearest = Lookup.Found("b")
-      assertEquals("見本の公園", PlaceNamer(context, repository, lookup).name(35.68, 139.76))
+      assertEquals("見本の公園", PlaceNamer(context, repository, lookup).text(35.68, 139.76))
     }
 
   @Test
@@ -132,8 +182,8 @@ class PlaceNamerTest {
       town()
       val lookup = FakeLookup(nearest = Lookup.Denied)
       val namer = PlaceNamer(context, repository, lookup)
-      assertEquals("見本の町", namer.name(35.68, 139.76))
-      assertEquals("見本の町", namer.name(35.68, 139.76, "a"))
+      assertEquals("見本の町", namer.text(35.68, 139.76))
+      assertEquals("見本の町", namer.text(35.68, 139.76, "a"))
       assertEquals(1, lookup.nearestCalls + lookup.nameCalls)
       assertNull(namer.candidates(35.68, 139.76))
     }
@@ -143,7 +193,7 @@ class PlaceNamerTest {
     runBlocking {
       town()
       val lookup = FakeLookup(nearest = Lookup.Found("b"), enabled = false)
-      assertEquals("見本の町", PlaceNamer(context, repository, lookup).name(35.68, 139.76, "a"))
+      assertEquals("見本の町", PlaceNamer(context, repository, lookup).text(35.68, 139.76, "a"))
       assertEquals(0, lookup.nearestCalls + lookup.nameCalls)
     }
 
