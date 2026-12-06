@@ -30,6 +30,9 @@ class MoveModesTest {
     assertEquals(MoveMode.RUN, MoveModes.classify(move, 0, listOf(ActivityEvent(at(9), ActivityKind.RUNNING))))
     assertEquals(MoveMode.BICYCLE, MoveModes.classify(move, 0, listOf(ActivityEvent(at(9), ActivityKind.ON_BICYCLE))))
     assertEquals(MoveMode.WALK, MoveModes.classify(move, 0, listOf(ActivityEvent(at(9), ActivityKind.WALKING))))
+    assertEquals(MoveMode.TRAIN, MoveModes.classify(move, 0, listOf(ActivityEvent(at(9), ActivityKind.IN_TRAIN))))
+    assertEquals(MoveMode.BUS, MoveModes.classify(move, 0, listOf(ActivityEvent(at(9), ActivityKind.IN_BUS))))
+    assertEquals(MoveMode.CAR, MoveModes.classify(move, 0, listOf(ActivityEvent(at(9), ActivityKind.IN_CAR))))
   }
 
   @Test

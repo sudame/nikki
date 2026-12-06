@@ -4,6 +4,8 @@ ktlint = "1.8.0"
 jactionlint = "2.7.0"
 # jactionlint がワークフローの run を検査するのに使う
 shellcheck = "0.11.0"
+# 鉄道データの変換（mise run rail-data）にだけ使う
+python = "3.14"
 
 [tasks.test]
 description = "core と app の単体テストを走らせる"
@@ -36,3 +38,7 @@ run = "ktlint --format"
 [tasks.build]
 description = "デバッグ版とリリース版の APK を作る"
 run = "./gradlew :app:assembleDebug :app:assembleRelease"
+
+[tasks.rail-data]
+description = "国土数値情報の鉄道データを落とし、アプリに同梱する形式（app/src/main/assets/rail.bin）に変える"
+run = "python3 -I scripts/rail_data.py"

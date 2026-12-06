@@ -32,6 +32,11 @@ maps.apiKey=AIza...
 
 `local.properties` は Git に入れません。
 
+## データの出典
+
+電車の路線名の推測に、「国土数値情報（鉄道データ）」（国土交通省）（https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html）を加工して作成した `app/src/main/assets/rail.bin` を使っています。
+国土数値情報利用規約（CC BY 4.0 互換）に従って同梱しています。作り直すときは `mise run rail-data` を実行します。
+
 ## 開発
 
 テストと検査のコマンド、設計の決まりごとは `AGENTS.md` に、仕様は `docs/spec.md` にあります。

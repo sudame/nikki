@@ -76,9 +76,15 @@ object GoogleTimeline {
 
       "CYCLING" -> ActivityKind.ON_BICYCLE
 
+      "IN_TRAIN", "IN_SUBWAY", "IN_TRAM" -> ActivityKind.IN_TRAIN
+
+      "IN_BUS" -> ActivityKind.IN_BUS
+
+      "IN_PASSENGER_VEHICLE" -> ActivityKind.IN_CAR
+
       null, "UNKNOWN_ACTIVITY_TYPE" -> null
 
-      // 電車・地下鉄・バス・車・飛行機・船など、残りはどれも乗り物
+      // 飛行機・船・バイクなど、残りはどれも乗り物
       else -> ActivityKind.IN_VEHICLE
     }
 
