@@ -4,11 +4,13 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import net.sudame.nikki.core.DayWeather
+import net.sudame.nikki.core.FirstVisit
 import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.SpotWeather
 import net.sudame.nikki.core.WeatherSpot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -47,19 +49,48 @@ class DbUpgradeTest {
   }
 
   @Test
-  fun `版 7 から上げると天気の表が足され、覚えた施設は消さない`() {
+  fun `版 7 から上げると、場所で点を引く索引と天気の表が足され、点はそのまま残る`() {
     val name = "upgrade7.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("DROP INDEX point_spot")
+      db.execSQL("DROP TABLE weather_day")
+      db.execSQL("DROP TABLE weather_hour")
+      db.execSQL("INSERT INTO point (time_ms, latitude, longitude, accuracy) VALUES (100, 35.0, 139.0, 10.0)")
+      db.version = 7
+    }
+
+    val db = Db(context, name)
+    val indexes =
+      db.readableDatabase.rawQuery("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'point'", null).use { c ->
+        buildList { while (c.moveToNext()) add(c.getString(0)) }
+      }
+    assertTrue("point_spot" in indexes)
+    val repository = Repository(db)
+    assertTrue(repository.visitedBefore(FirstVisit.Probe(35.0, 139.0, FirstVisit.NEAR_M, beforeMs = 1000)))
+    assertWeatherWorks(repository)
+  }
+
+  @Test
+  fun `版 8 から上げると天気の表が足され、覚えた施設は消さない`() {
+    val name = "upgrade8.db"
     context.deleteDatabase(name)
     Db(context, name).writableDatabase.close()
     SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
       db.execSQL("DROP TABLE weather_day")
       db.execSQL("DROP TABLE weather_hour")
       db.execSQL("INSERT INTO place_ref VALUES ('1,2', 'pid-a')")
-      db.version = 7
+      db.version = 8
     }
 
     val repository = Repository(Db(context, name))
     assertEquals("pid-a", repository.placeRef("1,2"))
+    assertWeatherWorks(repository)
+  }
+
+  /** 天気の表があり、保存して読み戻せる。 */
+  private fun assertWeatherWorks(repository: Repository) {
     val date = LocalDate.of(2026, 11, 1)
     val spot = WeatherSpot.of(35.0, 139.0)
     assertEquals(0, repository.weather(date, listOf(spot)).size)
@@ -71,6 +102,20 @@ class DbUpgradeTest {
         .single()
         .hours.size,
     )
+  }
+
+  @Test
+  fun `版が最新のまま場所の索引がなくても、開くときに作り直す`() {
+    val name = "missing-spot.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("DROP INDEX point_spot")
+      db.execSQL("INSERT INTO point (time_ms, latitude, longitude, accuracy) VALUES (100, 35.0, 139.0, 10.0)")
+    }
+
+    val repository = Repository(Db(context, name))
+    assertTrue(repository.visitedBefore(FirstVisit.Probe(35.0, 139.0, FirstVisit.NEAR_M, beforeMs = 1000)))
   }
 
   @Test
