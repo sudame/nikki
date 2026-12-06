@@ -257,20 +257,55 @@ object StayDetector {
   ): Boolean {
     val ms = b.timeMs - a.timeMs
     if (ms <= rules.gapMs) return false
-    if (Geo.distanceM(a, b) / (ms / 1000.0) >= rules.gapTravelMps) return false
-    return !moving(a.timeMs, b.timeMs, activities)
+    val speedMps = Geo.distanceM(a, b) / (ms / 1000.0)
+    if (speedMps >= rules.gapTravelMps) return false
+    val kinds = movingKinds(a.timeMs, b.timeMs, activities) ?: return true
+    return speedMps < kinds.minOf { minEvidenceMps(it) }
   }
 
-  /** [fromMs] から [toMs] までずっと動いていたと知らせがあるか。始まりに効いている知らせが動きで、間に止まっていた知らせがない。 */
-  private fun moving(
+  /**
+   * [fromMs] から [toMs] までずっと動いていたと知らせているなら、その間に効いていた動きの種類。そう言えなければ null。
+   * 始まりに効いている知らせが動きで、間に止まっていた知らせがないときに、動いていたとみなす。
+   */
+  private fun movingKinds(
     fromMs: Long,
     toMs: Long,
     activities: List<ActivityEvent>,
-  ): Boolean {
-    val atStart = activities.lastOrNull { it.timeMs <= fromMs } ?: return false
-    if (atStart.kind == ActivityKind.STILL) return false
-    return activities.none { it.timeMs > fromMs && it.timeMs < toMs && it.kind == ActivityKind.STILL }
+  ): Set<ActivityKind>? {
+    val atStart = activities.lastOrNull { it.timeMs <= fromMs } ?: return null
+    val inside = activities.filter { it.timeMs > fromMs && it.timeMs < toMs }
+    val kinds = (listOf(atStart) + inside).map { it.kind }.toSet()
+    return kinds.takeIf { ActivityKind.STILL !in it }
   }
+
+  /**
+   * 動きの知らせを、空きの間ずっと動いていた証拠として認める、空きの両端の直線の速さの下限（秒速メートル）。
+   * これより遅ければ、その手段で動き続けていたとは言えない（どこかに寄っていた見込みが高い）ので、知らせがあっても記録なしにする。
+   * 空きの間に手段が変わっていれば、いちばん低い下限を使う。
+   */
+  private fun minEvidenceMps(kind: ActivityKind): Double =
+    when (kind) {
+      ActivityKind.STILL -> Double.MAX_VALUE
+      ActivityKind.WALKING, ActivityKind.RUNNING -> MIN_ON_FOOT_KMH / 3.6
+      ActivityKind.ON_BICYCLE -> MIN_BICYCLE_KMH / 3.6
+      ActivityKind.IN_VEHICLE, ActivityKind.IN_TRAIN, ActivityKind.IN_BUS, ActivityKind.IN_CAR -> MIN_VEHICLE_KMH / 3.6
+    }
+
+  /**
+   * 徒歩の知らせを証拠と認める速さの下限（時速 km）。ふつうに歩けば時速 4km ほどで、店をのぞいたり回り道をしたりして
+   * 直線では半分ほどしか進まなくても時速 2km はある。それをさらに下回れば、歩き続けていたとは言えない。
+   * 何時間もかけて数百 m しか離れていない徒歩を、記録なしにするためである。
+   */
+  private const val MIN_ON_FOOT_KMH = 1.5
+
+  /** 自転車の知らせを証拠と認める速さの下限（時速 km）。のんびり歩くより遅ければ、自転車で動き続けていたとは言えない。 */
+  private const val MIN_BICYCLE_KMH = 3.0
+
+  /**
+   * 乗り物の知らせを証拠と認める速さの下限（時速 km）。渋滞や乗り換えの待ちを含めても、乗り物で動き続けていれば、直線で歩く速さ（時速 5km）は超える。
+   * 取り込んだ電車の 90 分・50km（時速 33km）のような区間は、十分に上回るので移動のまま残る。
+   */
+  private const val MIN_VEHICLE_KMH = 5.0
 }
 
 object Traces {

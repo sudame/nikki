@@ -218,4 +218,36 @@ class StayDetectorTest {
     assertEquals(at(9), gap.before?.timeMs)
     assertEquals(at(13), gap.after?.timeMs)
   }
+
+  /** 9:00〜10:00 にいて、2 時間点がなく、12:00 から北へ [northM] 離れた所にいた。空きの始まりから [kind] の知らせが効いている。 */
+  private fun afterLongHole(
+    northM: Double,
+    kind: ActivityKind,
+  ): List<kotlin.reflect.KClass<out Trace>> {
+    val points = still(at(9), at(10)) + still(at(12), at(13), northM = northM)
+    val events = listOf(ActivityEvent(at(9, 50), kind), ActivityEvent(at(12), ActivityKind.STILL))
+    return StayDetector.traces(points, activities = events).map { it::class }
+  }
+
+  private val asMove = listOf(Stay::class, Move::class, Stay::class)
+  private val asGap = listOf(Stay::class, Gap::class, Stay::class)
+
+  @Test
+  fun `何時間もかけて数百 m しか進んでいない徒歩は、歩き続けていたとは言えないので記録なし`() {
+    assertEquals(asGap, afterLongHole(300.0, ActivityKind.WALKING))
+    assertEquals(asGap, afterLongHole(300.0, ActivityKind.RUNNING))
+  }
+
+  @Test
+  fun `動きの知らせは、その手段でもっともらしい速さで離れていたときだけ証拠にする`() {
+    // 2 時間で、徒歩は時速 1.5km（3km）、自転車は時速 3km（6km）、乗り物は時速 5km（10km）が境目
+    assertEquals(asMove, afterLongHole(3_100.0, ActivityKind.WALKING))
+    assertEquals(asGap, afterLongHole(2_900.0, ActivityKind.WALKING))
+    assertEquals(asMove, afterLongHole(6_100.0, ActivityKind.ON_BICYCLE))
+    assertEquals(asGap, afterLongHole(5_900.0, ActivityKind.ON_BICYCLE))
+    for (kind in listOf(ActivityKind.IN_VEHICLE, ActivityKind.IN_TRAIN, ActivityKind.IN_BUS, ActivityKind.IN_CAR)) {
+      assertEquals(asMove, afterLongHole(10_100.0, kind))
+      assertEquals(asGap, afterLongHole(9_900.0, kind))
+    }
+  }
 }
