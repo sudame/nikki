@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -186,11 +187,14 @@ class MainViewModel(
           }
         _state.update { it.copy(day = it.day.copy(timeline = timeline)) }
         // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める
-        launch {
-          markFirstVisits(date, timeline)
-          nameYearsAgo(date, loadYearsAgo(date))
-        }
+        // 名前を引くのは 1 本で順に行う。同じ場所の施設を並行して選ぶと、place_ref の保存が競合するためである
+        val years =
+          async {
+            markFirstVisits(date, timeline)
+            loadYearsAgo(date)
+          }
         nameStays(date, timeline)
+        nameYearsAgo(date, years.await())
       }
   }
 
@@ -237,13 +241,17 @@ class MainViewModel(
   private suspend fun loadYearsAgo(date: LocalDate): List<YearsAgoGlance> {
     val glances =
       withContext(Dispatchers.IO) {
-        val key = YearsAgoKey(date, app.photos.granted(), app.photos.fullAccess())
+        val allPhotos = app.photos.fullAccess()
+        val key = YearsAgoKey(date, app.photos.granted(), allPhotos)
         yearsAgoCache[key] ?: run {
           val gen = generation
           YearsAgo
             .dates(date, firstPointTime(gen), zone)
             .mapNotNull { (years, past) -> YearsAgo.glance(years, buildPastDay(past)) }
-            .also { keep(gen) { yearsAgoCache[key] = it } }
+            .also { glances ->
+              // 選んだ写真だけを許可しているときは、選び直しで写真が増えても鍵が変わらないので覚えない
+              if (allPhotos || !key.photos) keep(gen) { yearsAgoCache[key] = glances }
+            }
         }
       }
     _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgo = glances)) }
