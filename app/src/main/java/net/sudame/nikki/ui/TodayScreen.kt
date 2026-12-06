@@ -48,6 +48,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -198,16 +201,14 @@ private fun DayHeader(
       } else {
         DigestLine(DayDigests.of(timeline))
       }
-      // 祝日・天気・日の出と日の入りは、取れたものだけを 1 行に並べる
+      // 祝日・天気・日の出と日の入りは、取れたものだけを並べる
       val about =
         listOfNotNull(
           Holidays.nameOf(date),
           day.weather?.let(Weathers::dayText),
-          day.sun?.let { SunTimes.text(it, date, zone) }?.ifBlank { null },
+          day.sun?.let { SunTimes.text(it, date, zone) },
         )
-      if (about.isNotEmpty()) {
-        Text(about.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
-      }
+      if (about.isNotEmpty()) DotLine(about, Modifier.padding(top = 2.dp), center = true)
       // Open-Meteo の利用条件で、天気を出すところに出典を添える
       if (day.weather != null || day.stayWeather.isNotEmpty()) OpenMeteoAttribution()
     }
@@ -226,6 +227,27 @@ private fun DigestLine(digest: DayDigest) {
       withStyle(SpanStyle(color = Palette.sub, fontSize = 12.sp)) { append(rest) }
     },
     textAlign = TextAlign.Center,
+  )
+}
+
+/**
+ * 「A · B · C」を小さく 1 つの文に並べる。幅が足りなければ「 · 」の後ろで次の行へ送り、「日の入り」や「小雨 12℃」の途中では折り返さない。
+ * 項目の中の字は、折り返しを禁じる字（WORD JOINER と NO-BREAK SPACE）でつなぐ。FlowRow は行の縦線を合わせる高さの測り方に対応せず、中身が切れるので使わない。
+ * 読み上げとテストには、つなぐ字を入れない元の文を渡す。
+ */
+@Composable
+private fun DotLine(
+  parts: List<String>,
+  modifier: Modifier = Modifier,
+  center: Boolean = false,
+) {
+  val plain = parts.joinToString(" · ")
+  Text(
+    parts.joinToString(" · ") { part -> part.replace(' ', '\u00A0').toList().joinToString("\u2060") },
+    fontSize = 12.sp,
+    color = Palette.sub,
+    textAlign = if (center) TextAlign.Center else TextAlign.Start,
+    modifier = modifier.clearAndSetSemantics { text = AnnotatedString(plain) },
   )
 }
 
@@ -417,7 +439,7 @@ private fun StayRow(
           entry.steps.takeIf { it > 0 }?.let(Format::steps),
           weather?.let(Weathers::hourText),
         )
-      Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(top = 2.dp))
+      DotLine(parts, Modifier.padding(top = 2.dp))
       // その時刻にあったカレンダーの予定
       events.forEach { EventLine(it, date, zone) }
       Extras(entry.photos, entry.notes)
