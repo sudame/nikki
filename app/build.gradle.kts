@@ -19,6 +19,15 @@ val mapsApiKey: String =
     ?.takeIf { it.isNotBlank() }
     ?: localProperties.getProperty("maps.apiKey").orEmpty()
 
+// 滞在に当てる施設を Jev（TypeSafe AI）に選ばせるキー。環境変数 TYPESAFE_API_KEY か local.properties の typesafe.apiKey から読む。
+// キーがなければ Jev に問わず、規則だけで選ぶ。
+val typesafeApiKey: String =
+  providers
+    .environmentVariable("TYPESAFE_API_KEY")
+    .orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: localProperties.getProperty("typesafe.apiKey").orEmpty()
+
 android {
   namespace = "net.sudame.nikki"
   compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -33,6 +42,7 @@ android {
     buildConfigField("boolean", "HAS_MAPS_KEY", (mapsApiKey.isNotBlank()).toString())
     // Places API で施設の名前を引くのにも同じキーを使う。キーは Android アプリに制限してある
     buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
+    buildConfigField("String", "TYPESAFE_API_KEY", "\"$typesafeApiKey\"")
   }
 
   buildTypes {

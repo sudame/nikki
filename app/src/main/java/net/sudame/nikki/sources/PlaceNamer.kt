@@ -5,9 +5,15 @@ import android.location.Address
 import android.location.Geocoder
 import kotlinx.coroutines.suspendCancellableCoroutine
 import net.sudame.nikki.core.AddressParts
+import net.sudame.nikki.core.AutoPick
+import net.sudame.nikki.core.AutoPlace
+import net.sudame.nikki.core.PastStays
 import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceNames
+import net.sudame.nikki.core.Stay
+import net.sudame.nikki.core.StayFacts
 import net.sudame.nikki.data.Repository
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.coroutines.resume
 
@@ -15,17 +21,20 @@ import kotlin.coroutines.resume
  * 滞在に名前を付ける。座標と場所 ID は Google のサーバーに送られる。
  *
  * 1. 取り込んだ Google の滞在の場所 ID があれば、その施設の名前
- * 2. なければ、滞在の場所のいちばん近くにある施設の名前
+ * 2. なければ、滞在の場所の近くにある施設の名前。どの施設かは規則で選び、決めにくいときだけ Jev に選ばせる（`AutoPlace`）
  * 3. どちらも引けなければ、Geocoder の地名（町名や住所）
  *
  * Places API の規約で、端末に保存してよいのは場所 ID だけである。
  * そのため、滞在の場所がどの施設かは場所 ID で保存し（`place_ref` の表）、名前は開くたびに引く。
  * 名前はアプリを開いている間だけメモリに覚え、同じ施設を何度も問い合わせないようにする。
+ * Jev の答えは、選んだ施設の場所 ID として `place_ref` に残すだけで、答えの中身は保存しない。
  */
 class PlaceNamer(
   private val context: Context,
   private val repository: Repository,
   private val places: PlaceLookup,
+  private val judge: PlaceJudge = NoJudge,
+  private val zone: ZoneId = ZoneId.systemDefault(),
 ) {
   /** アプリを開いている間だけ覚える名前。値が null なら、その場所 ID からは名前が引けない。 */
   private val names: MutableMap<String, String?> = java.util.Collections.synchronizedMap(mutableMapOf())
@@ -33,16 +42,26 @@ class PlaceNamer(
   /** キーが使えなかったら、アプリを開いている間は Places API を使わない。 */
   @Volatile private var denied = false
 
-  /** 滞在の名前と、それが Places API から引いたもの（帰属の表示が要る）かどうか。 */
+  /** Jev のキーが使えなかったら、アプリを開いている間は Jev に問わない。 */
+  @Volatile private var judgeDenied = false
+
+  /** Jev に問うた滞在の場所（`placeKey`）。同じ日を続けて開いても、同じ場所で二度問わない。 */
+  private val asked: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+
+  /**
+   * 滞在の名前と、それが Places API から引いたもの（帰属の表示が要る）かどうか。
+   * [stay] があれば、近くの施設を規則で決めにくいときに Jev に選ばせる。
+   */
   suspend fun name(
     latitude: Double,
     longitude: Double,
     placeId: String? = null,
+    stay: Stay? = null,
   ): PlaceName? {
     if (places.available() && !denied) {
       if (placeId != null) (lookupName(placeId) as? Lookup.Found)?.let { return PlaceName(it.value, fromGoogle = true) }
       val key = PlaceNames.placeKey(latitude, longitude)
-      nearestPlaceId(key, latitude, longitude)?.let { id ->
+      nearestPlaceId(key, latitude, longitude, stay)?.let { id ->
         when (val result = lookupName(id)) {
           is Lookup.Found -> return PlaceName(result.value, fromGoogle = true)
 
@@ -89,22 +108,63 @@ class PlaceNamer(
     return result
   }
 
-  /** 滞在の場所のいちばん近くにある施設の場所 ID。保存したものがなければ引いて保存する。 */
+  /** 滞在の場所に当てる施設の場所 ID。保存したものがなければ、近くの施設を引いて選び、保存する。 */
   private fun nearestPlaceId(
     key: String,
     latitude: Double,
     longitude: Double,
+    stay: Stay?,
   ): String? {
     repository.placeRef(key)?.let { return it.ifBlank { null } }
-    return when (val result = places.nearestPlaceId(latitude, longitude)) {
-      is Lookup.Found -> result.value.also { repository.savePlaceRef(key, it) }
+    val judging = stay != null && judge.available() && !judgeDenied
+    val durationMs = stay?.let { it.endMs - it.startMs } ?: 0L
+    return when (val result = places.pickCandidates(latitude, longitude, judging && AutoPlace.wantsNearbyBesideStation(durationMs))) {
+      // 当てる施設がなかったことも空文字で覚えて、同じ場所では問い合わせない
+      is Lookup.Found -> {
+        pick(key, latitude, longitude, result.value, durationMs, stay.takeIf { judging })?.placeId.also { repository.savePlaceRef(key, it.orEmpty()) }
+      }
 
-      // 近くに施設がなかったことも覚えて、同じ場所では問い合わせない
-      Lookup.None -> null.also { repository.savePlaceRef(key, "") }
+      Lookup.None -> {
+        null.also { repository.savePlaceRef(key, "") }
+      }
 
-      Lookup.Failed -> null
+      Lookup.Failed -> {
+        null
+      }
 
-      Lookup.Denied -> null.also { denied = true }
+      Lookup.Denied -> {
+        null.also { denied = true }
+      }
+    }
+  }
+
+  /** 候補から当てる施設を選ぶ。規則で決めにくく、[stay] があれば Jev に問う。答えが使えなければ規則で選ぶ。 */
+  private fun pick(
+    key: String,
+    latitude: Double,
+    longitude: Double,
+    candidates: List<PlaceCandidate>,
+    durationMs: Long,
+    stay: Stay?,
+  ): PlaceCandidate? =
+    when (val plan = AutoPlace.decide(latitude, longitude, candidates, durationMs)) {
+      is AutoPick.Decided -> plan.candidate
+      is AutoPick.Ask -> if (stay == null || !asked.add(key)) plan.fallback else AutoPlace.interpret(plan, askJudge(plan, latitude, longitude, stay))
+    }
+
+  /** Jev に問い、候補の番号ごとの確率を返す。答えが得られなければ null。 */
+  private fun askJudge(
+    plan: AutoPick.Ask,
+    latitude: Double,
+    longitude: Double,
+    stay: Stay,
+  ): Map<String, Double>? {
+    val points = repository.pointsWithin(PastStays.bounds(latitude, longitude), stay.startMs - PastStays.LOOKBACK_MS, stay.startMs)
+    val facts = StayFacts(stay.startMs, stay.endMs, zone, PastStays.of(latitude, longitude, points, zone))
+    return when (val answer = judge.ask(AutoPlace.request(plan, facts))) {
+      is JudgeAnswer.Answered -> answer.probabilities
+      JudgeAnswer.Failed -> null
+      JudgeAnswer.Denied -> null.also { judgeDenied = true }
     }
   }
 

@@ -5,6 +5,7 @@ import android.database.Cursor
 import androidx.core.database.sqlite.transaction
 import net.sudame.nikki.core.ActivityEvent
 import net.sudame.nikki.core.ActivityKind
+import net.sudame.nikki.core.Bounds
 import net.sudame.nikki.core.ImportedVisit
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.LocationPoint
@@ -34,6 +35,23 @@ class Repository(
     query("SELECT time_ms, latitude, longitude, accuracy FROM point WHERE time_ms >= ? AND time_ms < ? ORDER BY time_ms", fromMs, toMs) {
       LocationPoint(it.getLong(0), it.getDouble(1), it.getDouble(2), it.getFloat(3))
     }
+
+  /** [bounds] の範囲にある、[fromMs] から [toMs] までの点。同じ場所への過去の滞在を数えるのに使う。 */
+  fun pointsWithin(
+    bounds: Bounds,
+    fromMs: Long,
+    toMs: Long,
+  ): List<LocationPoint> =
+    query(
+      "SELECT time_ms, latitude, longitude, accuracy FROM point WHERE time_ms >= ? AND time_ms < ? " +
+        "AND latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ? ORDER BY time_ms",
+      fromMs,
+      toMs,
+      bounds.minLatitude,
+      bounds.maxLatitude,
+      bounds.minLongitude,
+      bounds.maxLongitude,
+    ) { LocationPoint(it.getLong(0), it.getDouble(1), it.getDouble(2), it.getFloat(3)) }
 
   /** nikki 自身が記録したいちばん古い点の時刻。まだ記録がなければ null。 */
   fun firstRecordedTime(): Long? =

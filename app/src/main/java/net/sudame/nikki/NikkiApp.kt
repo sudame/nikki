@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import net.sudame.nikki.data.Db
 import net.sudame.nikki.data.Repository
+import net.sudame.nikki.sources.JevClient
 import net.sudame.nikki.sources.PhotoSource
 import net.sudame.nikki.sources.PlaceNamer
 import net.sudame.nikki.sources.PlacesClient
@@ -16,7 +17,7 @@ class NikkiApp : Application() {
   val steps by lazy { StepSource(this) }
   val photos by lazy { PhotoSource(this) }
   val places by lazy { PlacesClient(this, BuildConfig.MAPS_API_KEY) }
-  val placeNamer by lazy { PlaceNamer(this, repository, places) }
+  val placeNamer by lazy { PlaceNamer(this, repository, places, JevClient(BuildConfig.TYPESAFE_API_KEY)) }
   val importer by lazy { TimelineImporter(repository) }
 
   override fun onCreate() {

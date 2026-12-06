@@ -11,6 +11,8 @@ data class PlaceCandidate(
   val types: List<String> = emptyList(),
   /** 「カフェ」「駅」などの種類。分からなければ null。 */
   val type: String? = null,
+  /** Google の主な種類（`cafe` など）。Jev に施設の種類を渡すのに使う。 */
+  val primaryType: String? = null,
 ) {
   val isStation: Boolean get() = types.any { it in STATION_TYPES }
 

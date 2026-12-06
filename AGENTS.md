@@ -7,7 +7,7 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 
 ## 構成
 
-- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、記録の間隔（`Tracking`）、地名の選び方（`PlaceNames`）、画面に出す書き方（`Format`）を置く。
+- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、記録の間隔（`Tracking`）、地名の選び方（`PlaceNames`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、画面に出す書き方（`Format`）を置く。
 - **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・Geocoder の読み取りを受け持ち、判断は `:core` に任せる。
 
 ## よく使うコマンド
@@ -67,7 +67,7 @@ Activity Recognition が止まったと知らせたら 10 分おき、動き出�
 本人が名前を付けた場所（`place` の表）に当たらない滞在には、`PlaceNamer` が次の順で名前を付ける。
 
 1. 取り込んだ Google の滞在（`imported_visit` の表）の場所 ID から、Places API の Place Details で施設の名前を引く。滞在との対応は `:core` の `ImportedVisits` が決める
-2. Places API の Nearby Search で、まず 150m 以内の鉄道の駅だけを探し（`includedTypes`）、あれば駅を、なければ 60m 以内のいちばん近い施設を選んで、その名前を引く（`PlaceCandidates.best`）。駅の中の売店ではなく駅を当てるためである。大きな駅の構内は店が多く、近い順の一覧には駅が入らないことがあるので、駅は別に探す。駅の種類は `train_station`・`subway_station`・`light_rail_station` で、バス停も含みうる `transit_station` は入れない
+2. Places API の Nearby Search で、まず 150m 以内の鉄道の駅だけを探し（`includedTypes`）、あれば駅を、なければ 60m 以内のいちばん近い施設を選んで、その名前を引く（`PlaceCandidates.best`）。駅の中の売店ではなく駅を当てるためである。大きな駅の構内は店が多く、近い順の一覧には駅が入らないことがあるので、駅は別に探す。駅の種類は `train_station`・`subway_station`・`light_rail_station` で、バス停も含みうる `transit_station` は入れない。この規則で決めにくいときは、Jev に選ばせる（下の「Jev に施設を選ばせる」）
 3. Geocoder で町名か住所を付ける
 
 **Places API の規約で、端末に無期限に保存してよいのは場所 ID だけである。施設の名前や候補は保存しない。**
@@ -88,6 +88,24 @@ Places API から引いた名前を出すときは、規約どおり「Google Ma
 API キーは環境変数 `GOOGLE_MAPS_API_KEY` か、`local.properties` の `maps.apiKey` から読み、地図と Places API の両方に使う。
 キーがなければ、地図の代わりに案内を出し、名前は Geocoder だけで付ける。
 キーは Android アプリに制限する前提なので、Places API にはパッケージ名と署名の SHA-1 をヘッダーで送る（`PlacesClient`）。
+Jev のキーは環境変数 `TYPESAFE_API_KEY` か、`local.properties` の `typesafe.apiKey` から読む。なければ Jev に問わない。キーの値は表示もログ出力もしない。
+
+#### Jev に施設を選ばせる
+
+`place_ref` にまだ覚えのない滞在で、近くの施設の候補を規則で決めにくいときだけ、TypeSafe AI の判断モデル Jev（System One API の `choice` の問い）に選ばせる（`AutoPlace`、呼ぶのは `PlaceNamer`、送るのは `JevClient`）。
+候補は、150m 以内の駅（3 件まで）と 60m 以内の施設を近い順に合わせて 8 件まで。場所 ID のない施設は入れない。
+
+**外に送るもの**：各候補の種類（Places の `primaryType` と `types`。どの施設にも付く `point_of_interest` と `establishment` は除く）、滞在の中心からの距離（5m 単位）、駅かどうか、滞在の曜日・開始の時刻（何時台と時間帯）・長さ（5 分単位）、同じ場所（中心から 50m 以内）に過去 1 年に 10 分以上いた日数と、時間帯ごとの日数。候補は「候補1」「候補2」…の番号で区別する。
+**送らないもの**：施設名、場所 ID、座標、写真、一言、日付。Places API から引いた中身を Google 以外に渡さないためと、私的な情報を減らすためである。
+
+**呼ばない**（規則で決める）とき：候補が 1 つ以下、150m 以内に駅があって滞在が 30 分以下（乗り換えや待ち合わせとみなして駅）、駅がなくいちばん近い施設が 20m 以内で次の施設がそれより 30m 以上遠い、Jev のキーがない、滞在の時刻が分からない、アプリを開いている間にその場所（`placeKey`）でもう問うた、Jev のキーが拒まれた（401・403）あと。
+駅のそばでも 30 分を超える滞在で Jev のキーがあるときだけ、近くの施設も Nearby Search で探して候補に入れる。それ以外は Places API への問い合わせを増やさない。
+
+**規則（`PlaceCandidates.best`）に戻る**とき：通信の失敗・時間切れ（接続 5 秒、読み取り 10 秒）・401 などのエラー、答えの形が崩れている（番号が問いと合わない、確率が 0〜1 に収まらない）、いちばん高い確率が `AutoPlace.MIN_PROBABILITY`（0.67）未満。
+選んだ施設は、規則で選んだときと同じく場所 ID として `place_ref` に保存し、次からは問わない。Jev が失敗して規則で選んだときも保存する。Jev の答えの中身と候補名はディスクにもログにも残さない。
+本人が付けた名前（`place` の表）に当たる滞在には、Jev も Places API の自動の選択も使わない。
+モデルは版（`AutoPlace.MODEL`）を固定する。版を上げるときは、しきい値が合っているか確かめる。
+`place_ref` にすでにある覚えは、選び直さない（DB の migration で消さない）。過去に取り込んだ日を一斉に問わないためで、Jev に選ばせるのは新しく覚える場所だけである。
 
 ### 保存
 
