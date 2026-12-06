@@ -126,8 +126,10 @@ class PlaceNamer(
     val durationMs = stay?.let { it.endMs - it.startMs } ?: 0L
     return when (val result = places.pickCandidates(latitude, longitude, judging && AutoPlace.wantsNearbyBesideStation(durationMs))) {
       // 当てる施設がなかったことも空文字で覚えて、同じ場所では問い合わせない
+      // Jev が一時的に答えられなかったときは、規則で仮に当てて保存せず、次に開いたときに問い直す
       is Lookup.Found -> {
-        pick(key, latitude, longitude, result.value, durationMs, stay.takeIf { judging })?.placeId.also { repository.savePlaceRef(key, it.orEmpty()) }
+        val picked = pick(key, latitude, longitude, result.value, durationMs, stay.takeIf { judging })
+        picked.candidate?.placeId.also { if (picked.final) repository.savePlaceRef(key, it.orEmpty()) }
       }
 
       Lookup.None -> {
@@ -173,27 +175,38 @@ class PlaceNamer(
     candidates: List<PlaceCandidate>,
     durationMs: Long,
     stay: Stay?,
-  ): PlaceCandidate? =
+  ): Picked =
     when (val plan = AutoPlace.decide(latitude, longitude, candidates, durationMs)) {
-      is AutoPick.Decided -> plan.candidate
-      is AutoPick.Ask -> if (stay == null || !asked.add(key)) plan.fallback else AutoPlace.interpret(plan, askJudge(plan, latitude, longitude, stay))
+      is AutoPick.Decided -> Picked(plan.candidate, final = true)
+      is AutoPick.Ask -> if (stay == null || !asked.add(key)) Picked(plan.fallback, final = true) else askJudge(key, plan, latitude, longitude, stay)
     }
 
-  /** Jev に問い、候補の番号ごとの確率を返す。答えが得られなければ null。 */
+  /**
+   * Jev に問い、答えから施設を選ぶ。答えが使えなければ規則で選ぶ。
+   * 通信の失敗や時間切れなど一時的に答えられなかったときだけ、保存しない仮の結果にし、次に開いたときに問い直せるようにする。
+   */
   private fun askJudge(
+    key: String,
     plan: AutoPick.Ask,
     latitude: Double,
     longitude: Double,
     stay: Stay,
-  ): Map<String, Double>? {
+  ): Picked {
     val points = repository.pointsWithin(PastStays.bounds(latitude, longitude), stay.startMs - PastStays.LOOKBACK_MS, stay.startMs)
     val facts = StayFacts(stay.startMs, stay.endMs, zone, PastStays.of(latitude, longitude, points, zone))
     return when (val answer = judge.ask(AutoPlace.request(plan, facts))) {
-      is JudgeAnswer.Answered -> answer.probabilities
-      JudgeAnswer.Failed -> null
-      JudgeAnswer.Denied -> null.also { judgeDenied = true }
+      is JudgeAnswer.Answered -> Picked(AutoPlace.interpret(plan, answer.probabilities), final = true)
+      JudgeAnswer.Rejected -> Picked(plan.fallback, final = true)
+      JudgeAnswer.Failed -> Picked(plan.fallback, final = false).also { asked.remove(key) }
+      JudgeAnswer.Denied -> Picked(plan.fallback, final = true).also { judgeDenied = true }
     }
   }
+
+  /** 当てる施設と、それを `place_ref` に保存してよいか。 */
+  private data class Picked(
+    val candidate: PlaceCandidate?,
+    val final: Boolean,
+  )
 
   private suspend fun geocoded(
     latitude: Double,

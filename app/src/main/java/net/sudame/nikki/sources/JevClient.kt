@@ -14,8 +14,11 @@ sealed interface JudgeAnswer {
     val probabilities: Map<String, Double>?,
   ) : JudgeAnswer
 
-  /** 通信の失敗、時間切れ、サーバーの混雑など。 */
+  /** 通信の失敗、時間切れ、サーバーの混雑（429・529）やサーバーのエラー（5xx）など、一時的なもの。あとで問い直す。 */
   data object Failed : JudgeAnswer
+
+  /** 問いが受け付けられなかった（400・422 など）。問い直しても同じなので、規則の結果で決めてよい。 */
+  data object Rejected : JudgeAnswer
 
   /** キーが使えない（401 か 403）。アプリを開いている間は Jev を使わない。 */
   data object Denied : JudgeAnswer
@@ -83,6 +86,7 @@ class JevClient(
     // 試しに呼んだときは 1 秒もかからなかった。日を開いたときに名前を出すのを長く待たせないよう、短めにとる
     private const val CONNECT_TIMEOUT_MS = 5_000
     private const val READ_TIMEOUT_MS = 10_000
+    private const val TOO_MANY_REQUESTS = 429
 
     /** 応答の番号と本文を、答えに振り分ける。通信に失敗したときの番号は 0。 */
     fun answerOf(
@@ -91,8 +95,13 @@ class JevClient(
     ): JudgeAnswer =
       when {
         code == HttpURLConnection.HTTP_OK && body != null -> JudgeAnswer.Answered(probabilitiesOf(body))
+
         code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN -> JudgeAnswer.Denied
-        else -> JudgeAnswer.Failed
+
+        // 通信の失敗（0）、混雑（429）、サーバーの側の問題（5xx。混雑の 529 を含む）は一時的なもの
+        code == 0 || code == TOO_MANY_REQUESTS || code >= HttpURLConnection.HTTP_INTERNAL_ERROR -> JudgeAnswer.Failed
+
+        else -> JudgeAnswer.Rejected
       }
 
     /** 応答から、施設を選ぶ問いの確率を取り出す。形が違えば null。 */

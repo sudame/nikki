@@ -134,9 +134,22 @@ class PlaceNamerJudgeTest {
     }
 
   @Test
-  fun `通信に失敗したら規則で選んで保存し、同じ場所では二度問わない`() =
+  fun `通信に失敗したら規則で仮に当てて保存せず、次に開いたときに問い直す`() =
     runBlocking {
       val judge = FakeJudge(JudgeAnswer.Failed)
+      val namer = PlaceNamer(context, repository, FakeLookup(Lookup.Found(twoShops)), judge, zone, later)
+      assertEquals("見本の店 a", namer.text())
+      assertNull(repository.placeRef(key))
+      judge.answer = answered("候補1" to 0.1, "候補2" to 0.9)
+      assertEquals("見本の店 b", namer.text())
+      assertEquals("b", repository.placeRef(key))
+      assertEquals(2, judge.bodies.size)
+    }
+
+  @Test
+  fun `問いが受け付けられなければ規則で選んで保存し、アプリを開いている間は同じ場所で二度問わない`() =
+    runBlocking {
+      val judge = FakeJudge(JudgeAnswer.Rejected)
       val namer = PlaceNamer(context, repository, FakeLookup(Lookup.Found(twoShops)), judge, zone, later)
       assertEquals("見本の店 a", namer.text())
       assertEquals("a", repository.placeRef(key))
@@ -247,7 +260,10 @@ class PlaceNamerJudgeTest {
     assertEquals(JudgeAnswer.Denied, JevClient.answerOf(403, null))
     assertEquals(JudgeAnswer.Failed, JevClient.answerOf(429, null))
     assertEquals(JudgeAnswer.Failed, JevClient.answerOf(529, null))
+    assertEquals(JudgeAnswer.Failed, JevClient.answerOf(500, null))
     assertEquals(JudgeAnswer.Failed, JevClient.answerOf(0, null))
+    assertEquals(JudgeAnswer.Rejected, JevClient.answerOf(400, null))
+    assertEquals(JudgeAnswer.Rejected, JevClient.answerOf(422, null))
     // 形の崩れた答え
     assertEquals(JudgeAnswer.Answered(null), JevClient.answerOf(200, "壊れた応答"))
     assertNull(JevClient.probabilitiesOf("""{"answers":{}}"""))
