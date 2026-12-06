@@ -126,6 +126,216 @@ class RailDataTest {
     assertEquals(listOf(listOf("青砥"), listOf("京成船橋")), route?.stations)
   }
 
+  /** [from] の駅で 5 分待って 9:00 に出て、[seconds] 秒後に [to] の駅で次の点が取れた移動。乗っている間の点はない。 */
+  private fun shortHop(
+    from: RailStation,
+    to: RailStation,
+    seconds: Int,
+  ): Move {
+    val wait = (55..59).map { at(from, at(8, it)) } + at(from, at(9))
+    val arrived = at(9) + seconds * 1000L
+    val walkOut = (0..3).map { near(to, arrived + it * MINUTE, northM = it * 80.0) }
+    return Move(at(8, 55), walkOut.last().timeMs, wait + walkOut)
+  }
+
+  @Test
+  fun `乗り物としか分からない 2 駅だけの乗車でも、駅から駅へ電車らしい速さなら当てる`() {
+    val from = station("学芸大学", "東横線")
+    val to = station("自由が丘", "東横線")
+    val move = shortHop(from, to, seconds = 240)
+    val route = RailGuess.guess(move, at(9, 1), at(9, 4), MoveMode.VEHICLE, network)
+    assertEquals(listOf("東横線"), route?.lines)
+    assertEquals(listOf(listOf("学芸大学"), listOf("自由が丘")), route?.stations)
+  }
+
+  @Test
+  fun `駅前から隣の駅前へバスほどの速さで着いた乗り物には付けない`() {
+    val from = station("学芸大学", "東横線")
+    val to = station("都立大学", "東横線")
+    val move = shortHop(from, to, seconds = 300)
+    assertNull(RailGuess.guess(move, at(9, 1), at(9, 5), MoveMode.VEHICLE, network))
+  }
+
+  @Test
+  fun `並んで走る地下鉄の駅の間の短い乗車には、乗り物としか分からなければ付けない`() {
+    // 市ヶ谷と飯田橋は、南北線と有楽町線のどちらでも行ける
+    val move = shortHop(station("市ヶ谷", "南北線"), station("飯田橋", "南北線"), seconds = 200)
+    assertNull(RailGuess.guess(move, at(9, 1), at(9, 3) + 20_000L, MoveMode.VEHICLE, network))
+  }
+
+  @Test
+  fun `隣の駅のそばに別の路線の駅があれば、短い乗車には乗り物としか分からなければ付けない`() {
+    // 代々木八幡のそばには千代田線の代々木公園があり、代々木上原からはどちらへも行ける。
+    // 169 秒だと、線路の短い小田原線は時速 20km を割り、少し長い千代田線だけが上回る
+    val move = shortHop(station("代々木上原", "小田原線"), station("代々木八幡", "小田原線"), seconds = 169)
+    assertNull(RailGuess.guess(move, at(9, 1), at(9) + 169_000L, MoveMode.VEHICLE, network))
+  }
+
+  /** [from] の駅から [toward] の駅の方へ [m] だけ進んだ所。負なら逆の方へ進む。 */
+  private fun shifted(
+    from: RailStation,
+    toward: RailStation,
+    m: Double,
+  ): (Long) -> LocationPoint {
+    val r = if (m == 0.0) 0.0 else m / Geo.distanceM(from.latitude, from.longitude, toward.latitude, toward.longitude)
+    return { t -> LocationPoint(t, from.latitude + (toward.latitude - from.latitude) * r, from.longitude + (toward.longitude - from.longitude) * r, 15f) }
+  }
+
+  /** [boarded] の所で 5 分待って 9:00 に出て、[seconds] 秒後に [alighted] の所で点が取れ、そこにとどまった移動を推測する。 */
+  private fun hopBetween(
+    boarded: (Long) -> LocationPoint,
+    alighted: (Long) -> LocationPoint,
+    seconds: Int = 90,
+  ): RailRoute? {
+    val arrived = at(9) + seconds * 1000L
+    val path = (55..59).map { boarded(at(8, it)) } + boarded(at(9)) + (0..3).map { alighted(arrived + it * MINUTE) }
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    return RailGuess.guess(move, at(9), arrived, MoveMode.VEHICLE, network)
+  }
+
+  @Test
+  fun `降りた点が三田線と千代田線の日比谷の中ほどにある短い乗車には付けない`() {
+    // 三田線と千代田線の大手町から日比谷。降りた点は三田線の日比谷から 149m、千代田線の日比谷から 172m
+    assertNull(
+      hopBetween(
+        shifted(station("大手町", "三田線"), station("大手町", "千代田線"), 144.0),
+        shifted(station("日比谷", "三田線"), station("日比谷", "千代田線"), 149.0),
+      ),
+    )
+  }
+
+  @Test
+  fun `乗った点が銀座線と半蔵門線の表参道の中ほどにある短い乗車には付けない`() {
+    // 銀座線と半蔵門線の表参道から渋谷。乗った点は銀座線の表参道から 149m、半蔵門線の表参道から 160m ほど
+    assertNull(
+      hopBetween(
+        shifted(station("表参道", "銀座線"), station("表参道", "半蔵門線"), -149.0),
+        shifted(station("渋谷", "銀座線"), station("渋谷", "半蔵門線"), 149.0),
+      ),
+    )
+  }
+
+  @Test
+  fun `降りた点が中央線と大江戸線の新宿の中ほどにある短い乗車には付けない`() {
+    // 中央線と大江戸線の代々木から新宿。降りた点は中央線の新宿から 148m、大江戸線の新宿から 151m
+    assertNull(
+      hopBetween(
+        shifted(station("代々木", "中央線"), station("代々木", "大江戸線"), 62.0),
+        shifted(station("新宿", "中央線"), station("新宿", "大江戸線"), 148.0),
+      ),
+    )
+  }
+
+  @Test
+  fun `降りた点が阪神本線と JR の元町の中ほどにある短い乗車には付けない`() {
+    // 阪神本線と JR の三宮から元町。降りた点は阪神本線の元町から 100m、JR の元町から 186m
+    assertNull(
+      hopBetween(
+        shifted(station("神戸三宮", "阪神本線"), station("三ノ宮", "東海道線"), 100.0),
+        shifted(station("元町", "阪神本線"), station("元町", "東海道線"), -100.0),
+      ),
+    )
+  }
+
+  @Test
+  fun `乗った点が日比谷線より丸ノ内線の霞ヶ関に近い短い乗車には付けない`() {
+    // 乗った点は丸ノ内線の霞ヶ関から 6m、日比谷線の霞ヶ関から 145m。降りた点は日比谷線の銀座から 30m、丸ノ内線の銀座から 160m ほど
+    assertNull(
+      hopBetween(
+        shifted(station("霞ヶ関", "日比谷線"), station("霞ヶ関", "丸ノ内線"), 145.0),
+        shifted(station("銀座", "日比谷線"), station("銀座", "丸ノ内線"), -30.0),
+      ),
+    )
+  }
+
+  @Test
+  fun `乗った点が三田線より千代田線の大手町に近い短い乗車には付けない`() {
+    // 乗った点は千代田線の大手町の上で、三田線の大手町から 144m。降りた点は三田線の神保町の上
+    val to = station("神保町", "三田線")
+    assertNull(hopBetween(shifted(station("大手町", "三田線"), station("大手町", "千代田線"), 144.0), shifted(to, to, 0.0), seconds = 270))
+  }
+
+  @Test
+  fun `乗った点が京阪本線より大阪環状線の京橋に近い短い乗車には付けない`() {
+    // 乗った点は大阪環状線の京橋から 7m、京阪本線の京橋から 149m。降りた点は京阪本線の北浜の上
+    val to = station("北浜", "京阪本線")
+    assertNull(hopBetween(shifted(station("京橋", "京阪本線"), station("京橋", "大阪環状線"), 149.0), shifted(to, to, 0.0), seconds = 270))
+  }
+
+  @Test
+  fun `乗る前の点と同じ時刻に別の路線の霞ヶ関の上の点があれば、精度の値によらず付けない`() {
+    // 9:00 に、日比谷線の霞ヶ関の上の精度 10m の点と、丸ノ内線の霞ヶ関の上の精度 15m の点が入っていた。
+    // 降りた点は日比谷線の銀座から 30m、丸ノ内線の銀座から 160m ほど
+    val hibiya = station("霞ヶ関", "日比谷線")
+    val marunouchi = station("霞ヶ関", "丸ノ内線")
+    val alighted = shifted(station("銀座", "日比谷線"), station("銀座", "丸ノ内線"), -30.0)
+    val arrived = at(9) + 90_000L
+    val path =
+      (55..59).map { at(hibiya, at(8, it)) } + at(hibiya, at(9)).copy(accuracyM = 10f) +
+        LocationPoint(at(9), marunouchi.latitude, marunouchi.longitude, 15f) +
+        (0..3).map { alighted(arrived + it * MINUTE) }
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    assertNull(RailGuess.guess(move, at(9), arrived, MoveMode.VEHICLE, network))
+  }
+
+  @Test
+  fun `駅の間が 500m に満たない市電の 1 駅の乗車に、そばの地下鉄の路線名を付けない`() {
+    // 札幌の市電で西4丁目からすすきのへ 1 駅乗った。南北線の大通とすすきのがそばにある
+    val from = station("西4丁目", "都心線")
+    val to = station("すすきの", "都心線")
+    assertNull(hopBetween(shifted(from, from, 0.0), shifted(to, to, 0.0), seconds = 75))
+  }
+
+  /** [s] の駅の上の点を作る。 */
+  private fun on(s: RailStation): (Long) -> LocationPoint = shifted(s, s, 0.0)
+
+  /**
+   * 乗る前と降りた後に、同じ時刻の点が [boarded] と [alighted] の数だけ重なった移動を推測する。点は (位置, 精度) の組で渡す。
+   * 9:00 まで 5 分待って出て、[seconds] 秒後に着く。
+   */
+  private fun twinHop(
+    boarded: List<Pair<(Long) -> LocationPoint, Float>>,
+    alighted: List<Pair<(Long) -> LocationPoint, Float>>,
+    seconds: Int,
+  ): RailRoute? {
+    val arrived = at(9) + seconds * 1000L
+    val wait = (55..59).flatMap { m -> boarded.map { (p, acc) -> p(at(8, m)).copy(accuracyM = acc) } }
+    val left = boarded.map { (p, acc) -> p(at(9)).copy(accuracyM = acc) }
+    val out = (0..3).flatMap { i -> alighted.map { (p, acc) -> p(arrived + i * MINUTE).copy(accuracyM = acc) } }
+    val path = wait + left + out
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    return RailGuess.guess(move, at(9), arrived, MoveMode.VEHICLE, network)
+  }
+
+  @Test
+  fun `着いた時刻に新加美と加美の上の点が重なれば、精度の値によらず付けない`() {
+    // おおさか東線の新加美と関西線の加美は 134m 離れている。久宝寺はどちらの路線も同じ所
+    val from = on(station("久宝寺", "おおさか東線"))
+    val shinkami = on(station("新加美", "おおさか東線"))
+    val kami = on(station("加美", "関西線"))
+    assertNull(twinHop(listOf(from to 10f), listOf(shinkami to 10f, kami to 20f), seconds = 150))
+    assertNull(twinHop(listOf(from to 10f), listOf(shinkami to 20f, kami to 10f), seconds = 150))
+  }
+
+  @Test
+  fun `福島と大阪で大阪環状線と阪神本線の駅の上の点が重なれば、精度の値によらず付けない`() {
+    val kanjo = on(station("福島", "大阪環状線")) to on(station("大阪", "大阪環状線"))
+    val hanshin = on(station("福島", "阪神本線")) to on(station("大阪梅田", "阪神本線"))
+    assertNull(twinHop(listOf(kanjo.first to 10f, hanshin.first to 20f), listOf(kanjo.second to 10f, hanshin.second to 20f), seconds = 120))
+    assertNull(twinHop(listOf(kanjo.first to 20f, hanshin.first to 10f), listOf(kanjo.second to 20f, hanshin.second to 10f), seconds = 120))
+  }
+
+  @Test
+  fun `霞ヶ関で丸ノ内線の駅のそばの点が重なれば、精度の値によらず付けない`() {
+    // 日比谷線の霞ヶ関の上の点と、丸ノ内線の霞ヶ関から 2.7m の点。降りた点は日比谷線の銀座から 30m、丸ノ内線の銀座から 160m ほど
+    val hibiya = station("霞ヶ関", "日比谷線")
+    val marunouchi = station("霞ヶ関", "丸ノ内線")
+    val nearMarunouchi = shifted(marunouchi, hibiya, 2.7)
+    val alighted = shifted(station("銀座", "日比谷線"), station("銀座", "丸ノ内線"), -30.0)
+    assertNull(twinHop(listOf(on(hibiya) to 10f, nearMarunouchi to 20f), listOf(alighted to 10f), seconds = 90))
+    assertNull(twinHop(listOf(on(hibiya) to 20f, nearMarunouchi to 10f), listOf(alighted to 10f), seconds = 90))
+  }
+
   @Test
   fun `山手線のように JR の線名の境目をまたぐ乗車には付けない`() {
     // 新橋から秋葉原は、N02 では東海道線と東北線に分かれていて、山手線の駅がない
