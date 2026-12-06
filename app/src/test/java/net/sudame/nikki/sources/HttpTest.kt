@@ -34,7 +34,8 @@ class HttpTest {
   @Test
   fun `外への接続は openHttp だけが開く`() {
     // 既定の User-Agent は端末の版と機種名を含む。ほかの場所で URL から接続を開くと、それが送られてしまう
-    // openConnection のほか、openStream や Kotlin の URL.readText も使えないよう、java.net.URL を使うソースを探す
+    // openConnection のほか、openStream や Kotlin の URL.readText も使えないよう、URL を作ったり使ったりするソースを探す
+    // import java.net.* で読み込んだ URL(…) や、URI の toURL() も拾う
     val roots = listOf(File("src/main/java"), File("../core/src/main/kotlin"))
     val sources = roots.flatMap { root -> root.walk().filter { it.isFile && it.extension == "kt" }.toList() }
     check(sources.any { it.name == "Http.kt" } && sources.any { it.name == "Weather.kt" }) { "ソースが見つからない" }
@@ -42,7 +43,7 @@ class HttpTest {
       sources
         .filter { file ->
           val text = file.readText()
-          URL_USE.containsMatchIn(text) || "openConnection(" in text || "openStream(" in text
+          URL_USE.containsMatchIn(text) || URL_CALL.containsMatchIn(text) || listOf("openConnection(", "openStream(", "toURL(").any { it in text }
         }.map { it.name }
     assertEquals(listOf("Http.kt"), opening)
   }
@@ -50,5 +51,8 @@ class HttpTest {
   private companion object {
     /** java.net.URL を使うところ。URLEncoder などは含めない。 */
     val URL_USE = Regex("""java\.net\.URL(?![A-Za-z])""")
+
+    /** URL を作る呼び出し。HttpURLConnection などの名前の一部は含めない。 */
+    val URL_CALL = Regex("""(?<![A-Za-z0-9_])URL\s*\(""")
   }
 }

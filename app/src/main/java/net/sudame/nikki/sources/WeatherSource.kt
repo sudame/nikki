@@ -1,6 +1,7 @@
 package net.sudame.nikki.sources
 
 import net.sudame.nikki.core.SpotWeather
+import net.sudame.nikki.core.WeatherApi
 import net.sudame.nikki.core.WeatherSpot
 import net.sudame.nikki.core.Weathers
 import net.sudame.nikki.data.Repository
@@ -37,7 +38,7 @@ class WeatherSource(
     memory.entries.removeAll { nowMs - it.value.atMs >= REMEMBER_MS }
     for (spot in spots) {
       if (spot.key in found) continue
-      memory[memoryKey(date, spot)]?.let { found[spot.key] = it.weather }
+      memory[memoryKey(date, api, spot)]?.let { found[spot.key] = it.weather }
     }
     val missing = spots.filter { it.key !in found }
     if (missing.isEmpty()) return found
@@ -46,7 +47,7 @@ class WeatherSource(
       if (Weathers.storable(date, today, zone, weather, api)) {
         repository.saveWeather(date, weather)
       } else {
-        memory[memoryKey(date, weather.spot)] = Remembered(nowMs, weather)
+        memory[memoryKey(date, api, weather.spot)] = Remembered(nowMs, weather)
       }
       // 1 日の値も時刻の値もなければ、出すものがない
       if (weather.day != null || weather.hours.isNotEmpty()) found[weather.spot.key] = weather
@@ -54,10 +55,12 @@ class WeatherSource(
     return found
   }
 
+  /** 覚えの鍵。日付が変わって問い先の API が移ったら、前の API の値を使わないよう、API も入れる。 */
   private fun memoryKey(
     date: LocalDate,
+    api: WeatherApi,
     spot: WeatherSpot,
-  ) = "$date|${spot.key}"
+  ) = "$date|$api|${spot.key}"
 
   companion object {
     /** 保存しない天気を覚えておく時間。開き直すたびに問い合わせないためで、きょうの天気の移り変わりは追える長さにする。 */

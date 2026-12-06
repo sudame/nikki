@@ -12,7 +12,7 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 
 外への問い合わせ（Open-Meteo・Places API・Jev）は、どれも `openHttp`（`sources/Http.kt`）で接続を開く。
 User-Agent を固定の `nikki` にするためで、既定の User-Agent は Android の版と機種名を含む。
-`HttpTest` が、ほかのソース（`:app` と `:core`）で `java.net.URL`・`openConnection`・`openStream` を使っていないことを確かめる。
+`HttpTest` が、ほかのソース（`:app` と `:core`）で `java.net.URL`・`URL(…)`・`toURL()`・`openConnection`・`openStream` を使っていないことを確かめる。
 
 ## よく使うコマンド
 
@@ -241,7 +241,7 @@ Google カレンダーの祝日のカレンダー（所有者が `…#holiday@gr
 Open-Meteo の無料の API は非商用に限る。nikki は配布しない個人用なので、この条件に収まる。データは CC BY 4.0 で、保存も認められている。
 保存するのは、過去の天気の API から取った、1 日分（4 時から翌 4 時までの時刻。夏時間の変わる日は 23 か 25）がそろった天気だけ（`Weathers.storable`、表は `weather_day` と `weather_hour`）。保存した日は二度と問わない。
 7 日前より最近の日は予報の API の値で、あとで過去の天気の API の再解析の値と食い違うので、過ぎた日でも保存しない。`WeatherSource` がアプリを開いている間に 30 分だけ覚え、8 日前になってから過去の天気の API で引き直して保存する。
-前の版では 2〜7 日前の予報の値も保存していた。どれが予報の値か見分けられないので、`Db` の版 12 で保存した天気をすべて消した。
+前の版では 2〜7 日前の予報の値も保存していた。どれが予報の値か見分けられないので、`Db` の版 11 で保存した天気をすべて消した。
 帰属は、天気を出す見出しの下に「天気 Open-Meteo.com」（押すと Open-Meteo のページ）と出し、設定の画面（`PlacesScreen` の `DataSources`）にライセンスと加工したことを書く。
 
 祝日（`Holidays`）は祝日法の施行日からの移り変わりも含めてコードにしてある。新しい祝日や一度きりの休日が決まったら、`Holidays` と `HolidaysTest` に足す。春分と秋分は近似式なので、2100 年以降は出さない。

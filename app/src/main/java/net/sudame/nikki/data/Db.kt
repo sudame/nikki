@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class Db(
   context: Context,
   name: String? = "nikki.db",
-) : SQLiteOpenHelper(context, name, null, 12) {
+) : SQLiteOpenHelper(context, name, null, 11) {
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -213,8 +213,8 @@ class Db(
     if (oldVersion < 9) createWeather(db)
     // 版 10：Sleep API が知らせた眠りを残す
     if (oldVersion < 10) createSleepSegment(db)
-    // 版 12：保存する天気を過去の天気の API の値に限った。前の版で保存した天気には予報の API の値が混じり、どれかを見分けられないので、すべて消して引き直す
-    if (oldVersion < 12) {
+    // 版 11：保存する天気を過去の天気の API の値に限った。前の版で保存した天気には予報の API の値が混じり、どれかを見分けられないので、すべて消して引き直す
+    if (oldVersion < 11) {
       createWeather(db)
       db.execSQL("DELETE FROM weather_hour")
       db.execSQL("DELETE FROM weather_day")

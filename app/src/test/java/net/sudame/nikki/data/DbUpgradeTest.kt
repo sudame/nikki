@@ -138,15 +138,15 @@ class DbUpgradeTest {
   }
 
   @Test
-  fun `天気の表がない版 11 の DB を上げても落ちず、天気を保存できる`() {
+  fun `天気の表がない版 10 の DB を上げても落ちず、天気を保存できる`() {
     // 版の番号がぶつかって移行が飛んだ DB でも、天気を消す前に表を作る
-    val name = "upgrade11-no-weather.db"
+    val name = "upgrade10-no-weather.db"
     context.deleteDatabase(name)
     Db(context, name).writableDatabase.close()
     SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
       db.execSQL("DROP TABLE weather_day")
       db.execSQL("DROP TABLE weather_hour")
-      db.version = 11
+      db.version = 10
     }
 
     assertWeatherWorks(Repository(Db(context, name)))

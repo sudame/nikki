@@ -137,6 +137,19 @@ class WeatherSourceTest {
   }
 
   @Test
+  fun `日付が変わって問い先が過去の天気の API に移ったら、覚えた予報の値を使わずに問い直して保存する`() {
+    val date = today.minusDays(7)
+    val lookup = FakeLookup { spots -> spots.map { full(it, date) } }
+    // 同じ WeatherSource で、覚えた分が切れないうちに日付が変わる
+    val source = WeatherSource(repository, lookup) { 0L }
+
+    source.forDay(date, today, zone, listOf(home))
+    source.forDay(date, today.plusDays(1), zone, listOf(home))
+    assertEquals(listOf(WeatherApi.FORECAST, WeatherApi.ARCHIVE), lookup.calls.map { it.second })
+    assertEquals(1, repository.weather(date, listOf(home)).size)
+  }
+
+  @Test
   fun `欠けた天気は保存しない`() {
     val date = today.minusDays(30)
     val lookup = FakeLookup { spots -> spots.map { full(it, date).copy(day = null) } }
