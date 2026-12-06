@@ -1,13 +1,16 @@
 package net.sudame.nikki.core
 
-/** 位置を取る間隔。動いている間は細かく、止まっている間は粗く取って電池を抑える。 */
+/**
+ * 位置を取る間隔。動いている間は細かく、止まっている間は粗く取って電池を抑える。
+ * 止まっている間も点を取り続けるのは、滞在がいつまで続いたかを残すためである。
+ */
 enum class TrackingMode(
   val intervalMs: Long,
   val minDistanceM: Float,
   val highAccuracy: Boolean,
 ) {
   MOVING(intervalMs = 60_000L, minDistanceM = 15f, highAccuracy = true),
-  RESTING(intervalMs = 10 * 60_000L, minDistanceM = 50f, highAccuracy = false),
+  RESTING(intervalMs = 10 * 60_000L, minDistanceM = 0f, highAccuracy = false),
 }
 
 object Tracking {

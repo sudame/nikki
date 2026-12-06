@@ -14,12 +14,20 @@ description = "core の網羅率が下限を割っていないか確かめる"
 run = "./gradlew :core:koverVerify :core:koverLog"
 
 [tasks.lint]
-description = "Android lint、Kotlin の書式、GitHub Actions のワークフローを検査する"
-run = [
-  "./gradlew :app:lintDebug",
-  "ktlint",
-  "jactionlint",
-]
+description = "Android lint、Kotlin の書式、GitHub Actions のワークフローをまとめて検査する"
+depends = ["lint:android", "lint:ktlint", "lint:actions"]
+
+[tasks."lint:android"]
+description = "Android lint。警告もエラーとして扱う"
+run = "./gradlew :app:lintDebug"
+
+[tasks."lint:ktlint"]
+description = "Kotlin の書式を検査する。直すときは mise run format"
+run = "ktlint"
+
+[tasks."lint:actions"]
+description = "GitHub Actions のワークフローを検査する"
+run = "jactionlint"
 
 [tasks.format]
 description = "Kotlin の書式を直す"

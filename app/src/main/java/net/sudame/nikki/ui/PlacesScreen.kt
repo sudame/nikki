@@ -1,0 +1,105 @@
+package net.sudame.nikki.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import net.sudame.nikki.core.KnownPlace
+
+/** 名前を付けた場所の一覧。押すと名前を変えたり消したりできる。 */
+@Composable
+fun PlacesScreen(
+  places: List<KnownPlace>,
+  onRename: (KnownPlace, String) -> Unit,
+  onDelete: (KnownPlace) -> Unit,
+) {
+  var editing by remember { mutableStateOf<KnownPlace?>(null) }
+  LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    item {
+      Text(
+        "タイムラインの滞在を押すと、その場所に名前を付けられます。名前は、中心から 150m 以内の滞在に使います。",
+        fontSize = 13.sp,
+        color = Palette.sub,
+        modifier = Modifier.padding(bottom = 8.dp),
+      )
+    }
+    if (places.isEmpty()) {
+      item { Card { Text("まだ名前を付けた場所はありません。", fontSize = 14.sp, color = Palette.sub) } }
+    }
+    items(places, key = { it.id }) { place ->
+      Card(Modifier.clip(RoundedCornerShape(16.dp)).clickable { editing = place }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Column(Modifier.weight(1f)) {
+            Text(place.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
+            Text("%.4f, %.4f".format(java.util.Locale.US, place.latitude, place.longitude), fontSize = 11.sp, color = Palette.faint)
+          }
+          Text("›", fontSize = 20.sp, color = Palette.faint)
+        }
+      }
+    }
+  }
+  editing?.let { place -> PlaceDialog(place, onDismiss = { editing = null }, onRename = { onRename(place, it) }, onDelete = { onDelete(place) }) }
+}
+
+@Composable
+private fun PlaceDialog(
+  place: KnownPlace,
+  onDismiss: () -> Unit,
+  onRename: (String) -> Unit,
+  onDelete: () -> Unit,
+) {
+  var name by remember { mutableStateOf(place.name) }
+  var confirmDelete by remember { mutableStateOf(false) }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(if (confirmDelete) "「${place.name}」を消しますか？" else "場所の名前") },
+    text = {
+      if (confirmDelete) {
+        Text("記録は消えません。この辺りの滞在には、また自動で地名が付きます。")
+      } else {
+        OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
+      }
+    },
+    confirmButton = {
+      if (confirmDelete) {
+        TextButton(onClick = {
+          onDelete()
+          onDismiss()
+        }) { Text("消す", color = Palette.accent) }
+      } else {
+        TextButton(onClick = {
+          onRename(name)
+          onDismiss()
+        }) { Text("保存") }
+      }
+    },
+    dismissButton = {
+      if (confirmDelete) {
+        TextButton(onClick = { confirmDelete = false }) { Text("やめる") }
+      } else {
+        TextButton(onClick = { confirmDelete = true }) { Text("消す…", color = Palette.sub) }
+      }
+    },
+  )
+}

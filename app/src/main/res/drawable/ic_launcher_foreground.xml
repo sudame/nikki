@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 点を曲がった線でつないだ、1 日の道のり。安全域（中央 66dp）に収める -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M36,70 C36,56 72,60 72,46 C72,38 54,36 54,38"
+        android:strokeWidth="4"
+        android:strokeColor="#2F5D62"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#2F5D62"
+        android:pathData="M36,70m-7,0a7,7 0,1 1,14 0a7,7 0,1 1,-14 0" />
+    <path
+        android:fillColor="#2F5D62"
+        android:pathData="M72,46m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <path
+        android:fillColor="#D9822B"
+        android:pathData="M54,38m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+</vector>
