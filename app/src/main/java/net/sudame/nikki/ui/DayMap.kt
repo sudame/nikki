@@ -40,7 +40,8 @@ import net.sudame.nikki.core.StayEntry
 @Composable
 fun DayMap(timeline: DayTimeline?) {
   val shape = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp))
-  if (!BuildConfig.HAS_MAPS_KEY) {
+  val standIn = LocalMapStandIn.current
+  if (standIn == null && !BuildConfig.HAS_MAPS_KEY) {
     Card {
       Text("地図を出すには、GOOGLE_MAPS_API_KEY か local.properties の maps.apiKey に API キーを入れてビルドし直してください。", fontSize = 13.sp, color = Palette.sub)
     }
@@ -52,6 +53,10 @@ fun DayMap(timeline: DayTimeline?) {
     stays.map { LatLng(it.segment.latitude, it.segment.longitude) } +
       moves.flatMap { move -> move.segment.path.map { LatLng(it.latitude, it.longitude) } }
   if (all.isEmpty()) return
+  if (standIn != null) {
+    standIn(shape)
+    return
+  }
 
   val camera = rememberCameraPositionState()
   var loaded by remember { mutableStateOf(false) }
