@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class Db(
   context: Context,
   name: String? = "nikki.db",
-) : SQLiteOpenHelper(context, name, null, 6) {
+) : SQLiteOpenHelper(context, name, null, 7) {
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -133,8 +133,8 @@ class Db(
       db.execSQL("ALTER TABLE place ADD COLUMN place_id TEXT")
       db.execSQL("UPDATE place SET radius = 30 WHERE radius = 150")
     }
-    // 版 6：自動で当てる施設の選び方を変えた（近くの駅を優先する）。覚えた対応を消し、次に開いたときに選び直す
-    if (oldVersion < 6) {
+    // 版 6・7：自動で当てる施設の選び方を変えた（近くの鉄道の駅を別に探して優先する）。覚えた対応を消し、次に開いたときに選び直す
+    if (oldVersion < 7) {
       db.execSQL("DELETE FROM place_ref")
     }
   }

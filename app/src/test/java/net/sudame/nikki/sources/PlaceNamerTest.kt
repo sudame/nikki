@@ -88,6 +88,15 @@ class PlaceNamerTest {
   }
 
   @Test
+  fun `見つかった値を変え、null になれば見つからなかったとする`() {
+    assertEquals(Lookup.Found(2), Lookup.Found(1).map { it + 1 })
+    assertEquals(Lookup.None, Lookup.Found(1).map { null })
+    assertEquals(Lookup.Failed, (Lookup.Failed as Lookup<Int>).map { it + 1 })
+    assertEquals(Lookup.Denied, (Lookup.Denied as Lookup<Int>).map { it + 1 })
+    assertEquals(Lookup.None, (Lookup.None as Lookup<Int>).map { it + 1 })
+  }
+
+  @Test
   fun `応答を番号と本文で振り分ける`() {
     val read: (String) -> String? = { it }
     assertEquals(Lookup.Found("x"), PlacesClient.lookupOf(200, "x", byId = false, read = read))

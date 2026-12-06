@@ -123,7 +123,7 @@ fun EntrySheet(
         )
         val editing = picked != null || placeName.trim() != openedName
         if (current != null && editing) {
-          SeparateChoice(currentName = shownName.orEmpty(), separate = separate) { separate = it }
+          SeparateChoice(currentName = openedName, separate = separate) { separate = it }
         }
         CandidateList(candidates, picked) {
           picked = it.candidate

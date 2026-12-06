@@ -38,8 +38,23 @@ class PlaceCandidatesTest {
 
   @Test
   fun `遠すぎる駅は当てず、近くの施設を当てる`() {
-    val cafe = candidate("見本の喫茶店", 20.0)
+    val cafe = candidate("見本の喫茶店", 20.0).copy(placeId = "cafe")
     assertEquals("見本の喫茶店", PlaceCandidates.best(center.latitude, center.longitude, listOf(cafe, station("見本の駅", 300.0)))?.name)
+  }
+
+  @Test
+  fun `場所 ID のない施設は選ばず、次に近い施設を選ぶ`() {
+    val noId = candidate("場所 ID のない店", 5.0)
+    val withId = candidate("見本の喫茶店", 20.0).copy(placeId = "cafe")
+    assertEquals("見本の喫茶店", PlaceCandidates.best(center.latitude, center.longitude, listOf(noId, withId))?.name)
+  }
+
+  @Test
+  fun `乗り場全般（バス停など）は駅として優先しない`() {
+    val at = point(0, northM = 50.0)
+    val busStop = PlaceCandidate("見本のバス停", at.latitude, at.longitude, placeId = "bus", types = listOf("bus_stop", "transit_station"))
+    val cafe = candidate("見本の喫茶店", 5.0).copy(placeId = "cafe")
+    assertEquals("見本の喫茶店", PlaceCandidates.best(center.latitude, center.longitude, listOf(busStop, cafe))?.name)
   }
 
   @Test

@@ -27,6 +27,15 @@ sealed interface Lookup<out T> {
 
   /** キーが使えない（403）。アプリを開いている間は、Places API を使わない。 */
   data object Denied : Lookup<Nothing>
+
+  /** 見つかった値を変える。変えた結果が null なら見つからなかったとする。 */
+  fun <R> map(transform: (T) -> R?): Lookup<R> =
+    when (this) {
+      is Found -> transform(value)?.let { Found(it) } ?: None
+      None -> None
+      Failed -> Failed
+      Denied -> Denied
+    }
 }
 
 /** 施設の名前を引くもの。テストでは偽物に差し替える。 */
@@ -68,34 +77,59 @@ class PlacesClient(
   override fun nearestPlaceId(
     latitude: Double,
     longitude: Double,
-  ): Lookup<String> =
-    // 駅を優先して選べるよう、種類つきで広めに受け取り、選ぶのは :core の PlaceCandidates.best に任せる
-    request(
+  ): Lookup<String> {
+    // 大きな駅の構内には店が多く、近い順の一覧に駅が入らないことがある。駅だけを先に探す
+    val stations = searchStations(latitude, longitude, "places.id,places.location,places.types")
+    if (stations !is Lookup.None) return stations.map { list -> PlaceCandidates.best(latitude, longitude, list)?.placeId }
+    // 近くに駅がなければ、いちばん近い施設を選ぶ。選ぶのは :core の PlaceCandidates.best に任せる
+    return request(
       "$BASE/places:searchNearby",
       "places.id,places.location,places.types",
-      nearbyBody(latitude, longitude, NEAREST_COUNT, PlaceCandidates.STATION_RADIUS_M),
+      nearbyBody(latitude, longitude, NEAREST_COUNT, PlaceCandidates.NEAREST_RADIUS_M),
     ).parse { json -> candidatesOf(json, requireName = false)?.let { PlaceCandidates.best(latitude, longitude, it)?.placeId } }
+  }
 
   override fun candidates(
     latitude: Double,
     longitude: Double,
+  ): Lookup<List<PlaceCandidate>> {
+    val fields = "places.id,places.displayName,places.location,places.types,places.primaryTypeDisplayName"
+    val nearby =
+      request("$BASE/places:searchNearby", fields, nearbyBody(latitude, longitude, CANDIDATE_COUNT, CANDIDATE_RADIUS_M))
+        .parse { json -> candidatesOf(json)?.takeIf { it.isNotEmpty() } }
+    // 駅は近い順の一覧から漏れやすいので、別に探して足す。駅の問い合わせが失敗しても、近くの一覧は出す
+    val stations = (searchStations(latitude, longitude, fields) as? Lookup.Found)?.value.orEmpty()
+    return when (nearby) {
+      is Lookup.Found -> Lookup.Found(stations + nearby.value)
+      Lookup.None -> if (stations.isEmpty()) Lookup.None else Lookup.Found(stations)
+      else -> nearby
+    }
+  }
+
+  /** [PlaceCandidates.STATION_RADIUS_M] 以内の鉄道の駅。近くになければ None。 */
+  private fun searchStations(
+    latitude: Double,
+    longitude: Double,
+    fields: String,
   ): Lookup<List<PlaceCandidate>> =
     request(
       "$BASE/places:searchNearby",
-      "places.id,places.displayName,places.location,places.types,places.primaryTypeDisplayName",
-      nearbyBody(latitude, longitude, CANDIDATE_COUNT, CANDIDATE_RADIUS_M),
-    ).parse { json -> candidatesOf(json)?.takeIf { it.isNotEmpty() } }
+      fields,
+      nearbyBody(latitude, longitude, STATION_COUNT, PlaceCandidates.STATION_RADIUS_M, PlaceCandidate.STATION_TYPES),
+    ).parse { json -> candidatesOf(json, requireName = false)?.filter { it.placeId != null }?.takeIf { it.isNotEmpty() } }
 
   private fun nearbyBody(
     latitude: Double,
     longitude: Double,
     count: Int,
     radiusM: Double,
+    includedTypes: List<String> = emptyList(),
   ): String =
     JSONObject()
       .put("maxResultCount", count)
       .put("rankPreference", "DISTANCE")
       .put("languageCode", "ja")
+      .apply { if (includedTypes.isNotEmpty()) put("includedTypes", JSONArray(includedTypes)) }
       .put(
         "locationRestriction",
         JSONObject().put(
@@ -164,8 +198,11 @@ class PlacesClient(
     private const val BASE = "https://places.googleapis.com/v1"
     private const val TIMEOUT_MS = 10_000
 
-    /** 自動で当てる施設を選ぶときに受け取る数。Nearby Search で一度に受け取れる上限。 */
-    private const val NEAREST_COUNT = 20
+    /** 駅がないときに、いちばん近い施設を選ぶために受け取る数。場所 ID のない施設を飛ばせるよう、少し多めに受け取る。 */
+    private const val NEAREST_COUNT = 5
+
+    /** 駅だけを探すときに受け取る数。いちばん近い駅がほしいだけなので少なくてよい。 */
+    private const val STATION_COUNT = 3
 
     /** 名前を選ぶ候補は、滞在の判定の半径より少し広く探す。滞在の中心が実際の場所からずれていても、候補に入るようにする。 */
     private const val CANDIDATE_RADIUS_M = 150.0

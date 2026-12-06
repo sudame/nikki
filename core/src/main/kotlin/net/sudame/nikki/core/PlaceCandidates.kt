@@ -14,8 +14,9 @@ data class PlaceCandidate(
 ) {
   val isStation: Boolean get() = types.any { it in STATION_TYPES }
 
-  private companion object {
-    val STATION_TYPES = setOf("train_station", "subway_station", "light_rail_station", "transit_station")
+  companion object {
+    /** 鉄道の駅の種類。乗り場全般（transit_station）はバス停も含みうるので入れない。 */
+    val STATION_TYPES = listOf("train_station", "subway_station", "light_rail_station")
   }
 }
 
@@ -56,7 +57,8 @@ object PlaceCandidates {
     longitude: Double,
     candidates: List<PlaceCandidate>,
   ): PlaceCandidate? {
-    val measured = candidates.map { it to Geo.distanceM(latitude, longitude, it.latitude, it.longitude) }
+    // 場所 ID のない施設は覚えられないので選ばない
+    val measured = candidates.filter { it.placeId != null }.map { it to Geo.distanceM(latitude, longitude, it.latitude, it.longitude) }
     val station = measured.filter { (c, d) -> c.isStation && d <= STATION_RADIUS_M }.minByOrNull { it.second }
     return (station ?: measured.filter { (_, d) -> d <= NEAREST_RADIUS_M }.minByOrNull { it.second })?.first
   }

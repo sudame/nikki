@@ -67,7 +67,7 @@ Activity Recognition が止まったと知らせたら 10 分おき、動き出�
 本人が名前を付けた場所（`place` の表）に当たらない滞在には、`PlaceNamer` が次の順で名前を付ける。
 
 1. 取り込んだ Google の滞在（`imported_visit` の表）の場所 ID から、Places API の Place Details で施設の名前を引く。滞在との対応は `:core` の `ImportedVisits` が決める
-2. Places API の Nearby Search で近くの施設を種類つきで受け取り、150m 以内に駅があれば駅を、なければ 60m 以内のいちばん近い施設を選んで、その名前を引く（`PlaceCandidates.best`）。駅の中の売店ではなく駅を当てるためである
+2. Places API の Nearby Search で、まず 150m 以内の鉄道の駅だけを探し（`includedTypes`）、あれば駅を、なければ 60m 以内のいちばん近い施設を選んで、その名前を引く（`PlaceCandidates.best`）。駅の中の売店ではなく駅を当てるためである。大きな駅の構内は店が多く、近い順の一覧には駅が入らないことがあるので、駅は別に探す。駅の種類は `train_station`・`subway_station`・`light_rail_station` で、バス停も含みうる `transit_station` は入れない
 3. Geocoder で町名か住所を付ける
 
 **Places API の規約で、端末に無期限に保存してよいのは場所 ID だけである。施設の名前や候補は保存しない。**
