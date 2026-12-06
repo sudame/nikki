@@ -115,4 +115,18 @@ class DbUpgradeTest {
     repository.addSleepSegment(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL))
     assertEquals(listOf(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL)), repository.sleepSegments(0, 10_000))
   }
+
+  @Test
+  fun `眠りの表がすでにある DB を上げても開け、残っていた区間はそのまま読める`() {
+    val name = "upgrade-existing.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("INSERT INTO sleep_segment VALUES (1000, 5000, 'SUCCESSFUL')")
+      db.version = 9
+    }
+
+    val repository = Repository(Db(context, name))
+    assertEquals(listOf(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL)), repository.sleepSegments(0, 10_000))
+  }
 }

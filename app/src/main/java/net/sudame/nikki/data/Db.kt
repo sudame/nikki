@@ -83,11 +83,12 @@ class Db(
   /**
    * Sleep API が知らせた眠りの区間。登録した後の分しか届かないので、届いたものをすべて残す。
    * `status` は `SleepStatus` の名前で、成功以外も残す（使うのは成功だけ）。同じ区間がまた届いたら上書きする。
+   * 版の番号を入れ替えた途中のビルドで、表がすでにある DB を上げても開けるよう、あれば作らない。
    */
   private fun createSleepSegment(db: SQLiteDatabase) {
     db.execSQL(
       """
-      CREATE TABLE sleep_segment (
+      CREATE TABLE IF NOT EXISTS sleep_segment (
         start_ms INTEGER NOT NULL,
         end_ms INTEGER NOT NULL,
         status TEXT NOT NULL,
