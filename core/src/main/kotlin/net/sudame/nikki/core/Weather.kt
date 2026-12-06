@@ -85,18 +85,21 @@ object Weathers {
     }
 
   /**
-   * 端末に保存してよいか。きのうまでは夜中の分がまだ変わりうるので、おととい以前で、1 日分がそろったものだけを保存する。
-   * 保存した日は、もう問い合わせない。
+   * 端末に保存してよいか。保存した日は、もう問い合わせない。
+   * 保存するのは、過去の天気の API（[api]）から取った確定した値で、1 日分がそろったものだけ。
+   * 予報の API の過ぎた日の値は、あとで過去の天気の API の再解析の値と食い違うので、過ぎた日でも保存しない。
    */
   fun storable(
     date: LocalDate,
     today: LocalDate,
     zone: ZoneId,
     weather: SpotWeather,
+    api: WeatherApi,
   ): Boolean {
+    if (api != WeatherApi.ARCHIVE || apiFor(date, today) != WeatherApi.ARCHIVE) return false
     // 4 時から翌 4 時までの時刻の数。夏時間の変わる日は 23 か 25 になる
     val hoursOfDay = (DayClock.endOf(date, zone) - DayClock.startOf(date, zone)) / HOUR_MS
-    return !date.isAfter(today.minusDays(2)) && weather.day != null && weather.hours.size >= hoursOfDay
+    return weather.day != null && weather.hours.size >= hoursOfDay
   }
 
   /**

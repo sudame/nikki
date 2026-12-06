@@ -10,6 +10,10 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 - **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動の区切り（`MoveLegs`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、記録を始めるかどうか（`TrackingStart`）、地名の選び方（`PlaceNames`）、はじめて来た場所の判定（`FirstVisit`）、1 年前の今日の日付と中身の選び方（`YearsAgo`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、就寝と起床の点（`Sleep`）、カレンダーの予定と滞在の対応づけ（`CalendarEvents`）、1 日のまとめ（`DayDigests`）、祝日（`Holidays`）、日の出と日の入り（`SunTimes`）、天気の言葉・座標の丸め・保存の判断（`Weathers`）、画面に出す書き方（`Format`）を置く。
 - **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・カレンダー・Geocoder の読み取り、天気の問い合わせ（`WeatherClient`）、Sleep API の受け取りを受け持ち、判断は `:core` に任せる。
 
+外への問い合わせ（Open-Meteo・Places API・Jev）は、どれも `openHttp`（`sources/Http.kt`）で接続を開く。
+User-Agent を固定の `nikki` にするためで、既定の User-Agent は Android の版と機種名を含む。
+`HttpTest` が、ほかのソース（`:app` と `:core`）で `java.net.URL`・`URL(…)`・`toURL()`・`openConnection`・`openStream` を使っていないことを確かめる。
+
 ## よく使うコマンド
 
 ```bash
@@ -230,13 +234,15 @@ Google カレンダーの祝日のカレンダー（所有者が `…#holiday@gr
 ### 天気・祝日・日の出と日の入り
 
 天気は Open-Meteo から引く（問うのは `WeatherClient`、保存と覚え方は `WeatherSource`、判断は `:core` の `Weathers`）。
-**外に送るもの**：滞在の中心を `WeatherSpot` で小数 2 桁（約 1km）に丸めた座標、日付、時刻帯。細かい座標・地名・時刻は送らない。
+**外に送るもの**：滞在の中心を `WeatherSpot` で小数 2 桁（約 1km）に丸めた座標、日付、時刻帯。細かい座標・地名・時刻は送らない。User-Agent は固定の `nikki` で、端末の版や機種名は送らない。
 1 日に問う地点は、いた時間の長い順に `Weathers.MAX_SPOTS`（8）まで。複数の地点は 1 回の問い合わせにまとめる。
 7 日前より最近の日は予報の API（`api.open-meteo.com/v1/forecast` の `start_date`）、それより前は過去の天気の API（`archive-api.open-meteo.com/v1/archive`）に問う（`Weathers.apiFor`）。過去の天気の再解析は 5 日ほど遅れて入るためである。
 4 時区切りの日は翌日の夜中にかかるので、翌日の分も頼み、4 時から翌 4 時までの時刻を残す。時刻は `timeformat=unixtime` で受け取る。
 
 Open-Meteo の無料の API は非商用に限る。nikki は配布しない個人用なので、この条件に収まる。データは CC BY 4.0 で、保存も認められている。
-保存するのは、おととい以前で 1 日分（4 時から翌 4 時までの時刻。夏時間の変わる日は 23 か 25）がそろった天気だけ（`Weathers.storable`、表は `weather_day` と `weather_hour`）。保存した日は二度と問わない。きのうときょうの分は値が変わりうるので保存せず、`WeatherSource` がアプリを開いている間に 30 分だけ覚える。
+保存するのは、過去の天気の API から取った、1 日分（4 時から翌 4 時までの時刻。夏時間の変わる日は 23 か 25）がそろった天気だけ（`Weathers.storable`、表は `weather_day` と `weather_hour`）。保存した日は二度と問わない。
+7 日前より最近の日は予報の API の値で、あとで過去の天気の API の再解析の値と食い違うので、過ぎた日でも保存しない。`WeatherSource` がアプリを開いている間に 30 分だけ覚え、8 日前になってから過去の天気の API で引き直して保存する。
+前の版では 2〜7 日前の予報の値も保存していた。どれが予報の値か見分けられないので、`Db` の版 11 で保存した天気をすべて消した。
 帰属は、天気を出す見出しの下に「天気 Open-Meteo.com」（押すと Open-Meteo のページ）と出し、設定の画面（`PlacesScreen` の `DataSources`）にライセンスと加工したことを書く。
 
 祝日（`Holidays`）は祝日法の施行日からの移り変わりも含めてコードにしてある。新しい祝日や一度きりの休日が決まったら、`Holidays` と `HolidaysTest` に足す。春分と秋分は近似式なので、2100 年以降は出さない。

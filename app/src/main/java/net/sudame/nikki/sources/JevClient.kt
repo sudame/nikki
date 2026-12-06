@@ -5,7 +5,6 @@ import net.sudame.nikki.core.AutoPlace
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 
 /** Jev に問うた結果。 */
 sealed interface JudgeAnswer {
@@ -51,7 +50,7 @@ class JevClient(
   override fun ask(body: String): JudgeAnswer {
     val connection =
       try {
-        URL(ENDPOINT).openConnection() as HttpURLConnection
+        openHttp(ENDPOINT)
       } catch (e: IOException) {
         Log.w(TAG, "Jev に問い合わせられなかった", e)
         return JudgeAnswer.Failed
