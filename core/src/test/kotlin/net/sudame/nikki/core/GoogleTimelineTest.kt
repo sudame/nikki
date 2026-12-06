@@ -116,4 +116,24 @@ class GoogleTimelineTest {
       )
     assertEquals(listOf(Triple("自宅", 35.0, 139.0), Triple("職場", 35.1, 139.1)), GoogleTimeline.namedPlaces(places))
   }
+
+  @Test
+  fun `経路の点のない長い乗り物の移動は、記録なしにせず移動のまま残す`() {
+    // 9:00 から 10:30 まで電車で 50km。書き出しに経路の点がなく、両端の点しかない
+    val far = 35.68 + 50_000 / 111_320.0 to 139.76
+    val segments =
+      listOf(
+        TimelineSegment.Visit(at(7), at(9), home.first, home.second, "HOME"),
+        TimelineSegment.Activity(at(9), at(10, 30), home, far, "IN_TRAIN"),
+        TimelineSegment.Visit(at(10, 30), at(12), far.first, far.second, null),
+      )
+    val records = GoogleTimeline.convert(segments)
+    val timeline = Timeline.build(DAY, TOKYO, DayInput(records.points, emptyList(), emptyList(), emptyList(), emptyList(), records.activities))
+
+    val recorded = timeline.traces.filter { it !is DayGap }
+    assertEquals(listOf(DayStay::class, DayMove::class, DayStay::class), recorded.map { it::class })
+    assertEquals(MoveMode.TRAIN, timeline.moves.single().mode)
+    assertEquals(50_000.0, timeline.moves.single().distanceM, 500.0)
+    assertEquals(90 * MINUTE, DayDigests.of(timeline).trainMs)
+  }
 }

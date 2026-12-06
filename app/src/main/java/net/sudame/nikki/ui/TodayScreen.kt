@@ -31,10 +31,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,7 +115,12 @@ data class TodayActions(
   /** 1 年前の今日の行が画面に出た。名前を引き始める。 */
   val onYearsAgoShown: (YearsAgoGlance) -> Unit,
   val setup: SetupActions,
+  /** 添えた一言を押した。その一言だけを書き換えるシートを開く。 */
+  val onNote: (Note) -> Unit = {},
 )
+
+/** 添えた一言を押したときの動き。行の中の深いところで使うので、引数で渡さずにここから取る。 */
+private val LocalOnNote = staticCompositionLocalOf<(Note) -> Unit> { {} }
 
 @Composable
 fun TodayScreen(
@@ -132,71 +139,77 @@ fun TodayScreen(
   // 時間の棒を押したときに飛ぶ先を数えるため、タイムラインより前に並ぶ行の数を持っておく
   val leading = 3 + (if (showSetup) 1 else 0)
 
-  LazyColumn(
-    state = listState,
-    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
-    verticalArrangement = Arrangement.spacedBy(ROW_GAP),
-  ) {
-    item(key = "header") {
-      Column {
-        DayHeader(day, isToday, state.zone, actions.onPrev, actions.onNext)
-        HeaderEvents(day.events, HEADER_EVENTS in day.openEvents, day.date, state.zone) { actions.onToggleEvents(HEADER_EVENTS) }
-      }
-    }
-    item(key = "bars") {
-      HourlyBars(timeline?.hourlySteps.orEmpty()) { hour ->
-        val t = timeline ?: return@HourlyBars
-        val at = t.startMs + hour * 3_600_000L
-        val index = rows.indexOfFirst { it.endMs > at }
-        if (index >= 0) scope.launch { listState.animateScrollToItem(leading + index) }
-      }
-    }
-    item(key = "map") { DayMap(timeline) }
-    if (showSetup) item(key = "setup") { SetupCard(state.setup, actions.setup) }
-
-    if (dayRows != null) {
-      val now = System.currentTimeMillis()
-      itemsIndexed(rows, key = { _, it -> "${it.trace::class.simpleName}-${it.startMs}" }) { index, row ->
-        when (val trace = row.trace) {
-          is DayStay -> {
-            val ongoing = isToday && index == rows.lastIndex && now - row.endMs < NOW_WINDOW_MS
-            StayRow(
-              trace,
-              row,
-              day.names[row.startMs],
-              day.stayWeather[row.startMs],
-              day.events.byStay[row.startMs].orEmpty(),
-              row.startMs in day.openEvents,
-              row.startMs in day.firstVisits,
-              ongoing,
-              day.date,
-              state.zone,
-              onToggleEvents = { actions.onToggleEvents(row.startMs) },
-            ) { actions.onRow(row) }
-          }
-
-          is DayMove -> {
-            MoveRow(trace, row, day.date, state.zone) { actions.onRow(row) }
-          }
-
-          is DayGap -> {
-            GapRow(row, day.date, state.zone) { actions.onRow(row) }
-          }
+  CompositionLocalProvider(LocalOnNote provides actions.onNote) {
+    LazyColumn(
+      state = listState,
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+      verticalArrangement = Arrangement.spacedBy(ROW_GAP),
+    ) {
+      item(key = "header") {
+        Column {
+          DayHeader(day, isToday, state.zone, actions.onPrev, actions.onNext)
+          HeaderEvents(day.events, HEADER_EVENTS in day.openEvents, day.date, state.zone) { actions.onToggleEvents(HEADER_EVENTS) }
         }
       }
-      if (rows.isEmpty()) item(key = "empty") { EmptyDay(isToday) }
-      if (dayRows.looseSleep.isNotEmpty()) item(key = "sleep") { SleepLine(dayRows.looseSleep, day.date, state.zone, Modifier.padding(start = 16.dp)) }
-      if (dayRows.loosePhotos.isNotEmpty() || dayRows.looseNotes.isNotEmpty()) {
-        item(key = "loose") { LooseCard(dayRows.loosePhotos, dayRows.looseNotes) }
+      item(key = "bars") {
+        HourlyBars(timeline?.hourlySteps.orEmpty()) { hour ->
+          val t = timeline ?: return@HourlyBars
+          val at = t.startMs + hour * 3_600_000L
+          val index = rows.indexOfFirst { it.endMs > at }
+          if (index >= 0) scope.launch { listState.animateScrollToItem(leading + index) }
+        }
       }
-    }
-    item(key = "dayNote") { DayNoteCard(day.dayNote, day.dayNoteLoaded, actions.onDayNote) }
-    items(day.yearsAgo, key = { "yearsAgo-${it.date}" }) { glance ->
-      // 名前は、この行が画面に出たときに初めて引く
-      LaunchedEffect(glance) { actions.onYearsAgoShown(glance) }
-      YearsAgoRow(glance, yearsAgoLabels(glance, day.yearsAgoNames, glance in day.yearsAgoNamed), day.yearsAgoNames) {
-        scope.launch { listState.scrollToItem(0) }
-        actions.onDate(glance.date)
+      item(key = "map") { DayMap(timeline) }
+      if (showSetup) item(key = "setup") { SetupCard(state.setup, actions.setup) }
+
+      if (dayRows != null) {
+        val now = System.currentTimeMillis()
+        itemsIndexed(rows, key = { _, it -> "${it.trace::class.simpleName}-${it.startMs}" }) { index, row ->
+          when (val trace = row.trace) {
+            is DayStay -> {
+              val ongoing = isToday && index == rows.lastIndex && now - row.endMs < NOW_WINDOW_MS
+              StayRow(
+                trace,
+                row,
+                day.names[row.startMs],
+                day.stayWeather[row.startMs],
+                day.events.byStay[row.startMs].orEmpty(),
+                row.startMs in day.openEvents,
+                row.startMs in day.firstVisits,
+                ongoing,
+                day.date,
+                state.zone,
+                onToggleEvents = { actions.onToggleEvents(row.startMs) },
+              ) { actions.onRow(row) }
+            }
+
+            is DayMove -> {
+              MoveRow(trace, row, day.date, state.zone) { actions.onRow(row) }
+            }
+
+            is DayGap -> {
+              GapRow(row, day.date, state.zone) { actions.onRow(row) }
+            }
+          }
+        }
+        if (rows.isEmpty()) {
+          // 行のない日も、1 日まるごとの記録なしを押せば一言を書ける
+          val whole = TraceRow(timeline.traces.first(), notes = dayRows.looseNotes)
+          item(key = "empty") { EmptyDay(isToday) { actions.onRow(whole) } }
+        }
+        if (dayRows.looseSleep.isNotEmpty()) item(key = "sleep") { SleepLine(dayRows.looseSleep, day.date, state.zone, Modifier.padding(start = 16.dp)) }
+        if (dayRows.loosePhotos.isNotEmpty() || dayRows.looseNotes.isNotEmpty()) {
+          item(key = "loose") { LooseCard(dayRows.loosePhotos, dayRows.looseNotes) }
+        }
+      }
+      item(key = "dayNote") { DayNoteCard(day.dayNote, day.dayNoteLoaded, actions.onDayNote) }
+      items(day.yearsAgo, key = { "yearsAgo-${it.date}" }) { glance ->
+        // 名前は、この行が画面に出たときに初めて引く
+        LaunchedEffect(glance) { actions.onYearsAgoShown(glance) }
+        YearsAgoRow(glance, yearsAgoLabels(glance, day.yearsAgoNames, glance in day.yearsAgoNamed), day.yearsAgoNames) {
+          scope.launch { listState.scrollToItem(0) }
+          actions.onDate(glance.date)
+        }
       }
     }
   }
@@ -655,8 +668,10 @@ private fun Extras(
   notes: List<Note>,
 ) {
   if (photos.isNotEmpty()) PhotoStrip(photos, Modifier.padding(top = 10.dp))
+  val onNote = LocalOnNote.current
   notes.forEach { note ->
-    Row(Modifier.padding(top = 8.dp)) {
+    // 一言を押すと、その一言だけを書き換えるシートを開く。行のシートは、その行を指す一言しか書き換えない
+    Row(Modifier.padding(top = 8.dp).clickable { onNote(note) }) {
       Box(Modifier.width(3.dp).height(18.dp).background(Palette.accent.copy(alpha = 0.5f)))
       Text(note.text, fontSize = 14.sp, color = Palette.ink, fontStyle = FontStyle.Normal, modifier = Modifier.padding(start = 8.dp))
     }
@@ -751,8 +766,11 @@ internal fun yearsAgoLabels(
   }
 
 @Composable
-private fun EmptyDay(isToday: Boolean) {
-  Card {
+private fun EmptyDay(
+  isToday: Boolean,
+  onClick: () -> Unit,
+) {
+  Card(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)) {
     Text(
       if (isToday) "まだ記録がありません。動き出すと、ここに 1 日が並びます。" else "この日の位置の記録はありません。",
       fontSize = 14.sp,

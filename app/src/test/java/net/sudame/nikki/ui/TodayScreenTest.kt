@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import net.sudame.nikki.core.DayGap
+import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.TraceRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -291,7 +292,8 @@ class TodayScreenTest {
     compose.onAllNodesWithText("記録なし", substring = true).assertCountEquals(1)
     compose.onNodeWithText("電池が切れていた").assertIsDisplayed()
 
-    compose.onNodeWithText("記録なし · 2時間25分").performClick()
+    // 行の真ん中は添えた一言（押すと一言のシート）なので、行の上の端を押す
+    compose.onNodeWithText("記録なし · 2時間25分").performTouchInput { click(Offset(centerX, 4f)) }
     assertEquals(
       FakeDays.gapDay.timeline!!
         .traces
@@ -313,11 +315,62 @@ class TodayScreenTest {
       }
     }
 
-    compose.onNodeWithText("記録なし · 2時間25分").performClick()
+    // 行の真ん中は添えた一言（押すと一言のシート）なので、行の上の端を押す
+    compose.onNodeWithText("記録なし · 2時間25分").performTouchInput { click(Offset(centerX, 4f)) }
 
     compose.onNodeWithText("10:40〜13:05").assertIsDisplayed()
     compose.onAllNodesWithText("この場所の名前").assertCountEquals(0)
     // 行に添えた一言と、シートの一言の欄の 2 か所に出る
     compose.onAllNodesWithText("電池が切れていた").assertCountEquals(2)
+  }
+
+  /** 足どりが記録なしだけの日も、空の日のカードを押せば 1 日まるごとの記録なしのシートを開き、一言を書ける。 */
+  @Test
+  fun emptyDayCardOpensWholeDayGap() {
+    var opened: TraceRow? = null
+    val note = Note(3, FakeDays.at(9), null, "家で寝ていた")
+    val day = DayState(FakeDays.date, timeline = FakeDays.timeline(emptyList(), notes = listOf(note)), dayNoteLoaded = true)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions.copy(onRow = { opened = it })) }
+
+    compose.onNodeWithText("この日の位置の記録はありません。").performClick()
+
+    assertTrue(opened?.trace is DayGap)
+    assertEquals(listOf(note), opened?.notes)
+  }
+
+  /** 添えた一言を押すと、行のシートではなく、その一言だけのシートを開く。行のない日の一言も同じ。 */
+  @Test
+  fun tappingNoteOpensThatNote() {
+    var row: TraceRow? = null
+    var note: Note? = null
+    compose.setScreen {
+      TodayScreen(FakeDays.state(FakeDays.normalDay), noTodayActions.copy(onRow = { row = it }, onNote = { note = it }))
+    }
+
+    compose.onNodeWithText("窓ぎわの席で本を読んだ").performClick()
+
+    assertEquals(FakeDays.cafeNote, note)
+    assertNull(row)
+  }
+
+  /** 行のシートの一言の欄には、その行の始まりを指す一言だけを入れる。ほかの時刻を指す一言は書き換えない。 */
+  @Test
+  fun traceSheetEditsOnlyItsOwnNote() {
+    val other = Note(4, FakeDays.at(5), null, "朝早くの一言")
+    val row = TraceRow(FakeDays.home, notes = listOf(other))
+    val state = FakeDays.state(FakeDays.normalDay)
+    compose.setScreen { TraceSheet(row, null, CandidatesState(), state.day.date, state.zone, onDismiss = {}) { _, _ -> } }
+
+    compose.onNodeWithText("一言").assertIsDisplayed()
+    compose.onAllNodesWithText("朝早くの一言").assertCountEquals(0)
+  }
+
+  /** 一言のシートは、押した一言を欄に入れて開く。 */
+  @Test
+  fun noteSheetShowsThatNote() {
+    compose.setScreen { NoteSheet(FakeDays.cafeNote, FakeDays.date, FakeDays.zone, onDismiss = {}) {} }
+
+    compose.onNodeWithText("9:05の一言").assertIsDisplayed()
+    compose.onNodeWithText("窓ぎわの席で本を読んだ").assertIsDisplayed()
   }
 }

@@ -347,7 +347,7 @@ object FakeDays {
     val hourly = List(24) { h -> mapOf(4 to 1_480L, 6 to 120L, 9 to 300L)[h] ?: 0L }
     DayState(
       date = date,
-      timeline = timeline(listOf(home, walk, office, lost, park, back, night), hourly, notes = listOf(Note(2, at(11), at(13, 20), "電池が切れていた"))),
+      timeline = timeline(listOf(home, walk, office, lost, park, back, night), hourly, notes = listOf(Note(2, at(10, 40), at(13, 20), "電池が切れていた"))),
       names = mapOf(park.startMs to PlaceName(ShownOnly("みどり公園"), fromGoogle = true)),
       dayNoteLoaded = true,
     )

@@ -127,4 +127,18 @@ class TimelineRowsTest {
     assertThrows(IllegalArgumentException::class.java) { timeline(stay(dayStart, at(10)), stay(at(9), dayEnd)) }
     assertThrows(IllegalArgumentException::class.java) { timeline(stay(dayStart, dayStart), stay(dayStart, dayEnd)) }
   }
+
+  @Test
+  fun `行のシートで書き換える一言は、その行の始まりを指す一言だけ`() {
+    // 日の始まりの隠れた記録なしを指す一言は最初の行に添うが、その行を指す一言ではない
+    val home = stay(at(7), at(8))
+    val early = note(1, at(5))
+    val own = note(2, at(7))
+    val rows = TimelineRows.of(timeline(gap(dayStart, at(7)), home, gap(at(8), dayEnd), notes = listOf(early, own)), emptyList()).rows
+    assertEquals(listOf(early, own), rows.single().notes)
+    assertEquals(own, rows.single().ownNote)
+
+    val onlyEarly = TimelineRows.of(timeline(gap(dayStart, at(7)), home, gap(at(8), dayEnd), notes = listOf(early)), emptyList()).rows
+    assertEquals(null, onlyEarly.single().ownNote)
+  }
 }

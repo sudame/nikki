@@ -119,7 +119,8 @@ object Timeline {
   ): DayTimeline {
     val dayStart = DayClock.startOf(date, zone)
     val dayEnd = DayClock.endOf(date, zone)
-    val traces = fill(StayDetector.traces(input.points, rules).mapNotNull { clip(it, dayStart, dayEnd) }, dayStart, dayEnd)
+    val detected = StayDetector.traces(input.points, rules, input.activities).mapNotNull { clip(it, dayStart, dayEnd) }
+    val traces = Traces.joinGaps(fill(detected, dayStart, dayEnd))
 
     val days =
       traces.map { trace ->
@@ -190,18 +191,20 @@ object Timeline {
     return listOfNotNull(head) + traces + listOfNotNull(tail)
   }
 
-  private fun firstPoint(trace: Trace): LocationPoint? =
+  /** 足どりの始まりの点。記録なしなら、記録なしに入る前の最後の点。 */
+  internal fun firstPoint(trace: Trace): LocationPoint? =
     when (trace) {
       is Stay -> trace.points.firstOrNull()
       is Move -> trace.path.firstOrNull()
-      is Gap -> trace.after
+      is Gap -> trace.before
     }
 
-  private fun lastPoint(trace: Trace): LocationPoint? =
+  /** 足どりの終わりの点。記録なしなら、抜けた後の最初の点。 */
+  internal fun lastPoint(trace: Trace): LocationPoint? =
     when (trace) {
       is Stay -> trace.points.lastOrNull()
       is Move -> trace.path.lastOrNull()
-      is Gap -> trace.before
+      is Gap -> trace.after
     }
 
   private fun clip(

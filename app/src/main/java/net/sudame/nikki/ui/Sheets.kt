@@ -45,6 +45,7 @@ import net.sudame.nikki.core.DayGap
 import net.sudame.nikki.core.DayMove
 import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.Format
+import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceChoice
 import net.sudame.nikki.core.PlaceEdit
@@ -57,7 +58,8 @@ import java.time.ZoneId
 
 /**
  * タイムラインの行を押したときのシート。滞在なら場所の名前を、どの行でも一言を書ける。
- * 一言は行に添えた最初の一言を書き換え、なければ行の足どりの始まりを指す時刻にして足す。
+ * 一言は、行の足どりの始まりを指す一言を書き換え、なければその時刻を指す一言を足す。
+ * 行にはほかの時刻を指す一言も添えて見せるが、それはここでは書き換えない（一言を押して開く [NoteSheet] で書き換える）。
  *
  * 滞在では、どこの滞在かが分かるよう小さな地図を出し、近くの店や施設を候補として並べる。
  * 候補を押すと名前の欄に入り、地図にその場所のピンが立つ。
@@ -73,7 +75,7 @@ fun TraceSheet(
   onDismiss: () -> Unit,
   onSave: (place: PlaceEdit?, note: String) -> Unit,
 ) {
-  val note = row.notes.firstOrNull()
+  val note = row.ownNote
   val stay = row.trace as? DayStay
   val shownName = stay?.place?.name?.ifBlank { null } ?: autoName?.text?.forScreen
   // 開いた時点の名前を覚えておき、保存するときはこれと比べる。開いている間に自動の名前が変わっても、本人が触っていなければ保存しない
@@ -148,6 +150,45 @@ fun TraceSheet(
         Button(onClick = { onSave(PlaceEdits.fromSheet(placeName, openedName, picked, separate).takeIf { stay != null }, text) }) {
           Text("保存")
         }
+      }
+    }
+  }
+}
+
+/** 添えた一言 1 つを書き換えるシート。空にして保存すると消す。指す時刻は変えない。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NoteSheet(
+  note: Note,
+  date: LocalDate,
+  zone: ZoneId,
+  onDismiss: () -> Unit,
+  onSave: (String) -> Unit,
+) {
+  var text by rememberSaveable(note.id) { mutableStateOf(note.text) }
+  ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Palette.paper) {
+    Column(
+      Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 20.dp)
+        .padding(bottom = 24.dp)
+        .imePadding(),
+    ) {
+      Text("${Format.clock(note.atMs, date, zone)}の一言", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
+      Spacer(Modifier.height(16.dp))
+      OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        label = { Text("一言") },
+        supportingText = { Text("空にして保存すると消します") },
+        minLines = 2,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      Spacer(Modifier.height(16.dp))
+      Row {
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onDismiss) { Text("やめる") }
+        Button(onClick = { onSave(text) }) { Text("保存") }
       }
     }
   }

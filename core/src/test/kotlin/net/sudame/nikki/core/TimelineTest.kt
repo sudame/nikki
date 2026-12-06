@@ -237,4 +237,25 @@ class TimelineTest {
     assertEquals(listOf("見本線"), move.rail?.lines)
     assertEquals("徒歩 → 電車（見本線） → 徒歩", move.summary)
   }
+
+  @Test
+  fun `日の始まりの記録なしと、点が抜けた記録なしが続けば 1 つにまとめる`() {
+    // その日の最初の点のあと、すぐに 3 時間点が抜けた
+    val points = listOf(point(at(9), northM = -5000.0)) + still(at(12), at(13))
+    val traces = Timeline.build(DAY, TOKYO, input(points = points)).traces
+
+    assertEquals(listOf(DayGap::class, DayStay::class, DayGap::class), traces.map { it::class })
+    assertEquals(at(12), (traces[0] as DayGap).trace.after?.timeMs)
+  }
+
+  @Test
+  fun `記録なしの始まりの点は入る前の点、終わりの点は抜けた後の点`() {
+    val before = point(at(9))
+    val after = point(at(11), northM = 3000.0)
+    val gap = Gap(at(9), at(11), before, after)
+    assertEquals(before, Timeline.firstPoint(gap))
+    assertEquals(after, Timeline.lastPoint(gap))
+    assertEquals(before, Timeline.firstPoint(Move(at(9), at(11), listOf(before, after))))
+    assertEquals(after, Timeline.lastPoint(Stay(at(9), at(11), 0.0, 0.0, listOf(before, after))))
+  }
 }

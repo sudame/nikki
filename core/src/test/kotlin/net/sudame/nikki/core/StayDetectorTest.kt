@@ -187,4 +187,35 @@ class StayDetectorTest {
     assertEquals(at(8), traces.first().startMs)
     assertEquals(at(13), traces.last().endMs)
   }
+
+  @Test
+  fun `動いていたという知らせが空きを覆っていれば、長く空いても移動のままにする`() {
+    val points = still(at(9), at(10)) + still(at(11, 30), at(12), northM = 30_000.0)
+    val riding = listOf(ActivityEvent(at(10), ActivityKind.IN_VEHICLE), ActivityEvent(at(11, 30), ActivityKind.STILL))
+    assertEquals(listOf(Stay::class, Move::class, Stay::class), StayDetector.traces(points, activities = riding).map { it::class })
+
+    // 空きの途中で止まっていた知らせがあれば、どこかに寄っていたかもしれないので記録なし
+    val stopped = riding + ActivityEvent(at(10, 40), ActivityKind.STILL)
+    assertEquals(listOf(Stay::class, Gap::class, Stay::class), StayDetector.traces(points, activities = stopped).map { it::class })
+
+    // 始まりに効いている知らせが止まっていたなら、証拠にならない
+    val still = listOf(ActivityEvent(at(9), ActivityKind.STILL), ActivityEvent(at(11, 20), ActivityKind.WALKING))
+    assertEquals(listOf(Stay::class, Gap::class, Stay::class), StayDetector.traces(points, activities = still).map { it::class })
+
+    // 知らせがなければ、証拠にならない
+    assertEquals(listOf(Stay::class, Gap::class, Stay::class), StayDetector.traces(points).map { it::class })
+  }
+
+  @Test
+  fun `記録なしの間に 1 点だけ取れても、記録なしは 1 つにまとめる`() {
+    val points = still(at(8), at(9)) + point(at(11), northM = 3000.0) + still(at(13), at(14), northM = 6000.0)
+    val traces = StayDetector.traces(points)
+
+    assertEquals(listOf(Stay::class, Gap::class, Stay::class), traces.map { it::class })
+    val gap = traces[1] as Gap
+    assertEquals(at(9), gap.startMs)
+    assertEquals(at(13), gap.endMs)
+    assertEquals(at(9), gap.before?.timeMs)
+    assertEquals(at(13), gap.after?.timeMs)
+  }
 }

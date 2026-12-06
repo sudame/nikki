@@ -62,6 +62,7 @@ data class StayRules(
   val gapMs: Long = 60 * 60_000L,
   /**
    * 空きの両端を直線でこの速さ（秒速メートル）より速く離れていれば、[gapMs] を超えても記録なしにせず移動とする。
+   * 動いていたという知らせが空きを覆っているときも移動とする（[StayDetector.traces]）。
    * 時速 100km を超えて離れるのは飛行機か新幹線で、途中でどこかに寄る暇もないので、乗り物で動き続けていたとみなせる。
    */
   val gapTravelMps: Double = 100 / 3.6,
@@ -73,17 +74,21 @@ object StayDetector {
    * 足どりは最初の点から最後の点までをすき間なく覆い、隣り合う足どりの端はつながっている。
    *
    * 点が長く空いても、前後が同じ場所なら滞在は切れない（その間も同じ場所にいたとみなす）。
-   * 前後で場所が変わっていれば、空きの間は移動にせず記録なしにする（[StayRules.gapMs]）。
-   * 何時間も点が取れなかった間を、平均の速さから乗り物の移動として出さないためである。
+   * 前後で場所が変わっていれば、空きの間は記録なしにする（[StayRules.gapMs]）。何をしていたか分からない空きを、平均の速さから乗り物の移動として出さないためである。
+   * ただし、動いていたという証拠がある空きは移動のままにする。空きの始まりに効いている動きの知らせ（[activities]）が止まっていた（STILL）以外で、
+   * 空きの間に止まっていた知らせがないときである。取り込んだ Google の移動の区間は、始まりに手段の知らせを持つので、経路の点がなくても移動のまま残る。
+   * 動きの知らせは位置の記録が止まっていても届いて残るので、止まっていた知らせがないことは、動き続けていた証拠になる。
+   * 記録なしが続いたら 1 つにまとめる。間に 1 点だけ取れた点は、記録なしの中の手がかりとして捨てる。
    */
   fun traces(
     points: List<LocationPoint>,
     rules: StayRules = StayRules(),
+    activities: List<ActivityEvent> = emptyList(),
   ): List<Trace> {
     val usable = points.filter { it.accuracyM <= rules.maxAccuracyM }.sortedBy { it.timeMs }
     if (usable.isEmpty()) return emptyList()
     val stays = mergeNeighbors(findStays(usable, rules), usable, rules)
-    return withMoves(stays, usable, rules)
+    return Traces.joinGaps(withMoves(stays, usable, rules, activities.sortedBy { it.timeMs }))
   }
 
   private fun findStays(
@@ -196,6 +201,7 @@ object StayDetector {
     stays: List<Stay>,
     points: List<LocationPoint>,
     rules: StayRules,
+    activities: List<ActivityEvent>,
   ): List<Trace> {
     val traces = mutableListOf<Trace>()
     var cursor: LocationPoint? = null
@@ -205,7 +211,7 @@ object StayDetector {
       cursor?.let { before += it }
       while (index < points.size && points[index].timeMs < stay.startMs) before += points[index++]
       before += stay.points.first()
-      traces += between(before, rules)
+      traces += between(before, rules, activities)
       traces += stay
       while (index < points.size && points[index].timeMs <= stay.endMs) index++
       cursor = stay.points.last()
@@ -213,7 +219,7 @@ object StayDetector {
     val after = mutableListOf<LocationPoint>()
     cursor?.let { after += it }
     while (index < points.size) after += points[index++]
-    traces += between(after, rules)
+    traces += between(after, rules, activities)
     return traces
   }
 
@@ -221,6 +227,7 @@ object StayDetector {
   private fun between(
     path: List<LocationPoint>,
     rules: StayRules,
+    activities: List<ActivityEvent>,
   ): List<Trace> {
     if (path.isEmpty()) return emptyList()
     val traces = mutableListOf<Trace>()
@@ -228,7 +235,7 @@ object StayDetector {
     for (i in 1 until path.size) {
       val a = path[i - 1]
       val b = path[i]
-      if (!lost(a, b, rules)) continue
+      if (!lost(a, b, rules, activities)) continue
       traces += moveOf(path.subList(from, i))
       traces += Gap(a.timeMs, b.timeMs, a, b)
       from = i
@@ -239,14 +246,39 @@ object StayDetector {
 
   private fun moveOf(path: List<LocationPoint>): Move = Move(path.first().timeMs, path.last().timeMs, path)
 
-  /** 2 つの点の間で記録が抜けていたか。長く空き、乗り物で動き続けていたとみなせるほど速く離れていなければ、抜けていたとする。 */
+  /**
+   * 2 つの点の間で記録が抜けていたか。長く空き、動いていた証拠もなく、乗り物で動き続けていたとみなせるほど速く離れてもいなければ、抜けていたとする。
+   */
   private fun lost(
     a: LocationPoint,
     b: LocationPoint,
     rules: StayRules,
+    activities: List<ActivityEvent>,
   ): Boolean {
     val ms = b.timeMs - a.timeMs
     if (ms <= rules.gapMs) return false
-    return Geo.distanceM(a, b) / (ms / 1000.0) < rules.gapTravelMps
+    if (Geo.distanceM(a, b) / (ms / 1000.0) >= rules.gapTravelMps) return false
+    return !moving(a.timeMs, b.timeMs, activities)
   }
+
+  /** [fromMs] から [toMs] までずっと動いていたと知らせがあるか。始まりに効いている知らせが動きで、間に止まっていた知らせがない。 */
+  private fun moving(
+    fromMs: Long,
+    toMs: Long,
+    activities: List<ActivityEvent>,
+  ): Boolean {
+    val atStart = activities.lastOrNull { it.timeMs <= fromMs } ?: return false
+    if (atStart.kind == ActivityKind.STILL) return false
+    return activities.none { it.timeMs > fromMs && it.timeMs < toMs && it.kind == ActivityKind.STILL }
+  }
+}
+
+object Traces {
+  /** 続いた記録なしを 1 つにまとめる。前の記録なしの [Gap.before] と、後ろの記録なしの [Gap.after] を残す。 */
+  fun joinGaps(traces: List<Trace>): List<Trace> =
+    traces.fold(mutableListOf()) { joined, trace ->
+      val last = joined.lastOrNull()
+      if (last is Gap && trace is Gap) joined[joined.lastIndex] = Gap(last.startMs, trace.endMs, last.before, trace.after) else joined += trace
+      joined
+    }
 }

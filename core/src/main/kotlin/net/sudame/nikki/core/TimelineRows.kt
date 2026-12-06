@@ -12,6 +12,12 @@ data class TraceRow(
 ) {
   val startMs: Long get() = trace.startMs
   val endMs: Long get() = trace.endMs
+
+  /**
+   * この行の足どりの始まりを指す一言。行のシートで書き換えるのはこれだけにする。
+   * 行には、行にしなかった記録なしを指す一言なども添えるので、最初の一言がこの行の一言とは限らない。
+   */
+  val ownNote: Note? get() = notes.firstOrNull { it.atMs == startMs }
 }
 
 /** 画面に並べる行と、どの行にも添えられなかったできごと。行が 1 つもない日だけ、できごとが残る。 */

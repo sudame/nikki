@@ -50,6 +50,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.sudame.nikki.core.DayStay
+import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.TraceRow
 import net.sudame.nikki.tracking.StoppedNotice
 import net.sudame.nikki.ui.CalendarChoiceCard
@@ -58,6 +59,7 @@ import net.sudame.nikki.ui.DayNoteSheet
 import net.sudame.nikki.ui.ImportCard
 import net.sudame.nikki.ui.MainViewModel
 import net.sudame.nikki.ui.NikkiTheme
+import net.sudame.nikki.ui.NoteSheet
 import net.sudame.nikki.ui.Palette
 import net.sudame.nikki.ui.PlacesScreen
 import net.sudame.nikki.ui.SetupActions
@@ -195,6 +197,7 @@ private fun App(
   var tab by rememberSaveable { mutableIntStateOf(0) }
   LaunchedEffect(setupRequest) { if (setupRequest > 0) tab = SETTINGS_TAB }
   var openRow by remember { mutableStateOf<TraceRow?>(null) }
+  var openNote by remember { mutableStateOf<Note?>(null) }
   var editingDayNote by remember { mutableStateOf(false) }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
 
@@ -212,6 +215,7 @@ private fun App(
               onPrev = { viewModel.selectDate(state.day.date.minusDays(1)) },
               onNext = { viewModel.selectDate(state.day.date.plusDays(1)) },
               onRow = { openRow = it },
+              onNote = { openNote = it },
               onDayNote = { editingDayNote = true },
               onToggleEvents = viewModel::toggleEvents,
               onDate = { viewModel.selectDate(it) },
@@ -248,9 +252,15 @@ private fun App(
     TraceSheet(row, state.day.names[row.startMs], state.candidates, state.day.date, state.zone, onDismiss = { openRow = null }) { edit, note ->
       if (edit != null && stay != null) viewModel.namePlace(stay.trace, stay.place, edit.name, edit.placeId, edit.separate)
       // 新しい一言は、行の足どりの始まりを指す。滞在のシートから書いたら、その滞在の始まりになる
-      val existing = row.notes.firstOrNull()
+      val existing = row.ownNote
       if (existing != null || note.isNotBlank()) viewModel.saveNote(existing?.id, existing?.atMs ?: row.startMs, note)
       openRow = null
+    }
+  }
+  openNote?.let { note ->
+    NoteSheet(note, state.day.date, state.zone, onDismiss = { openNote = null }) {
+      viewModel.saveNote(note.id, note.atMs, it)
+      openNote = null
     }
   }
   if (editingDayNote) {
