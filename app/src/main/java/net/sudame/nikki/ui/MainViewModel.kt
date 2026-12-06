@@ -161,8 +161,14 @@ class MainViewModel(
   /** 滞在の名前を引くのは 1 つずつ。 */
   private val naming = Mutex()
 
-  /** 名前を引いている 1 年前の今日。見ている日と、ふり返りの日の組で持つ。別の日へ移ったら止める。 */
-  private val yearsAgoJobs = ConcurrentHashMap<Pair<LocalDate, YearsAgoGlance>, Job>()
+  /** 名前を引いている 1 年前の今日。見ている日と、ふり返りの組で持つ。別の日へ移ったら止める。 */
+  private val yearsAgoJobs = NamingJobs<Pair<LocalDate, YearsAgoGlance>, Job>()
+
+  /**
+   * 1 年前の滞在に引いた名前。引けなかったこと（null）も 5 分だけ覚える。
+   * 失敗した滞在まで、行を画面に出し入れするたびに Places API や Jev へ問い直さないためである。
+   */
+  private val yearsAgoNameMemo = TimedMemo<StayEntry, PlaceName>(YEARS_AGO_NAME_TTL_MS, System::currentTimeMillis)
 
   /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。 */
   fun refresh() {
@@ -187,10 +193,7 @@ class MainViewModel(
   fun loadDay(date: LocalDate) {
     dayJob?.cancel()
     // 別の日へ移ったら、前の日の 1 年前の名前引きを止める。止めないと、見ている日の名前がその後ろで待たされる
-    if (_state.value.day.date != date) {
-      yearsAgoJobs.values.forEach { it.cancel() }
-      yearsAgoJobs.clear()
-    }
+    if (_state.value.day.date != date) yearsAgoJobs.clear().forEach { it.cancel() }
     _state.update { if (it.day.date == date) it else it.copy(day = DayState(date)) }
     dayJob =
       viewModelScope.launch {
@@ -241,6 +244,7 @@ class MainViewModel(
     synchronized(cacheLock) {
       generation++
       yearsAgoCache.clear()
+      yearsAgoNameMemo.clear()
       if (points) {
         firstVisitCache.clear()
         firstPointMs = null
@@ -319,8 +323,8 @@ class MainViewModel(
     val date = _state.value.day.date
     // 取り込みなどでふり返りが組み直されたら、別の鍵として引き直す
     val key = date to glance
-    if (yearsAgoJobs.containsKey(key) || date != _state.value.day.date) return
-    yearsAgoJobs[key] =
+    if (date != _state.value.day.date) return
+    val job =
       viewModelScope.launch(start = CoroutineStart.LAZY) {
         try {
           val visits =
@@ -328,7 +332,8 @@ class MainViewModel(
               app.repository.importedVisits(DayClock.startOf(glance.date, zone), DayClock.endOf(glance.date, zone))
             }
           for (entry in glance.stays) {
-            val name = withContext(Dispatchers.IO) { autoName(entry, visits) } ?: continue
+            val hit = yearsAgoNameMemo.get(entry)
+            val name = (if (hit != null) hit.value else yearsAgoName(entry, visits)) ?: continue
             _state.update {
               if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNames = it.day.yearsAgoNames + (entry.startMs to name)))
             }
@@ -338,13 +343,20 @@ class MainViewModel(
         } catch (e: Exception) {
           Log.w(TAG, "1 年前の今日の名前を引けなかった", e)
         } finally {
-          // 引き終えたら、名前の引けなかった滞在の「…」を消す。もう一度画面に出たら引き直せるよう、問い合わせ中の印を外す
-          yearsAgoJobs.remove(key, coroutineContext.job)
-          _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNamed = it.day.yearsAgoNamed + glance)) }
+          // 今の仕事が引き終えたときだけ、名前の引けなかった滞在の「…」を消す。
+          // 取り消した古い仕事が、戻ってきた同じ日の新しい画面に印を付けないためである
+          if (yearsAgoJobs.finish(key, coroutineContext.job)) {
+            _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNamed = it.day.yearsAgoNamed + glance)) }
+          }
         }
       }
-    yearsAgoJobs[key]?.start()
+    if (yearsAgoJobs.start(key, job)) job.start() else job.cancel()
   }
+
+  private suspend fun yearsAgoName(
+    entry: StayEntry,
+    visits: List<ImportedVisit>,
+  ): PlaceName? = withContext(Dispatchers.IO) { autoName(entry, visits) }.also { yearsAgoNameMemo.put(entry, it) }
 
   private suspend fun buildDay(date: LocalDate): DayTimeline {
     val start = DayClock.startOf(date, zone)
@@ -597,6 +609,9 @@ class MainViewModel(
 }
 
 private const val TAG = "MainViewModel"
+
+/** 1 年前の滞在に引いた名前を覚える長さ。失敗した滞在を問い直すまでの間でもある。 */
+private const val YEARS_AGO_NAME_TTL_MS = 5 * 60_000L
 
 /** 1 年前の今日の覚えの鍵。写真を読める範囲が変わったら、組み立て直す。 */
 private data class YearsAgoKey(
