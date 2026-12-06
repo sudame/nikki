@@ -202,6 +202,22 @@ class RailGuessTest {
   }
 
   @Test
+  fun `駅を出てから線路を離れた点が前の区切りに入っていても、短い移動には当てない`() {
+    // 短A の前から、線路の 600m 南の道を走って短C の前へ着いた。乗り物の知らせは遅れて 9:02:30 に届き、走り出した直後の点は徒歩の区切りに入った
+    val road = (1..2).map { point(at(9) + it * MINUTE, SHORT_NORTH_M - 600.0, it * 750.0) }
+    val move = shortHop(0.0, 3000.0, seconds = 240).let { m -> m.copy(path = (m.path + road).sortedBy { it.timeMs }) }
+    assertNull(route(move, MoveMode.VEHICLE, at(9, 2) + 30_000L, at(9, 6)))
+  }
+
+  @Test
+  fun `乗っている間に精度の粗い点しかなく、それが線路から離れていれば、短い移動には当てない`() {
+    // 線路の 600m 南の道を走った。点の精度は 120m で、線路との近さには数えない
+    val road = (1..3).map { point(at(9) + it * MINUTE, SHORT_NORTH_M - 600.0, it * 750.0, accuracyM = 120f) }
+    val move = shortHop(0.0, 3000.0, seconds = 240).let { m -> m.copy(path = (m.path + road).sortedBy { it.timeMs }) }
+    assertNull(route(move, MoveMode.VEHICLE, at(9), at(9, 4)))
+  }
+
+  @Test
   fun `並んで走る路線の駅の間の短い移動は、点がなければ当てない`() {
     assertNull(guess(shortHop(0.0, 3000.0, seconds = 300, northM = -49970.0), MoveMode.VEHICLE))
   }
