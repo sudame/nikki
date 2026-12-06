@@ -53,6 +53,7 @@ import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.ui.CalendarScreen
 import net.sudame.nikki.ui.DayNoteSheet
 import net.sudame.nikki.ui.EntrySheet
+import net.sudame.nikki.ui.ImportCard
 import net.sudame.nikki.ui.MainViewModel
 import net.sudame.nikki.ui.NikkiTheme
 import net.sudame.nikki.ui.Palette
@@ -86,9 +87,11 @@ class MainActivity : ComponentActivity() {
       viewModel.refresh()
     }
 
+  private val pickTimeline = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::importTimeline) }
+
   private val requestHealth =
     registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
-      val count = if (granted.containsAll(nikki.steps.permissions)) 0 else blocked.getInt(HEALTH_DENIALS, 0) + 1
+      val count = if (granted.containsAll(nikki.steps.requested())) 0 else blocked.getInt(HEALTH_DENIALS, 0) + 1
       blocked.edit { putInt(HEALTH_DENIALS, count) }
       viewModel.refresh()
     }
@@ -130,7 +133,7 @@ class MainActivity : ComponentActivity() {
       runCatching { startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)) }
       return
     }
-    requestHealth.launch(nikki.steps.permissions)
+    requestHealth.launch(nikki.steps.requested())
   }
 
   private companion object {
@@ -141,7 +144,7 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     val paper = Palette.paper.toArgb()
     enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(paper, paper), navigationBarStyle = SystemBarStyle.light(paper, paper))
-    setContent { NikkiTheme { App(viewModel, setupActions) } }
+    setContent { NikkiTheme { App(viewModel, setupActions) { pickTimeline.launch(arrayOf("*/*")) } } }
   }
 }
 
@@ -149,6 +152,7 @@ class MainActivity : ComponentActivity() {
 private fun App(
   viewModel: MainViewModel,
   setupActions: SetupActions,
+  onPickTimeline: () -> Unit,
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -184,7 +188,12 @@ private fun App(
         }
 
         else -> {
-          PlacesScreen(state.places, viewModel::renamePlace, viewModel::deletePlace) { SetupCard(state.setup, setupActions) }
+          PlacesScreen(state.places, viewModel::renamePlace, viewModel::deletePlace) {
+            Column {
+              SetupCard(state.setup, setupActions)
+              ImportCard(state.importing, onPickTimeline)
+            }
+          }
         }
       }
     }

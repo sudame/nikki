@@ -7,6 +7,7 @@ import net.sudame.nikki.data.Repository
 import net.sudame.nikki.sources.PhotoSource
 import net.sudame.nikki.sources.PlaceNamer
 import net.sudame.nikki.sources.StepSource
+import net.sudame.nikki.sources.TimelineImporter
 import net.sudame.nikki.tracking.Tracker
 
 class NikkiApp : Application() {
@@ -14,6 +15,7 @@ class NikkiApp : Application() {
   val steps by lazy { StepSource(this) }
   val photos by lazy { PhotoSource(this) }
   val placeNamer by lazy { PlaceNamer(this, repository) }
+  val importer by lazy { TimelineImporter(repository) }
 
   override fun onCreate() {
     super.onCreate()

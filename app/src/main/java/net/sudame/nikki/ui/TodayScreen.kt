@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,9 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -328,14 +329,18 @@ private fun Extras(
   }
 }
 
+/**
+ * 横に並べた写真。LazyRow は使わない。
+ * タイムラインの行は縦線を中身の高さに合わせるため中身の高さを先に測るが、LazyRow はその測り方に対応しておらず落ちる。
+ */
 @Composable
 fun PhotoStrip(
   photos: List<Photo>,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
-  LazyRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-    items(photos, key = { it.id }) { photo ->
+  Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    photos.forEach { photo ->
       Thumbnail(
         photo.id,
         Modifier.size(76.dp).clickable {

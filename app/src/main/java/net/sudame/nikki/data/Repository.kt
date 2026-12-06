@@ -2,6 +2,7 @@ package net.sudame.nikki.data
 
 import android.content.ContentValues
 import android.database.Cursor
+import androidx.core.database.sqlite.transaction
 import net.sudame.nikki.core.ActivityEvent
 import net.sudame.nikki.core.ActivityKind
 import net.sudame.nikki.core.KnownPlace
@@ -32,6 +33,51 @@ class Repository(
     query("SELECT time_ms, latitude, longitude, accuracy FROM point WHERE time_ms >= ? AND time_ms < ? ORDER BY time_ms", fromMs, toMs) {
       LocationPoint(it.getLong(0), it.getDouble(1), it.getDouble(2), it.getFloat(3))
     }
+
+  /** nikki 自身が記録したいちばん古い点の時刻。まだ記録がなければ null。 */
+  fun firstRecordedTime(): Long? =
+    query("SELECT MIN(time_ms) FROM point WHERE source = ?", SOURCE_RECORDED) { if (it.isNull(0)) null else it.getLong(0) }.firstOrNull()
+
+  /** 取り込んだ点の数と、いちばん古い点・新しい点の時刻。 */
+  fun importedSummary(): Triple<Int, Long?, Long?> =
+    query("SELECT COUNT(*), MIN(time_ms), MAX(time_ms) FROM point WHERE source = ?", SOURCE_IMPORTED) {
+      Triple(it.getInt(0), if (it.isNull(1)) null else it.getLong(1), if (it.isNull(2)) null else it.getLong(2))
+    }.first()
+
+  /**
+   * 取り込んだ記録を入れ替える。前に取り込んだ分を消してから [block] で書き足し、まとめて確定する。
+   * 途中で失敗したら、前に取り込んだ分がそのまま残る。
+   */
+  fun replaceImported(block: (ImportSink) -> Unit) {
+    db.writableDatabase.transaction {
+      val w = this
+      w.delete("point", "source = ?", arrayOf(SOURCE_IMPORTED.toString()))
+      w.delete("activity", "source = ?", arrayOf(SOURCE_IMPORTED.toString()))
+      val pointStatement = w.compileStatement("INSERT INTO point (time_ms, latitude, longitude, accuracy, source) VALUES (?, ?, ?, ?, $SOURCE_IMPORTED)")
+      val activityStatement = w.compileStatement("INSERT INTO activity (time_ms, kind, source) VALUES (?, ?, $SOURCE_IMPORTED)")
+      block(
+        object : ImportSink {
+          override fun points(points: List<LocationPoint>) {
+            for (p in points) {
+              pointStatement.bindLong(1, p.timeMs)
+              pointStatement.bindDouble(2, p.latitude)
+              pointStatement.bindDouble(3, p.longitude)
+              pointStatement.bindDouble(4, p.accuracyM.toDouble())
+              pointStatement.executeInsert()
+            }
+          }
+
+          override fun activities(events: List<ActivityEvent>) {
+            for (e in events) {
+              activityStatement.bindLong(1, e.timeMs)
+              activityStatement.bindString(2, e.kind.name)
+              activityStatement.executeInsert()
+            }
+          }
+        },
+      )
+    }
+  }
 
   fun lastPoint(): LocationPoint? =
     query("SELECT time_ms, latitude, longitude, accuracy FROM point ORDER BY time_ms DESC LIMIT 1") {
@@ -197,4 +243,11 @@ class Repository(
     db.readableDatabase.rawQuery(sql, args.map { it.toString() }.toTypedArray()).use { cursor ->
       buildList { while (cursor.moveToNext()) add(transform(cursor)) }
     }
+}
+
+/** 取り込んだ記録の書き込み先。[Repository.replaceImported] の中でだけ使う。 */
+interface ImportSink {
+  fun points(points: List<LocationPoint>)
+
+  fun activities(events: List<ActivityEvent>)
 }

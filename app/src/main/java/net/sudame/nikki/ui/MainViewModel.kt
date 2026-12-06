@@ -3,6 +3,7 @@ package net.sudame.nikki.ui
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -19,12 +20,14 @@ import net.sudame.nikki.core.DayClock
 import net.sudame.nikki.core.DayInput
 import net.sudame.nikki.core.DaySummary
 import net.sudame.nikki.core.DayTimeline
+import net.sudame.nikki.core.Format
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.Months
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.Timeline
 import net.sudame.nikki.nikki
+import net.sudame.nikki.sources.ImportResult
 import net.sudame.nikki.tracking.Tracker
 import java.time.Duration
 import java.time.LocalDate
@@ -64,6 +67,13 @@ data class MonthState(
   val notedDays: Set<LocalDate> = emptySet(),
 )
 
+/** タイムラインの取り込みの進み具合。[message] は終わったあとに出す一文。 */
+data class ImportState(
+  val running: Boolean = false,
+  val segments: Int = 0,
+  val message: String? = null,
+)
+
 data class UiState(
   val zone: ZoneId,
   val today: LocalDate,
@@ -71,6 +81,7 @@ data class UiState(
   val month: MonthState,
   val places: List<KnownPlace> = emptyList(),
   val setup: Setup = Setup(),
+  val importing: ImportState = ImportState(),
 )
 
 class MainViewModel(
@@ -215,6 +226,45 @@ class MainViewModel(
 
   fun deletePlace(place: KnownPlace) = write { app.repository.deletePlace(place.id) }
 
+  /** Google マップのタイムラインを書き出したファイルを取り込む。終わったら、見ている日と月を読み直す。 */
+  fun importTimeline(uri: Uri) {
+    if (_state.value.importing.running) return
+    _state.update { it.copy(importing = ImportState(running = true)) }
+    viewModelScope.launch {
+      val message =
+        try {
+          val result =
+            withContext(Dispatchers.IO) {
+              val stream = app.contentResolver.openInputStream(uri) ?: error("ファイルを開けない")
+              stream.use { input ->
+                app.importer.import(input) { count ->
+                  _state.update { it.copy(importing = it.importing.copy(segments = count)) }
+                }
+              }
+            }
+          importMessage(result)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "タイムラインを取り込めなかった", e)
+          "取り込めませんでした。Google マップのタイムラインから書き出した JSON か確かめてください。前に取り込んだ分はそのまま残っています。"
+        }
+      _state.update { it.copy(importing = ImportState(message = message)) }
+      loadDay(_state.value.day.date)
+      loadMonth(_state.value.month.month)
+      loadPlaces()
+    }
+  }
+
+  private fun importMessage(result: ImportResult): String {
+    if (result.fromMs == null || result.toMs == null) return "取り込める記録がありませんでした。"
+    val from = DayClock.dateOf(result.fromMs, zone)
+    val to = DayClock.dateOf(result.toMs, zone)
+    val range = "${from.year}年${Format.date(from)}から${to.year}年${Format.date(to)}まで"
+    val places = if (result.addedPlaces.isEmpty()) "" else "「${result.addedPlaces.joinToString("」「")}」を場所に足しました。"
+    return "${range}の記録を取り込みました。$places"
+  }
+
   private fun write(block: () -> Unit) {
     viewModelScope.launch {
       withContext(Dispatchers.IO) { block() }
@@ -234,7 +284,7 @@ class MainViewModel(
       photos = app.photos.fullAccess(),
       photosPartial = app.photos.granted() && !app.photos.fullAccess(),
       stepsAvailable = app.steps.available(),
-      steps = app.steps.granted(),
+      steps = app.steps.grantedAll(),
     )
   }
 }

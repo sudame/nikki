@@ -1,0 +1,135 @@
+package net.sudame.nikki.core
+
+import java.time.OffsetDateTime
+
+/**
+ * Google マップのタイムラインを書き出した JSON の 1 区間。
+ * JSON の読み取りは :app が行い、ここでは nikki の記録（位置の点と動きの知らせ）への変換だけをする。
+ */
+sealed interface TimelineSegment {
+  /** 滞在。`visit` の区間。 */
+  data class Visit(
+    val startMs: Long,
+    val endMs: Long,
+    val latitude: Double,
+    val longitude: Double,
+    val semanticType: String?,
+  ) : TimelineSegment
+
+  /** 移動。`activity` の区間。手段は `topCandidate.type`（WALKING、IN_TRAIN など）。 */
+  data class Activity(
+    val startMs: Long,
+    val endMs: Long,
+    val start: Pair<Double, Double>,
+    val end: Pair<Double, Double>,
+    val type: String?,
+  ) : TimelineSegment
+
+  /** 経路。`timelinePath` の点の並び。 */
+  data class Path(
+    val points: List<Pair<Long, Pair<Double, Double>>>,
+  ) : TimelineSegment
+}
+
+/** よく行く場所。`userLocationProfile.frequentPlaces` の 1 件。 */
+data class FrequentPlace(
+  val label: String?,
+  val latitude: Double,
+  val longitude: Double,
+)
+
+/** 変換した記録。 */
+data class ImportedRecords(
+  val points: List<LocationPoint>,
+  val activities: List<ActivityEvent>,
+)
+
+object GoogleTimeline {
+  /** 滞在の間に打つ点の間隔。nikki が止まっている間に取る間隔に合わせる。 */
+  private const val VISIT_STEP_MS = 10 * 60_000L
+
+  /** 書き出しには精度が入っていないので、滞在と経路の点にそれらしい精度を付ける。 */
+  private const val VISIT_ACCURACY_M = 20f
+  private const val PATH_ACCURACY_M = 30f
+
+  private val latLng = Regex("""(-?\d+(?:\.\d+)?)°?\s*,\s*(-?\d+(?:\.\d+)?)°?""")
+
+  /** 「35.1234567°, 139.7654321°」を緯度と経度にする。読めなければ null。 */
+  fun parseLatLng(text: String): Pair<Double, Double>? =
+    latLng.find(text)?.let { match ->
+      val (lat, lon) = match.destructured
+      lat.toDouble() to lon.toDouble()
+    }
+
+  /** 「2025-05-17T17:56:58.000+09:00」を Unix 時刻のミリ秒にする。 */
+  fun parseTime(text: String): Long = OffsetDateTime.parse(text).toInstant().toEpochMilli()
+
+  /** 移動の手段を Activity Recognition の種類に読み替える。分からなければ null。 */
+  fun activityKind(type: String?): ActivityKind? =
+    when (type) {
+      "WALKING", "ON_FOOT", "HIKING" -> ActivityKind.WALKING
+
+      "RUNNING" -> ActivityKind.RUNNING
+
+      "CYCLING" -> ActivityKind.ON_BICYCLE
+
+      null, "UNKNOWN_ACTIVITY_TYPE" -> null
+
+      // 電車・地下鉄・バス・車・飛行機・船など、残りはどれも乗り物
+      else -> ActivityKind.IN_VEHICLE
+    }
+
+  /**
+   * 区間を nikki の記録に変える。[beforeMs] より前の分だけを残す。
+   * nikki 自身が記録を始めた時刻を渡し、取り込んだ記録と重ならないようにする。
+   *
+   * 滞在は、nikki が止まっている間に取る記録と同じく、10 分おきの点にする。
+   * そうすると、取り込んだ日も自分で記録した日も、同じ判定（[StayDetector]）で区間に分けられる。
+   */
+  fun convert(
+    segments: List<TimelineSegment>,
+    beforeMs: Long = Long.MAX_VALUE,
+  ): ImportedRecords {
+    val points = mutableListOf<LocationPoint>()
+    val activities = mutableListOf<ActivityEvent>()
+    for (segment in segments) {
+      when (segment) {
+        is TimelineSegment.Visit -> {
+          var t = segment.startMs
+          while (t < segment.endMs) {
+            points += LocationPoint(t, segment.latitude, segment.longitude, VISIT_ACCURACY_M)
+            t += VISIT_STEP_MS
+          }
+          points += LocationPoint(segment.endMs, segment.latitude, segment.longitude, VISIT_ACCURACY_M)
+          activities += ActivityEvent(segment.startMs, ActivityKind.STILL)
+        }
+
+        is TimelineSegment.Activity -> {
+          points += LocationPoint(segment.startMs, segment.start.first, segment.start.second, PATH_ACCURACY_M)
+          points += LocationPoint(segment.endMs, segment.end.first, segment.end.second, PATH_ACCURACY_M)
+          activityKind(segment.type)?.let { activities += ActivityEvent(segment.startMs, it) }
+        }
+
+        is TimelineSegment.Path -> {
+          segment.points.mapTo(points) { (time, at) -> LocationPoint(time, at.first, at.second, PATH_ACCURACY_M) }
+        }
+      }
+    }
+    return ImportedRecords(
+      points = points.filter { it.timeMs < beforeMs }.distinctBy { it.timeMs to (it.latitude to it.longitude) },
+      activities = activities.filter { it.timeMs < beforeMs },
+    )
+  }
+
+  /** よく行く場所のうち、自宅と職場に名前を付ける。ほかの場所は地名に任せる。 */
+  fun namedPlaces(places: List<FrequentPlace>): List<Triple<String, Double, Double>> =
+    places.mapNotNull { place ->
+      val name =
+        when (place.label) {
+          "HOME" -> "自宅"
+          "WORK" -> "職場"
+          else -> return@mapNotNull null
+        }
+      Triple(name, place.latitude, place.longitude)
+    }
+}
