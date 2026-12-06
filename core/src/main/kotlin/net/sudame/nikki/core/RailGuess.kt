@@ -351,15 +351,16 @@ object RailGuess {
     private val rideStart: Long,
     private val rideEnd: Long,
   ) {
-    /** 条件を満たせば、乗る前に最後に取れた点から降りた後に最初に取れた点までの時間を返す。満たさなければ null。 */
-    fun elapsedMs(
+    /** 条件を満たせば、乗る前に最後に取れた点と降りた後に最初に取れた点を返す。満たさなければ null。 */
+    fun span(
       origin: RailStation,
       destination: RailStation,
       track: Track,
-    ): Long? {
+    ): HopSpan? {
       if (origin.line != destination.line || track.lengthM > HOP_DETOUR_RATIO * distance(origin, destination)) return null
       val left = points.lastOrNull { it.timeMs in rideStart - LOOKBACK_MS..rideEnd && fronts(it, origin) } ?: return null
-      val arrived = points.firstOrNull { it.timeMs > left.timeMs && it.timeMs <= rideEnd + LOOKBACK_MS && fronts(it, destination) } ?: return null
+      // 降りた後に最初に取れた点が駅の前でなければ認めない。駅の前の点を探して先へ進むと、降りてから隣の駅の前まで歩いた点を拾う
+      val arrived = points.firstOrNull { it.timeMs > left.timeMs }?.takeIf { it.timeMs <= rideEnd + LOOKBACK_MS && fronts(it, destination) } ?: return null
       val between = all.filter { it.timeMs > left.timeMs && it.timeMs < arrived.timeMs }
       val near = { p: LocationPoint, stations: List<RailStation> ->
         stations.any { Geo.distanceM(p.latitude, p.longitude, it.latitude, it.longitude) <= NEAR_STATION_M }
@@ -371,8 +372,7 @@ object RailGuess {
           if (p.accuracyM <= FIT_ACCURACY_M) distanceToTrack(p, track) <= VEHICLE_MAX_FIT_M else near(p, stops)
       }
       if (!between.all(onRoute)) return null
-      val elapsed = arrived.timeMs - left.timeMs
-      return elapsed.takeIf { track.lengthM / (it / 1000.0) in HOP_MIN_SPEED..HOP_MAX_SPEED }
+      return HopSpan(left, arrived).takeIf { track.lengthM / (it.ms / 1000.0) in HOP_MIN_SPEED..HOP_MAX_SPEED }
     }
 
     /** [p] が [station] の前にあり、[station] の路線の駅のうち [station] がいちばん近いか。 */
@@ -385,6 +385,24 @@ object RailGuess {
         .filter { it.line == station.line }
         .minByOrNull { Geo.distanceM(p.latitude, p.longitude, it.latitude, it.longitude) }
         ?.id == station.id
+  }
+
+  /** 短い乗車として認めた候補の、乗る前に最後に取れた点 [left] と、降りた後に最初に取れた点 [arrived]。 */
+  private class HopSpan(
+    val left: LocationPoint,
+    val arrived: LocationPoint,
+  ) {
+    val ms: Long get() = arrived.timeMs - left.timeMs
+
+    /**
+     * [c] を、この乗車の比べる相手にするか。本物の候補と同じく、乗った駅が [left] の前に、降りた駅が [arrived] の前にあり、
+     * 線路を在来線の上限の速さで走り、乗り換えに最低の時間をかけても、この時間のうちに乗り切れるものだけを相手にする。
+     * 速さの下限や線路との合い方では絞らない
+     */
+    fun rivals(c: Scored): Boolean =
+      Geo.distanceM(left.latitude, left.longitude, c.origin.latitude, c.origin.longitude) <= HOP_STATION_M &&
+        Geo.distanceM(arrived.latitude, arrived.longitude, c.destination.latitude, c.destination.longitude) <= HOP_STATION_M &&
+        c.lengthM / HOP_MAX_SPEED * 1000 + TRANSFER_MIN_MS * c.transfers <= ms
   }
 
   /** 線路を引いて点を当てた候補。[fit] は点と線路の離れ具合の平均で、当てる点がなければ null。 */
@@ -400,18 +418,15 @@ object RailGuess {
     val lengthM: Double,
     /** 乗り換えの回数。 */
     val transfers: Int,
-    /** 線路と比べる点がないが、駅の前から駅の前への短い移動として認めたとき（[Hop]）、その乗車にかかった時間。 */
-    val hopMs: Long? = null,
+    /** 線路と比べる点がないが、駅の前から駅の前への短い移動として認めたとき（[Hop]）、乗る前と降りた後の点。 */
+    val hopSpan: HopSpan? = null,
   ) {
-    val hop: Boolean get() = hopMs != null
+    val hop: Boolean get() = hopSpan != null
 
     fun withoutHop(): Scored = Scored(route, score, fit, jrThrough, origin, destination, lengthM, transfers)
 
     fun withStations(stations: List<List<String>>): Scored =
-      Scored(route.copy(stations = stations), score, fit, jrThrough, origin, destination, lengthM, transfers, hopMs)
-
-    /** 在来線の上限の速さで走り、乗り換えに最低の時間をかけても、[ms] のうちに乗り切れるか。 */
-    fun canRideWithin(ms: Long): Boolean = lengthM / HOP_MAX_SPEED * 1000 + TRANSFER_MIN_MS * transfers <= ms
+      Scored(route.copy(stations = stations), score, fit, jrThrough, origin, destination, lengthM, transfers, hopSpan)
   }
 
   private class Scorer(
@@ -437,9 +452,9 @@ object RailGuess {
       val jrThrough = candidate.legs.zipWithNext().any { (a, b) -> isJrThrough(a.second, b.first) }
       val transfers = candidate.legs.zipWithNext { a, b -> listOf(a.second.name, b.first.name).distinct() }
       val stations = listOf(listOf(o.name)) + transfers + listOf(listOf(d.name))
-      val hopMs = if (fit == null && candidate.legs.size == 1) hop?.elapsedMs(o, d, tracks.single()) else null
+      val hopSpan = if (fit == null && candidate.legs.size == 1) hop?.span(o, d, tracks.single()) else null
       val route = RailRoute(candidate.legs.map { network.lines[it.first.line].name }, stations)
-      return Scored(route, score, fit, jrThrough, o, d, length, candidate.legs.size - 1, hopMs)
+      return Scored(route, score, fit, jrThrough, o, d, length, candidate.legs.size - 1, hopSpan)
     }
 
     /**
@@ -482,11 +497,11 @@ object RailGuess {
     // そのため、点が線路に合う候補があるか、ほかの乗り継ぎ（乗り換え 1 回までで、速さや点で外れるものも含む）があれば、Hop の印を使わない。
     // 印を外すと、順位付けも駅の決め方も、短い移動を認めないときと同じになる
     val fitted = scored.any { it.fit != null && it.fit <= maxFit }
-    // 乗り換えのある乗り継ぎも比べる相手にするが、その時間では乗り切れないものは数えない
-    val hopMs = scored.mapNotNull { it.hopMs }.maxOrNull()
+    // 乗り換えのある乗り継ぎも比べる相手にするが、乗り降りした点の前にない駅を使うものや、その時間では乗り切れないものは数えない
+    val spans = scored.mapNotNull { it.hopSpan }
     val onlyRoute =
-      hopMs != null && scored
-        .filter { it.hop || it.canRideWithin(hopMs) }
+      spans.isNotEmpty() && scored
+        .filter { c -> c.hop || spans.any { it.rivals(c) } }
         .map { it.route.lines }
         .distinct()
         .size == 1

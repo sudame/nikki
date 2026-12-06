@@ -82,6 +82,21 @@ class RailGuessTest {
         val third = line("第三線", listOf(-52850.0 to 100.0, -52850.0 to 3000.0, -54850.0 to 3000.0))
         station("三B", third, -52850.0, 100.0)
         station("三C", third, -54850.0, 3000.0)
+        // 私鉄と、その出発の駅の 190m 横にある別の会社の駅から 1 回乗り換え、同じ所にある到着の駅へ着く 2 つの路線
+        val private = line("私鉄線", straightLine(-75000.0 to 0.0, -75000.0 to 2800.0))
+        station("私A", private, -75000.0, 0.0)
+        station("私C", private, -75000.0, 2800.0)
+        val beside = line("横会社線", straightLine(-74810.0 to 0.0, -74810.0 to 1400.0))
+        station("横A", beside, -74810.0, 0.0)
+        station("横B", beside, -74810.0, 1400.0)
+        val joint = line("合流線", listOf(-74810.0 to 1450.0, -75000.0 to 2800.0))
+        station("合B", joint, -74810.0, 1450.0)
+        station("合C", joint, -75000.0, 2800.0)
+        // 路面電車のように駅が近く、終わりの駅の手前で線路が大きく回り込む路線
+        val tram = line("回線", listOf(-85000.0 to 0.0, -85000.0 to 1800.0, -86000.0 to 1925.0, -85000.0 to 2050.0))
+        station("回始", tram, -85000.0, 0.0)
+        station("回手", tram, -85000.0, 1800.0)
+        station("回終", tram, -85000.0, 2050.0)
         // 降りた駅の 300m 先に隣の駅がある路線
         val single = line("単線", straightLine(-65000.0 to 0.0, -65000.0 to 4000.0))
         station("単A", single, -65000.0, 0.0)
@@ -288,6 +303,24 @@ class RailGuessTest {
     val ride = route(move, MoveMode.VEHICLE, at(9), at(9, 6))
     assertEquals(listOf("単線"), ride?.lines)
     assertEquals(listOf(listOf("単A"), listOf("単B")), ride?.stations)
+  }
+
+  @Test
+  fun `乗る前の点の前にない駅から乗る乗り継ぎは、時間内に乗り切れても比べる相手にしない`() {
+    // 私A から私C まで 2.8km を 4 分半。190m 横の横A から合流線へ乗り換えても 4 分半で着けるが、横A は乗る前の点の前にない
+    val ride = route(shortHop(0.0, 2800.0, seconds = 270, northM = -75000.0), MoveMode.VEHICLE, at(9, 1), at(9, 4) + 30_000L)
+    assertEquals(listOf("私鉄線"), ride?.lines)
+    assertEquals(listOf(listOf("私A"), listOf("私C")), ride?.stations)
+  }
+
+  @Test
+  fun `短い移動で降りてから隣の駅の前まで歩いても、その駅を降りた駅にしない`() {
+    // 回始から回終まで乗り、降りてから 250m 手前の回手の前まで歩いた。回終までの線路は大きく回り込み、短い乗車の条件に合わない
+    val wait = still(at(8, 55), at(9), -85000.0)
+    val walk = listOf(2050.0, 1940.0, 1860.0).mapIndexed { i, east -> point(at(9, 2) + i * MINUTE, -85000.0, east) }
+    val path = wait + walk
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    assertNull(route(move, MoveMode.VEHICLE, at(9), at(9, 2)))
   }
 
   @Test
