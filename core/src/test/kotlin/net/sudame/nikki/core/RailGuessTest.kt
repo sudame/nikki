@@ -227,10 +227,22 @@ class RailGuessTest {
   }
 
   @Test
-  fun `乗り物の区切りが走っている途中から始まっても、電車が動き出した駅を出す`() {
+  fun `乗り物の区切りが走っている途中から始まったら、乗った駅を決めず路線名だけを出す`() {
     // 東A から乗り、止まらずに通り過ぎた東B のあたりから乗り物の区切りが始まった
     val move = ride(0.0 to 0.0, 0.0 to 5000.0, 0.0 to 10000.0)
-    assertEquals(listOf(listOf("東A"), listOf("東C")), route(move, fromMs = at(9, 10))?.stations)
+    val route = route(move, fromMs = at(9, 10))
+    assertEquals(listOf("東西線"), route?.lines)
+    assertEquals(emptyList<List<String>>(), route?.stations)
+  }
+
+  @Test
+  fun `自転車で駅へ来ても、自転車が動き出した所の駅を乗った駅にしない`() {
+    // 東中のそばから自転車で東A へ行き、7 分待って東B まで乗った
+    val bike = listOf(point(at(8, 51), eastM = 550.0), point(at(8, 52), eastM = 300.0), point(at(8, 53), eastM = 50.0))
+    val wait = (54..59).map { point(at(8, it)) }
+    val ride = ride(0.0 to 0.0, 0.0 to 5000.0)
+    val move = Move(at(8, 51), ride.endMs, bike + wait + ride.path)
+    assertEquals(listOf(listOf("東A"), listOf("東B")), route(move, fromMs = at(9))?.stations)
   }
 
   @Test

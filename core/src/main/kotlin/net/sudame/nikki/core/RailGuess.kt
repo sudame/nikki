@@ -115,8 +115,9 @@ object RailGuess {
     val anchors = move.path.filter { it.accuracyM <= ANCHOR_ACCURACY_M }
     // 乗った駅と降りた駅は、遅く動いていたのが速く動き出した点と、速く動いていたのが遅くなった点にいちばん近い駅とする。
     // 知らせは遅れて届くので、知らせの時刻の点は、もう電車が出たあとの車内の点のことがある
-    // 途中の駅で 1 分ほど止まると、そこでも速さが変わるので、乗った駅はいちばん早く、降りた駅はいちばん遅く変わった点とする
-    val boardedAt = turns(anchors, rideStart - LOOKBACK_MS, rideStart + AFTER_RIDE_MS, toFast = true).firstOrNull()
+    // 途中の駅で 1 分ほど止まると、そこでも速さが変わるので、乗った駅はいちばん早く、降りた駅はいちばん遅く変わった点とする。
+    // 探すのは乗る前後の数分だけにする。広げると、駅へ来た自転車やバスが動き出した点を、電車の出た点と取り違える
+    val boardedAt = turns(anchors, rideStart - BEFORE_RIDE_MS, rideStart + AFTER_RIDE_MS, toFast = true).firstOrNull()
     val leftAt = turns(anchors, rideEnd - AFTER_RIDE_MS, rideEnd + BEFORE_RIDE_MS, toFast = false).lastOrNull()
     // 速さの変わった点のそばの駅も候補にする。知らせが遅れると、乗る前後の時間に駅にいた点が入らないため
     val origins = stationsNear(network, (boarding(anchors, rideStart) + boardedAt.orEmpty()).distinct())
