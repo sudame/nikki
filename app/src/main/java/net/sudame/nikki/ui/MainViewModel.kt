@@ -124,6 +124,9 @@ class MainViewModel(
   val state: StateFlow<UiState> = _state
   private var dayJob: Job? = null
 
+  /** カレンダーのチェックを変えた回数。読み込みの途中でチェックを変えたかを見分ける。 */
+  private var choiceCount = 0
+
   /** シートで出した候補。同じ場所でシートを開き直したときに、問い合わせ直さない。 */
   private val candidateCache = mutableMapOf<String, List<PlaceCandidate>>()
 
@@ -144,9 +147,11 @@ class MainViewModel(
   }
 
   private fun loadCalendars() {
+    val choices = choiceCount
     viewModelScope.launch {
       val (calendars, chosen) = withContext(Dispatchers.IO) { app.calendar.calendars() to app.calendarChoices.chosen() }
-      _state.update { it.copy(calendars = calendars, chosenCalendars = chosen) }
+      // 読んでいる間にチェックを変えていたら、読んだ選択は古いので、画面の選択を残す
+      _state.update { it.copy(calendars = calendars, chosenCalendars = if (choices == choiceCount) chosen else it.chosenCalendars) }
     }
   }
 
@@ -157,6 +162,7 @@ class MainViewModel(
   ) {
     val state = _state.value
     val chosen = CalendarEvents.choose(state.chosenCalendars, state.calendars.map { it.id }, id, shown)
+    choiceCount++
     _state.update { it.copy(chosenCalendars = chosen) }
     // 続けて押したときに書く順が入れ替わらないよう、ここで書く。apply で書くので待たない
     app.calendarChoices.save(chosen)
