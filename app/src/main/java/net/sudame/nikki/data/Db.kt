@@ -26,6 +26,7 @@ class Db(
       """,
     )
     db.execSQL("CREATE INDEX point_time ON point(time_ms)")
+    createPointSpot(db)
     db.execSQL(
       """
       CREATE TABLE activity (
@@ -113,6 +114,14 @@ class Db(
     )
   }
 
+  /**
+   * 場所で点を引く索引。はじめて来た場所かを確かめるとき、近くの点だけを読むのに使う（`Repository.visitedBefore`）。
+   * 時刻の索引だけでは、過去の点をすべて読むことになる。時刻と精度も含め、表を読まずに索引だけで絞れるようにする。
+   */
+  private fun createPointSpot(db: SQLiteDatabase) {
+    db.execSQL("CREATE INDEX IF NOT EXISTS point_spot ON point(latitude, longitude, time_ms, accuracy)")
+  }
+
   /** 取り込んだ Google のタイムラインの滞在。施設の名前を引くために、場所 ID を残す。 */
   private fun createImportedVisit(db: SQLiteDatabase) {
     db.execSQL(
@@ -127,6 +136,15 @@ class Db(
       """,
     )
     db.execSQL("CREATE INDEX imported_visit_start ON imported_visit(start_ms)")
+  }
+
+  /**
+   * 場所の索引は、開くたびにあることを確かめる。`Repository.visitedBefore` は `INDEXED BY` でこの索引を指すので、ないと問い合わせが失敗する。
+   * 別の変更と版の番号がぶつかって移行が飛んだ DB でも、ここで作り直す。
+   */
+  override fun onOpen(db: SQLiteDatabase) {
+    super.onOpen(db)
+    if (!db.isReadOnly) createPointSpot(db)
   }
 
   override fun onUpgrade(
@@ -156,6 +174,8 @@ class Db(
     if (oldVersion < 7) {
       db.execSQL("DELETE FROM place_ref")
     }
+    // 版 8：はじめて来た場所かを確かめるため、場所で点を引く索引を足す
+    if (oldVersion < 8) createPointSpot(db)
     // 版 10：Sleep API が知らせた眠りを残す
     if (oldVersion < 10) createSleepSegment(db)
   }

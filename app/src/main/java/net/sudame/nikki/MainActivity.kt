@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.sudame.nikki.core.Entry
 import net.sudame.nikki.core.StayEntry
+import net.sudame.nikki.tracking.StoppedNotice
 import net.sudame.nikki.ui.CalendarScreen
 import net.sudame.nikki.ui.DayNoteSheet
 import net.sudame.nikki.ui.EntrySheet
@@ -65,6 +66,9 @@ import net.sudame.nikki.ui.TodayActions
 import net.sudame.nikki.ui.TodayScreen
 
 private val TABS = listOf("きょう", "カレンダー", "設定")
+
+/** 許可の一覧（`SetupCard`）がある設定のタブ。 */
+private const val SETTINGS_TAB = 2
 
 class MainActivity : ComponentActivity() {
   private val viewModel: MainViewModel by viewModels()
@@ -161,11 +165,21 @@ class MainActivity : ComponentActivity() {
     const val SLEEP_DENIALS = "sleep_denials"
   }
 
+  /** 許可の一覧を開くよう頼まれた回数。位置の許可がなくて記録が止まった通知から開いたときに増え、そのたび設定のタブへ移る。 */
+  private val setupRequests = mutableIntStateOf(0)
+
+  private fun takeSetupRequest(intent: Intent) {
+    if (intent.getBooleanExtra(StoppedNotice.EXTRA_OPEN_SETUP, false)) setupRequests.intValue++
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     val paper = Palette.paper.toArgb()
     enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(paper, paper), navigationBarStyle = SystemBarStyle.light(paper, paper))
-    setContent { NikkiTheme { App(viewModel, setupActions) { pickTimeline.launch(arrayOf("*/*")) } } }
+    // 画面を回して作り直したときは、開いたときの頼みをもう一度は受けない
+    if (savedInstanceState == null) takeSetupRequest(intent)
+    addOnNewIntentListener(::takeSetupRequest)
+    setContent { NikkiTheme { App(viewModel, setupActions, setupRequests.intValue) { pickTimeline.launch(arrayOf("*/*")) } } }
   }
 }
 
@@ -173,10 +187,12 @@ class MainActivity : ComponentActivity() {
 private fun App(
   viewModel: MainViewModel,
   setupActions: SetupActions,
+  setupRequest: Int,
   onPickTimeline: () -> Unit,
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   var tab by rememberSaveable { mutableIntStateOf(0) }
+  LaunchedEffect(setupRequest) { if (setupRequest > 0) tab = SETTINGS_TAB }
   var openEntry by remember { mutableStateOf<Entry?>(null) }
   var editingDayNote by remember { mutableStateOf(false) }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
@@ -196,6 +212,8 @@ private fun App(
               onNext = { viewModel.selectDate(state.day.date.plusDays(1)) },
               onEntry = { openEntry = it },
               onDayNote = { editingDayNote = true },
+              onDate = { viewModel.selectDate(it) },
+              onYearsAgoShown = { viewModel.nameYearsAgo(it) },
               setup = setupActions,
             ),
           )

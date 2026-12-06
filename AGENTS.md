@@ -7,13 +7,14 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 
 ## 構成
 
-- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、地名の選び方（`PlaceNames`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、就寝と起床の点（`Sleep`）、カレンダーの予定と滞在の対応づけ（`CalendarEvents`）、画面に出す書き方（`Format`）を置く。
+- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、記録を始めるかどうか（`TrackingStart`）、地名の選び方（`PlaceNames`）、はじめて来た場所の判定（`FirstVisit`）、1 年前の今日の日付と中身の選び方（`YearsAgo`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、就寝と起床の点（`Sleep`）、カレンダーの予定と滞在の対応づけ（`CalendarEvents`）、画面に出す書き方（`Format`）を置く。
 - **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・カレンダー・Geocoder の読み取り、Sleep API の受け取りを受け持ち、判断は `:core` に任せる。
 
 ## よく使うコマンド
 
 ```bash
-mise run test      # 単体テスト
+mise run test      # 単体テストと、画面のスクリーンショットの比較
+mise run screenshot:record # 画面のスクリーンショットの基準の画像を作り直す
 mise run coverage  # core の網羅率（下限 90%）
 mise run lint      # Android lint、ktlint、ワークフローの検査
 mise run format    # ktlint で書式を直す
@@ -21,18 +22,42 @@ mise run build     # デバッグ版とリリース版の APK
 mise run rail-data # 鉄道データを落として app/src/main/assets/rail.bin を作り直す
 ```
 
-変更を終えたら、この 5 つ（format を除く）が通ることを確かめる。
+変更を終えたら、test・coverage・lint・build が通ることを確かめる。
 Android lint は警告もエラーとして扱う。Kotlin のコンパイラの警告もエラーにしている。
 
 ## CI と依存の更新
 
 CI（`.github/workflows/ci.yml`）は、test・coverage・android-lint・ktlint・actionlint・build を別々のジョブで走らせる。
+スクリーンショットの比較は test のジョブの中で走る。
 main の ruleset では、この 6 つのジョブを必須のチェックにしている。
 PR は CI が通ったら自動でマージしてよい。
 
 依存の更新は Renovate が PR にする（`renovate.json`）。
 メジャー以外は人が見ずにマージされるので、壊れたら CI のどれかが落ちるようにテストを保つ。
 `:core` の振る舞いを変えるときは、先にテストを書いて落ちることを確かめてから実装する。
+
+## 画面のテスト
+
+画面は、エミュレーターを使わずに Robolectric の上でテストする。UI テストは `ui-test-junit4`、スクリーンショットは Roborazzi で撮る。
+画面に関わる変更には、UI テストとスクリーンショットを付ける。
+
+- **置き場所**：テストは `app/src/test/java/net/sudame/nikki/ui/` に置く（例 `TodayScreenTest`・`TodayScreenshotTest`）。基準の画像は `app/src/test/screenshots/` に置き、リポジトリに入れる。
+- **クラスの頭**：`@RunWith(RobolectricTestRunner::class)`、`@GraphicsMode(GraphicsMode.Mode.NATIVE)`、`@Config(sdk = [35], application = Application::class, qualifiers = SCREEN_QUALIFIERS)` を付ける。ルールは `androidx.compose.ui.test.junit4.v2.createComposeRule()` を使う（v1 は非推奨で、警告がエラーになる）。
+- **偽の状態**：ViewModel や DB は通さず、`UiState` や `DayState` を組み立てて composable に渡す。見本は `FakeDays` にある。場所・時刻・予定名は架空にする。表示する日を `today` と別の日にすると、「いまここ」の判定が実際の時計に左右されない（`FakeDays.state`）。見出しの歩数の合計は、区間の歩数ではなく `hourlySteps` の和から出る。区間に歩数を書いたら、`FakeDays.timeline` に渡す `hourly` にも同じだけ入れて合計をそろえる。
+- **描き方**：`compose.setScreen { … }`（`ScreenTest.kt`）で描く。アプリと同じテーマと地の色を付け、地図を灰色の枠に差し替える。
+- **撮り方**：`compose.onRoot().captureRoboImage("today/today_normal_day.png")` のように、`app/src/test/screenshots/` からの相対パスで名前を付ける。ファイル名は画面名で始める（`today/today_…`、`calendar/calendar_…`）。違ったときの画像はサブディレクトリを外したファイル名だけで出るので、画面名がないと別の画面の画像と上書きし合い、どの画面のものかも分からなくなる。シートやダイアログは別の窓に出るので、`captureScreenRoboImage(…)` で画面全体を撮る。
+- **縦に長い画面**：縦を伸ばすときは、テストのメソッドに `@Config(qualifiers = "w360dp-h2000dp-xhdpi")` のように付ける。ただし縦に長い画像は Read で開くと縮んで文字が読みにくいので、縦は 1320dp（`SCREEN_QUALIFIERS`）くらいまでにする。それより長い日は、`compose.onNode(hasScrollAction()).performScrollToNode(hasText("…"))` でスクロールして、2 枚に分けて撮る。
+- **基準の作り直し**：見た目を変えたとき、新しく撮るときは `mise run screenshot:record` で作り直す。1 つのテストだけ撮り直すときは `./gradlew :app:recordRoborazziDebug --tests 'net.sudame.nikki.ui.TodayScreenshotTest.busyDay'` のように絞る。`mise run test` は基準と比べ、違えば落ちる。違ったときの画像（`*_actual.png` と、並べて差分に色を付けた `*_compare.png`）は `app/build/outputs/roborazzi/` に出て、CI では成果物 `screenshot-diffs` に残る。
+- **基準の画像の競合**：2 つの PR が同じ基準の画像を変えたら、画像は手で混ぜられない。main を取り込んでコードの競合を直したあと、`mise run screenshot:record` で撮り直し、画像を Read で開いて両方の変更が入っているか確かめる。
+- **版を上げたとき**：Robolectric や Roborazzi の版を上げたあとに CI だけ落ちたら、成果物の差分の画像を開いて、見た目の変化ではなく描画のずれ（文字の縁などのわずかな差）かを確かめる。描画のずれなら撮り直す。
+- **自分の目で見る**：撮った PNG は Read で開いて、真っ白でないか、文字が出ているか、崩れていないかを確かめる。テストが通っただけでは、基準ごと崩れていても気づけない。
+- **PR**：基準の画像を足したり変えたりしたら、PR に含める。GitHub の差分で前後の画像を並べて見られるので、本文でどの画像がなぜ変わったかを書く。
+
+描けないもの：
+
+- **地図**：Maps SDK は Robolectric の上で描けない。テストでは `LocalMapStandIn` で灰色の枠に差し替わる。地図の中身はテストできない。
+- **写真**：サムネイルは `NikkiApp` を通して MediaStore から読むので、偽の状態に写真を入れても描けない。
+- 端末の大きさは `SCREEN_QUALIFIERS`（幅 360dp、縦長）に固定している。`LazyColumn` は画面に入る分しか描かないので、行が多いときは縦を伸ばすか、スクロールしてから撮る。
 
 ## 決まりごと
 
@@ -52,6 +77,21 @@ PR は CI が通ったら自動でマージしてよい。
 写真と一言は、時刻を含む区間に入れる。区間のすき間に落ちたものは、時刻のいちばん近い区間に入れる。
 滞在に書いた一言は、滞在の始まりの時刻で保存する。区間は開くたびに判定し直すので、区間の ID は持たない。
 
+### はじめて来た場所と 1 年前の今日
+
+はじめて来た場所の判定は `FirstVisit` にある。滞在の中心（名前付きの場所に当たればその場所の中心）から 50m 以内に、滞在に入る 10 分前より前の、精度 100m 以内の点が 1 つでもあれば、前に来たことがある。
+記録のいちばん古い点（取り込んだ分を含む）から 30 日の間の滞在には印を付けない。
+点は `point_spot` の索引（緯度・経度・時刻・精度）で近くだけを読み、当たる点が見つかったところでやめる（`Repository.visitedBefore`）。この索引は `INDEXED BY` で指すので、DB を開くたびにあることを確かめる（`Db.onOpen`）。
+過去の点は記録を続けても増えないので、結果はアプリを開いている間だけ覚え、取り込んだら忘れる。
+
+1 年前の今日は `YearsAgo` が日付と中身を選ぶ。2 月 29 日から見ると閏年でない年は 2 月 28 日にする（`LocalDate.minusYears` のまま）。
+過去の日のタイムラインは、点・写真（位置なし）・名前付きの場所だけで組み立て、日付と写真の許可の範囲ごとにアプリを開いている間だけ覚える。取り込みや場所の編集で忘れる。忘れたあとに、その前に読み始めた結果を書き戻さないよう、覚えには世代を持たせる。
+日をまたぐ滞在は、次の日では始まりが 4 時に切り詰められて渡るので、その前の点はすべて数える（`FirstVisit.probe` の `dayStartMs`）。
+滞在の名前はその日を開いたときと同じ決め方（`PlaceNamer`、Jev を含む）で付ける。名前は「1年前」の行が画面に出たときに初めて引き、引き終えるまでは名前の代わりに「…」を出す。見ている日の名前と同時に引かないよう、名前を引くのは 1 つずつ（`MainViewModel.autoName` の `Mutex`）。
+はじめての判定と 1 年前の今日は、失敗しても印やふり返りを出さないだけにし、タイムラインは出す。
+
+画面の印は控えめにする。「はじめて」は名前の横の小さな灰色の文字だけで、バッジ・色・アイコン・動きは付けない。1 年前の今日も、カードにせず小さな文字と小さなサムネイルだけにする。
+
 ### 位置の記録
 
 `LocationService` は foreground service（種類は location）で動く。
@@ -62,6 +102,24 @@ Activity Recognition が止まったと知らせたら 10 分おき、動き出�
 渋滞で止まった車の中などで休むと、動き出しても知らせが来ないためである。
 
 再起動のあとは `BootReceiver` が記録を再開する。裏で位置を取る許可（常に許可）がないと再開できない。
+
+#### 裏から記録を始めるとき
+
+Android 12 以降は、裏から foreground service を始められるのは決まった契機だけで、それ以外は `ForegroundServiceStartNotAllowedException` になる。
+nikki で使える契機は、画面を開いたとき、`BOOT_COMPLETED`・`MY_PACKAGE_REPLACED` を受けたとき、Activity Recognition の知らせを受けたときである。
+さらに Android 14 以降は、位置の foreground service を裏で作ると、常に許可がない限り `SecurityException` になる。上の契機でも同じである。
+システムが `START_STICKY` で裏から立ち上げ直したときは、この契機に当たらないことがあり、そのまま `startForeground` を呼ぶと落ちる。
+通知の許可は要らない。許可がなければ、記録中の表示が通知欄に出ないだけである。
+
+そのため、次のようにしている。
+
+- 始めるかどうかは `:core` の `TrackingStart` が契機と許可で決める。裏の契機（再起動と動きの知らせ）では、常に許可があるときだけ始める。
+- `LocationService` は `onStartCommand` で foreground に上げる。上げられなければ（例外のほか、バックグラウンドで制限されたアプリでは例外にならず黙って foreground にならない）、落ちずに自分を止め、`START_NOT_STICKY` を返して立ち上げ直しを止める。位置の許可がないときも、いったん上げてから止める。`startForegroundService` で届いた起動を、`startForeground` を呼ばずに止めると落ちるためである。止めるのは失敗した起動だけで（`stopSelfResult`）、その間に届いた起動は止めない。上げられたら `START_STICKY` を返し、許される場面で立ち上げ直されたときは記録を続ける。
+- 止まったときは通知（`StoppedNotice`）を出す。日記を書くよう促す通知ではない。題はどの理由でも「記録が止まっています」にそろえる。折り畳んだ表示で切れても止まったことが読めるよう、題は短く保つ。理由と押したときの行き先は本文で分け、本文は広げれば全部読めるようにする（`BigTextStyle`）。
+  - 裏から始めてよい場面でなかったとき：本文を「アプリを開くと記録を再開します」にする。押すとアプリが開き、開いた画面から記録を始め直す。再起動のあとに常に許可がないときも、これを出す。
+  - 位置の許可がない、または「おおよそ」に下げられたとき：本文を「位置の許可がありません。押すと許可の一覧を開きます」にする。開いても再開しないので、押すと設定のタブ（許可の一覧）を開く。
+- Activity Recognition の知らせを受けたとき、記録が止まっていて常に許可があれば、そこで始め直す。止まったまま動き出しても、次の知らせで記録が戻る。
+- 画面を開いたら、止まっていた通知を消して記録を始める。
 
 ### 睡眠
 

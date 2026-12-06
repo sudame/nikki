@@ -6,6 +6,7 @@ import androidx.core.database.sqlite.transaction
 import net.sudame.nikki.core.ActivityEvent
 import net.sudame.nikki.core.ActivityKind
 import net.sudame.nikki.core.Bounds
+import net.sudame.nikki.core.FirstVisit
 import net.sudame.nikki.core.ImportedVisit
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.LocationPoint
@@ -54,6 +55,26 @@ class Repository(
       bounds.minLongitude,
       bounds.maxLongitude,
     ) { LocationPoint(it.getLong(0), it.getDouble(1), it.getDouble(2), it.getFloat(3)) }
+
+  /** 記録（取り込んだ分を含む）のいちばん古い点の時刻。まだ記録がなければ null。 */
+  fun firstPointTime(): Long? = query("SELECT MIN(time_ms) FROM point") { if (it.isNull(0)) null else it.getLong(0) }.firstOrNull()
+
+  /**
+   * [probe] の場所に、前に来たことがあるか。場所の索引（`point_spot`）で近くの点だけを読み、当たる点が見つかったところで読むのをやめる。
+   * 索引は緯度の範囲でしか絞れないので、確実にそれを使うよう `INDEXED BY` で指す。
+   */
+  fun visitedBefore(probe: FirstVisit.Probe): Boolean {
+    val b = probe.bounds
+    val sql =
+      "SELECT time_ms, latitude, longitude, accuracy FROM point INDEXED BY point_spot " +
+        "WHERE latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ? AND time_ms < ? AND accuracy <= ?"
+    val args = arrayOf<Any>(b.minLatitude, b.maxLatitude, b.minLongitude, b.maxLongitude, probe.beforeMs, FirstVisit.MAX_ACCURACY_M).map { it.toString() }
+    return db.readableDatabase.rawQuery(sql, args.toTypedArray()).use { cursor ->
+      val points =
+        generateSequence { if (cursor.moveToNext()) LocationPoint(cursor.getLong(0), cursor.getDouble(1), cursor.getDouble(2), cursor.getFloat(3)) else null }
+      !FirstVisit.isFirst(probe, points.asIterable())
+    }
+  }
 
   /** nikki 自身が記録したいちばん古い点の時刻。まだ記録がなければ null。 */
   fun firstRecordedTime(): Long? =

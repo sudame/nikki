@@ -8,8 +8,12 @@ shellcheck = "0.11.0"
 python = "3.14"
 
 [tasks.test]
-description = "core と app の単体テストを走らせる"
-run = "./gradlew :core:test :app:testDebugUnitTest"
+description = "core と app の単体テストを走らせ、画面のスクリーンショットを基準の画像と比べる"
+run = "./gradlew :core:test :app:verifyRoborazziDebug"
+
+[tasks."screenshot:record"]
+description = "画面のスクリーンショットの基準の画像（app/src/test/screenshots）を作り直す"
+run = "./gradlew :app:recordRoborazziDebug"
 
 [tasks.coverage]
 description = "core の網羅率が下限を割っていないか確かめる"

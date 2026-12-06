@@ -9,12 +9,16 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.sudame.nikki.core.CalendarEvents
 import net.sudame.nikki.core.DayClock
@@ -22,7 +26,9 @@ import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayInput
 import net.sudame.nikki.core.DaySummary
 import net.sudame.nikki.core.DayTimeline
+import net.sudame.nikki.core.FirstVisit
 import net.sudame.nikki.core.Format
+import net.sudame.nikki.core.ImportedVisit
 import net.sudame.nikki.core.ImportedVisits
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.Months
@@ -33,9 +39,12 @@ import net.sudame.nikki.core.PlaceNames
 import net.sudame.nikki.core.RankedCandidate
 import net.sudame.nikki.core.Sleep
 import net.sudame.nikki.core.SleepMark
+import net.sudame.nikki.core.StartTrigger
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.Timeline
+import net.sudame.nikki.core.YearsAgo
+import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.nikki
 import net.sudame.nikki.sources.ImportResult
 import net.sudame.nikki.sources.PlaceName
@@ -45,6 +54,7 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.util.concurrent.ConcurrentHashMap
 
 /** 記録に要る許可がそろっているか。 */
 data class Setup(
@@ -75,6 +85,14 @@ data class DayState(
   val dayNoteLoaded: Boolean = false,
   /** その日の就寝と起床の点。時刻の位置のタイムラインの区間に出す。 */
   val sleep: List<SleepMark> = emptyList(),
+  /** はじめて来た場所の滞在。滞在の始まりの時刻で引く。 */
+  val firstVisits: Set<Long> = emptySet(),
+  /** 1 年前・2 年前…の同じ日のふり返り。新しい順。 */
+  val yearsAgo: List<YearsAgoGlance> = emptyList(),
+  /** [yearsAgo] の滞在に自動で付けた名前。滞在の始まりの時刻で引く。 */
+  val yearsAgoNames: Map<Long, PlaceName> = emptyMap(),
+  /** 名前を引き終えたふり返り。引き終えるまでは、名前の代わりに控えめな「…」を出す。取り込みで組み直したふり返りは別のものとして扱う。 */
+  val yearsAgoNamed: Set<YearsAgoGlance> = emptySet(),
   /** 端末のカレンダーの予定。保存せず、開くたびに読む。 */
   val events: DayEvents = DayEvents(),
 )
@@ -128,12 +146,43 @@ class MainViewModel(
   /** シートで出した候補。同じ場所でシートを開き直したときに、問い合わせ直さない。 */
   private val candidateCache = mutableMapOf<String, List<PlaceCandidate>>()
 
+  /**
+   * はじめて来た場所かを確かめた結果。過去の点は記録を続けても増えないので、アプリを開いている間は覚える。取り込むと消す。
+   * 日を行き来するたびに過去の点を読み直さないためである。
+   */
+  private val firstVisitCache = ConcurrentHashMap<FirstVisit.Probe, Boolean>()
+
+  /** 1 年前の今日のふり返り。日付と写真を読める範囲で引く。許可が変われば別の鍵になる。取り込みや場所の編集で消す。 */
+  private val yearsAgoCache = ConcurrentHashMap<YearsAgoKey, List<YearsAgoGlance>>()
+
+  /** 記録のいちばん古い点の時刻。取り込むと変わるので、そのときに消す。 */
+  @Volatile private var firstPointMs: Long? = null
+
+  /**
+   * 覚えを消すたびに 1 つ進める。読み始めたときと違っていたら、読んだ結果を覚えない。
+   * 取り込みの途中に読み始めた古い結果を、消したあとの覚えに書き戻さないためである。
+   */
+  @Volatile private var generation = 0
+  private val cacheLock = Any()
+
+  /** 滞在の名前を引くのは 1 つずつ。 */
+  private val naming = Mutex()
+
+  /** 名前を引いている 1 年前の今日。見ている日と、ふり返りの組で持つ。別の日へ移ったら止める。 */
+  private val yearsAgoJobs = NamingJobs<Pair<LocalDate, YearsAgoGlance>, Job>()
+
+  /**
+   * 1 年前の滞在に引いた名前。引けなかったこと（null）も 5 分だけ覚える。
+   * 失敗した滞在まで、行を画面に出し入れするたびに Places API や Jev へ問い直さないためである。
+   */
+  private val yearsAgoNameMemo = TimedMemo<StayEntry, PlaceName>(YEARS_AGO_NAME_TTL_MS, System::currentTimeMillis)
+
   /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。 */
   fun refresh() {
     val now = DayClock.dateOf(System.currentTimeMillis(), zone)
     _state.update { it.copy(today = now) }
     // 画面にいるうちに始める。Health Connect の応答を待つと、その間に裏へ回ることがある
-    Tracker.start(app)
+    Tracker.start(app, StartTrigger.APP_OPENED)
     SleepWatcher.register(app)
     viewModelScope.launch {
       val setup = readSetup()
@@ -151,6 +200,8 @@ class MainViewModel(
 
   fun loadDay(date: LocalDate) {
     dayJob?.cancel()
+    // 別の日へ移ったら、前の日の 1 年前の名前引きを止める。止めないと、見ている日の名前がその後ろで待たされる
+    if (_state.value.day.date != date) yearsAgoJobs.clear().forEach { it.cancel() }
     _state.update { if (it.day.date == date) it else it.copy(day = DayState(date)) }
     dayJob =
       viewModelScope.launch {
@@ -173,9 +224,149 @@ class MainViewModel(
         _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(sleep = sleep)) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
         _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = events)) }
+        // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める。
+        // 判定やふり返りが失敗しても、印やふり返りを出さないだけにし、タイムラインはそのまま出す
+        launch {
+          extra("はじめて来た場所を確かめられなかった") { markFirstVisits(date, timeline) }
+          extra("1 年前の今日を組み立てられなかった") { loadYearsAgo(date) }
+        }
         nameStays(date, timeline)
       }
   }
+
+  private suspend fun extra(
+    message: String,
+    block: suspend () -> Unit,
+  ) {
+    try {
+      block()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, message, e)
+    }
+  }
+
+  private fun firstPointTime(gen: Int): Long? = firstPointMs ?: app.repository.firstPointTime().also { keep(gen) { firstPointMs = it } }
+
+  /** 過去の点から確かめた覚えを忘れる。取り込んだあとと、場所を編集したあと（ふり返りだけ）に呼ぶ。 */
+  private fun forgetPast(points: Boolean) =
+    synchronized(cacheLock) {
+      generation++
+      yearsAgoCache.clear()
+      yearsAgoNameMemo.clear()
+      if (points) {
+        firstVisitCache.clear()
+        firstPointMs = null
+      }
+    }
+
+  /** 読み始めてから覚えを消していなければ、[block] で覚える。 */
+  private fun keep(
+    gen: Int,
+    block: () -> Unit,
+  ) = synchronized(cacheLock) { if (gen == generation) block() }
+
+  /** はじめて来た場所の滞在に印を付ける。判定は `FirstVisit`、点を読むのは場所の索引で近くだけ。 */
+  private suspend fun markFirstVisits(
+    date: LocalDate,
+    timeline: DayTimeline,
+  ) {
+    val firsts =
+      withContext(Dispatchers.IO) {
+        val gen = generation
+        val firstMs = firstPointTime(gen)
+        timeline.entries
+          .filterIsInstance<StayEntry>()
+          .filter { entry ->
+            val probe = FirstVisit.probe(entry.segment, entry.place, firstMs, timeline.startMs) ?: return@filter false
+            firstVisitCache[probe] ?: (!app.repository.visitedBefore(probe)).also { keep(gen) { firstVisitCache[probe] = it } }
+          }.map { it.startMs }
+          .toSet()
+      }
+    _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(firstVisits = firsts)) }
+  }
+
+  /** 1 年前・2 年前…の同じ日のふり返りを組み立てる。名前はあとで引く。 */
+  private suspend fun loadYearsAgo(date: LocalDate): List<YearsAgoGlance> {
+    val glances =
+      withContext(Dispatchers.IO) {
+        val allPhotos = app.photos.fullAccess()
+        val key = YearsAgoKey(date, app.photos.granted(), allPhotos)
+        yearsAgoCache[key] ?: run {
+          val gen = generation
+          YearsAgo
+            .dates(date, firstPointTime(gen), zone)
+            .mapNotNull { (years, past) -> YearsAgo.glance(years, buildPastDay(past)) }
+            .also { glances ->
+              // 選んだ写真だけを許可しているときは、選び直しで写真が増えても鍵が変わらないので覚えない
+              if (allPhotos || !key.photos) keep(gen) { yearsAgoCache[key] = glances }
+            }
+        }
+      }
+    _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgo = glances)) }
+    return glances
+  }
+
+  /** ふり返りに使うだけの、過去の日のタイムライン。歩数・一言・移動の手段は使わないので読まない。写真の位置も読まない。 */
+  private fun buildPastDay(date: LocalDate): DayTimeline {
+    val start = DayClock.startOf(date, zone)
+    val end = DayClock.endOf(date, zone)
+    val margin = 12 * 3_600_000L
+    val input =
+      DayInput(
+        points = app.repository.points(start - margin, end + margin),
+        steps = emptyList(),
+        photos = app.photos.read(start, end, withLocation = false),
+        notes = emptyList(),
+        places = app.repository.places(),
+        activities = emptyList(),
+      )
+    return Timeline.build(date, zone, input)
+  }
+
+  /**
+   * 1 年前の今日の滞在に名前を付ける。その行が画面に出たときだけ呼ぶ。
+   * 画面に出ないふり返りのために、Places API や Jev へ問い合わせないためである。
+   */
+  fun nameYearsAgo(glance: YearsAgoGlance) {
+    val date = _state.value.day.date
+    // 取り込みなどでふり返りが組み直されたら、別の鍵として引き直す
+    val key = date to glance
+    if (date != _state.value.day.date) return
+    val job =
+      viewModelScope.launch(start = CoroutineStart.LAZY) {
+        try {
+          val visits =
+            withContext(Dispatchers.IO) {
+              app.repository.importedVisits(DayClock.startOf(glance.date, zone), DayClock.endOf(glance.date, zone))
+            }
+          for (entry in glance.stays) {
+            val hit = yearsAgoNameMemo.get(entry)
+            val name = (if (hit != null) hit.value else yearsAgoName(entry, visits)) ?: continue
+            _state.update {
+              if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNames = it.day.yearsAgoNames + (entry.startMs to name)))
+            }
+          }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "1 年前の今日の名前を引けなかった", e)
+        } finally {
+          // 今の仕事が引き終えたときだけ、名前の引けなかった滞在の「…」を消す。
+          // 取り消した古い仕事が、戻ってきた同じ日の新しい画面に印を付けないためである
+          if (yearsAgoJobs.finish(key, coroutineContext.job)) {
+            _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNamed = it.day.yearsAgoNamed + glance)) }
+          }
+        }
+      }
+    if (yearsAgoJobs.start(key, job)) job.start() else job.cancel()
+  }
+
+  private suspend fun yearsAgoName(
+    entry: StayEntry,
+    visits: List<ImportedVisit>,
+  ): PlaceName? = withContext(Dispatchers.IO) { autoName(entry, visits) }.also { yearsAgoNameMemo.put(entry, it) }
 
   private suspend fun buildDay(date: LocalDate): DayTimeline {
     val start = DayClock.startOf(date, zone)
@@ -226,29 +417,41 @@ class MainViewModel(
     // 取り込んだ日なら、Google の滞在の場所 ID から施設の名前を引ける
     val visits = withContext(Dispatchers.IO) { app.repository.importedVisits(timeline.startMs, timeline.endMs) }
     timeline.entries.filterIsInstance<StayEntry>().forEach { entry ->
-      val stay = entry.segment
-      val place = entry.place
-      val name =
-        withContext(Dispatchers.IO) {
-          when {
-            // 本人が付けた名前があれば、それを使う（画面は place.name を出す）
-            place != null && place.name.isNotBlank() -> {
-              null
-            }
-
-            // 候補から選んだだけの場所は、覚えた場所 ID から名前を引く。引けなければ（施設が消えた、キーがないなど）、近くの施設や町名で補う。本人が選んだ場所なので、Jev には問わない（滞在を渡さない）
-            place?.placeId != null -> {
-              app.placeNamer.nameOf(place.placeId!!)?.let { PlaceName(it, fromGoogle = true) }
-                ?: app.placeNamer.name(stay.latitude, stay.longitude)
-            }
-
-            else -> {
-              app.placeNamer.name(stay.latitude, stay.longitude, ImportedVisits.placeIdFor(stay, visits), stay)
-            }
-          }
-        } ?: return@forEach
+      val name = withContext(Dispatchers.IO) { autoName(entry, visits) } ?: return@forEach
       _state.update {
         if (it.day.date != date) it else it.copy(day = it.day.copy(names = it.day.names + (entry.startMs to name)))
+      }
+    }
+  }
+
+  /**
+   * 本人が付けた名前のない滞在に、自動で付ける名前。本人が付けた名前があれば null（画面は place.name を出す）。
+   * 見ている日と 1 年前の今日から同時に呼ばれるので、1 つずつ順に引く。同じ場所の施設を並行して選ぶと、place_ref の保存が競合するためである。
+   */
+  private suspend fun autoName(
+    entry: StayEntry,
+    visits: List<ImportedVisit>,
+  ): PlaceName? = naming.withLock { autoNameNow(entry, visits) }
+
+  private suspend fun autoNameNow(
+    entry: StayEntry,
+    visits: List<ImportedVisit>,
+  ): PlaceName? {
+    val stay = entry.segment
+    val place = entry.place
+    return when {
+      place != null && place.name.isNotBlank() -> {
+        null
+      }
+
+      // 候補から選んだだけの場所は、覚えた場所 ID から名前を引く。引けなければ（施設が消えた、キーがないなど）、近くの施設や町名で補う。本人が選んだ場所なので、Jev には問わない（滞在を渡さない）
+      place?.placeId != null -> {
+        app.placeNamer.nameOf(place.placeId!!)?.let { PlaceName(it, fromGoogle = true) }
+          ?: app.placeNamer.name(stay.latitude, stay.longitude)
+      }
+
+      else -> {
+        app.placeNamer.name(stay.latitude, stay.longitude, ImportedVisits.placeIdFor(stay, visits), stay)
       }
     }
   }
@@ -379,6 +582,8 @@ class MainViewModel(
           Log.w(TAG, "タイムラインを取り込めなかった", e)
           "取り込めませんでした。Google マップのタイムラインから書き出した JSON か確かめてください。前に取り込んだ分はそのまま残っています。"
         }
+      // 取り込むと過去の点が入れ替わるので、点から確かめた結果を忘れる
+      forgetPast(points = true)
       _state.update { it.copy(importing = ImportState(message = message)) }
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
@@ -398,6 +603,8 @@ class MainViewModel(
   private fun write(block: () -> Unit) {
     viewModelScope.launch {
       withContext(Dispatchers.IO) { block() }
+      // 名前付きの場所が変わると、ふり返りの滞在の名前も変わる
+      forgetPast(points = false)
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
       loadPlaces()
@@ -422,3 +629,13 @@ class MainViewModel(
 }
 
 private const val TAG = "MainViewModel"
+
+/** 1 年前の滞在に引いた名前を覚える長さ。失敗した滞在を問い直すまでの間でもある。 */
+private const val YEARS_AGO_NAME_TTL_MS = 5 * 60_000L
+
+/** 1 年前の今日の覚えの鍵。写真を読める範囲が変わったら、組み立て直す。 */
+private data class YearsAgoKey(
+  val date: LocalDate,
+  val photos: Boolean,
+  val allPhotos: Boolean,
+)

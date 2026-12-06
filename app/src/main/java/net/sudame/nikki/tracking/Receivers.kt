@@ -8,6 +8,7 @@ import android.util.Log
 import com.google.android.gms.location.ActivityTransition
 import com.google.android.gms.location.ActivityTransitionResult
 import net.sudame.nikki.core.ActivityEvent
+import net.sudame.nikki.core.StartTrigger
 import net.sudame.nikki.nikki
 
 /** Activity Recognition の知らせを保存し、記録のサービスに伝える。 */
@@ -17,6 +18,8 @@ class ActivityReceiver : BroadcastReceiver() {
     intent: Intent,
   ) {
     val result = ActivityTransitionResult.extractResult(intent) ?: return
+    // 動きの知らせは裏から foreground service を始めてよい契機なので、記録が止まっていたらここで始め直す
+    Tracker.start(context, StartTrigger.ACTIVITY)
     val pending = goAsync()
     Thread {
       try {
@@ -40,7 +43,8 @@ class ActivityReceiver : BroadcastReceiver() {
 }
 
 /**
- * 端末の再起動やアプリの更新のあとに記録を再開する。位置の記録は裏で位置を取る許可があるときだけ再開する。
+ * 端末の再起動やアプリの更新のあとに記録を再開する。裏で位置を取る許可（常に許可）があるときだけ始められる。
+ * なければ、記録が止まっていると通知で知らせる。
  * Sleep API の登録も消えるので登録し直す。こちらは位置の許可が要らない。
  */
 class BootReceiver : BroadcastReceiver() {
@@ -49,7 +53,7 @@ class BootReceiver : BroadcastReceiver() {
     intent: Intent,
   ) {
     if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-    if (Tracker.canTrackInBackground(context)) Tracker.start(context)
+    Tracker.start(context, StartTrigger.BOOT)
     SleepWatcher.register(context)
   }
 }
