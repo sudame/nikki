@@ -102,6 +102,37 @@ class SleepTest {
   }
 
   @Test
+  fun `Health Connect の眠りと 60 分以内に隣り合う Sleep API の眠りは、同じ夜とみなして使わない`() {
+    val health = listOf(span(at(23, 0), at(6, 0, next)))
+    val device = listOf(segment(at(6, 20, next), at(7, 30, next)), segment(at(9, 0, next), at(10, 30, next)))
+    assertEquals(
+      listOf(bed(at(23, 0)), wake(at(6, 0, next), 420 * MINUTE), bed(at(9, 0, next)), wake(at(10, 30, next), 90 * MINUTE)),
+      Sleep.marks(health, device, dayStart, nextEnd),
+    )
+  }
+
+  @Test
+  fun `すき間がちょうど 60 分ならつなぎ、ほかの記録にすっぽり入る記録は長さを増やさない`() {
+    val health =
+      listOf(
+        span(at(23, 0), at(2, 0, next)),
+        span(at(0, 0, next), at(1, 0, next)),
+        span(at(3, 0, next), at(6, 0, next)),
+      )
+    assertEquals(
+      listOf(bed(at(23, 0)), wake(at(6, 0, next), 360 * MINUTE)),
+      Sleep.marks(health, emptyList(), dayStart, nextEnd),
+    )
+  }
+
+  @Test
+  fun `ちょうど 4 時の起床は次の日に出す`() {
+    val health = listOf(span(at(22, 0), at(4, 0, next)))
+    assertEquals(listOf(bed(at(22, 0))), Sleep.marks(health, emptyList(), dayStart, dayEnd))
+    assertEquals(listOf(wake(at(4, 0, next), 360 * MINUTE)), Sleep.marks(health, emptyList(), dayEnd, nextEnd))
+  }
+
+  @Test
   fun `Sleep API は成功の区間だけ使う`() {
     val device =
       listOf(
@@ -124,6 +155,10 @@ class SleepTest {
     val slots = Sleep.assign(listOf(home, move), marks)
     assertEquals(listOf(listOf(marks[0]), listOf(marks[1])), slots.placed)
     assertTrue(slots.loose.isEmpty())
+
+    // 区間の境目ちょうどの点は、その時刻に始まる区間に入れる
+    val atBoundary = Sleep.assign(listOf(stayEntry(at(4), at(8)), moveEntry(at(8), at(9))), listOf(bed(at(8))))
+    assertEquals(listOf(emptyList(), listOf(bed(at(8)))), atBoundary.placed)
 
     val none = Sleep.assign(emptyList(), marks)
     assertTrue(none.placed.isEmpty())

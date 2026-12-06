@@ -78,7 +78,7 @@ Activity Recognition が止まったと知らせたら 10 分おき、動き出�
 
 - 重なる記録と、すき間が 60 分以下の記録は 1 つの眠りにする（`Sleep.JOIN_GAP_MS`）。夜中に少し起きただけの記録を 1 つにするためで、眠っていた長さには重なりもすき間も数えない
 - 30 分に満たない眠りはうたた寝とみなして出さない（`Sleep.MIN_SLEEP_MS`）。昼寝はこれ以上なら出す
-- Sleep API の眠りは、Health Connect の眠りと時刻が重ならないもの（Health Connect に記録のない夜）だけ使う。どちらから来たかは出さない
+- Sleep API の眠りは、Health Connect の眠りと重ならず、すき間も 60 分を超えるもの（Health Connect に記録のない夜）だけ使う。どちらから来たかは出さない。Health Connect に夜の一部しかなくても、その夜は Health Connect の分だけを出す
 - 日の境目でまとめ方が変わらないよう、前後 24 時間の記録も読んでまとめてから、その日の点を選ぶ
 
 Sleep API の登録は、アプリを開いたとき（`MainViewModel.refresh`）、再起動とアプリの更新のあと（`BootReceiver`）にやり直す。身体活動の許可（ACTIVITY_RECOGNITION）だけが要り、位置の許可は要らない。PendingIntent はシステムが中身を書き込むので mutable にする。

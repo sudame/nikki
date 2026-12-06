@@ -50,7 +50,7 @@ data class SleepSlots(
  * 睡眠の記録から、就寝と起床の点を作る。
  *
  * Health Connect には複数のアプリが同じ夜を書くことがあるので、重なる記録は 1 つの眠りにまとめる。
- * Sleep API の眠りは、Health Connect の眠りと重ならないもの（Health Connect に記録のない夜）だけ使う。
+ * Sleep API の眠りは、Health Connect の眠りと重ならず、つなぐほど近くもないもの（Health Connect に記録のない夜）だけ使う。
  * 点はその時刻を含む日にだけ出すので、4 時をまたいでも切り分けない。
  */
 object Sleep {
@@ -68,7 +68,8 @@ object Sleep {
     val endMs: Long,
     val sleptMs: Long,
   ) {
-    fun overlaps(other: Session) = startMs < other.endMs && endMs > other.startMs
+    /** 重なるか、すき間が [JOIN_GAP_MS] 以下で、同じ眠りの続きとみなせるか。 */
+    fun near(other: Session) = startMs <= other.endMs + JOIN_GAP_MS && endMs >= other.startMs - JOIN_GAP_MS
   }
 
   /** [fromMs] から [toMs] まで（終わりは含まない）の就寝と起床の点を、時刻の順に返す。 */
@@ -81,7 +82,7 @@ object Sleep {
     val fromHealth = sessions(health)
     val fromDevice =
       sessions(device.filter { it.status == SleepStatus.SUCCESSFUL }.map { SleepSpan(it.startMs, it.endMs) })
-        .filter { d -> fromHealth.none { it.overlaps(d) } }
+        .filter { d -> fromHealth.none { it.near(d) } }
     return (fromHealth + fromDevice)
       .flatMap { listOf(SleepMark(it.startMs, SleepMarkKind.BED), SleepMark(it.endMs, SleepMarkKind.WAKE, it.sleptMs)) }
       .filter { it.timeMs in fromMs until toMs }
