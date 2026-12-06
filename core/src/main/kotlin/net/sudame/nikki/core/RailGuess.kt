@@ -379,7 +379,11 @@ object RailGuess {
       track: Track,
     ): HopSpan? {
       if (origin.line != destination.line || track.lengthM > HOP_DETOUR_RATIO * distance(origin, destination)) return null
-      val left = points.lastOrNull { it.timeMs in rideStart - LOOKBACK_MS..rideEnd && fronts(it, origin) } ?: return null
+      // 同じ時刻の点がどちらも駅の前にあれば、精度のよい方を乗る前の点にする
+      val left =
+        points
+          .filter { it.timeMs in rideStart - LOOKBACK_MS..rideEnd && fronts(it, origin) }
+          .maxWithOrNull(compareBy<LocationPoint> { it.timeMs }.thenByDescending { it.accuracyM }) ?: return null
       // 降りた後に最初に取れた点が駅の前でなければ認めない。駅の前の点を探して先へ進むと、降りてから隣の駅の前まで歩いた点を拾う
       val arrived = points.firstOrNull { it.timeMs > left.timeMs }?.takeIf { it.timeMs <= rideEnd + LOOKBACK_MS && fronts(it, destination) } ?: return null
       // 端と同じころに大きく離れた点があれば、どちらにいたのか分からない
@@ -423,15 +427,20 @@ object RailGuess {
     val ms: Long get() = arrived.timeMs - left.timeMs
 
     /**
-     * [c] を、この乗車の比べる相手にするか。乗った駅も降りた駅も、乗り降りした点から見て本物の候補の駅とどちらとも決められず
-     * （本物の候補の駅より [RIVAL_SLACK_M] を超えて遠くはない）、線路を在来線の上限の速さで走り、乗り換えに最低の時間をかけても、
-     * この時間のうちに乗り切れるものだけを相手にする。本物の駅がすぐ前にあり、相手の駅がずっと先にあるときは数えない。
-     * 速さの下限や線路との合い方では絞らない
+     * [c] を、この乗車の比べる相手にするか。乗った駅と降りた駅の両方の端で、乗り降りした点から見て本物の候補が相手に勝っているときだけ、相手にしない。
+     * 勝っているとは、どちらの端でも相手の駅の方が [RIVAL_SLACK_M] を超えて近くはなく、少なくとも一方の端で本物の駅の方が [RIVAL_SLACK_M] を超えて近いことである。
+     * 点が 2 つの駅の中ほどにあるときや、乗る側と降りる側で近い駅が逆になるときは、相手にする。
+     * ただし、相手の駅が乗り降りした点から [RIVAL_MAX_M] より遠いか、線路を在来線の上限の速さで走り、乗り換えに最低の時間をかけても、
+     * この時間のうちに乗り切れない乗り継ぎは相手にしない。速さの下限や線路との合い方では絞らない
      */
-    fun rivals(c: Scored): Boolean =
-      distance(left, c.origin) <= min(distance(left, origin) + RIVAL_SLACK_M, RIVAL_MAX_M) &&
-        distance(arrived, c.destination) <= min(distance(arrived, destination) + RIVAL_SLACK_M, RIVAL_MAX_M) &&
-        c.lengthM / HOP_MAX_SPEED * 1000 + TRANSFER_MIN_MS * c.transfers <= ms
+    fun rivals(c: Scored): Boolean {
+      val ends = listOf(distance(left, origin) to distance(left, c.origin), distance(arrived, destination) to distance(arrived, c.destination))
+      if (ends.any { (_, rival) -> rival > RIVAL_MAX_M }) return false
+      if (c.lengthM / HOP_MAX_SPEED * 1000 + TRANSFER_MIN_MS * c.transfers > ms) return false
+      val rivalNearer = ends.any { (mine, rival) -> rival + RIVAL_SLACK_M < mine }
+      val mineNearer = ends.any { (mine, rival) -> mine + RIVAL_SLACK_M < rival }
+      return rivalNearer || !mineNearer
+    }
 
     private fun distance(
       p: LocationPoint,

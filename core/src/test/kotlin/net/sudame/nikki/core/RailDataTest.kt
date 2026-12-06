@@ -177,16 +177,17 @@ class RailDataTest {
     toward: RailStation,
     m: Double,
   ): (Long) -> LocationPoint {
-    val r = m / Geo.distanceM(from.latitude, from.longitude, toward.latitude, toward.longitude)
+    val r = if (m == 0.0) 0.0 else m / Geo.distanceM(from.latitude, from.longitude, toward.latitude, toward.longitude)
     return { t -> LocationPoint(t, from.latitude + (toward.latitude - from.latitude) * r, from.longitude + (toward.longitude - from.longitude) * r, 15f) }
   }
 
-  /** [boarded] の所で 5 分待って 9:00 に出て、90 秒後に [alighted] の所で点が取れ、そこにとどまった移動を推測する。 */
+  /** [boarded] の所で 5 分待って 9:00 に出て、[seconds] 秒後に [alighted] の所で点が取れ、そこにとどまった移動を推測する。 */
   private fun hopBetween(
     boarded: (Long) -> LocationPoint,
     alighted: (Long) -> LocationPoint,
+    seconds: Int = 90,
   ): RailRoute? {
-    val arrived = at(9) + 90_000L
+    val arrived = at(9) + seconds * 1000L
     val path = (55..59).map { boarded(at(8, it)) } + boarded(at(9)) + (0..3).map { alighted(arrived + it * MINUTE) }
     val move = Move(path.first().timeMs, path.last().timeMs, path)
     return RailGuess.guess(move, at(9), arrived, MoveMode.VEHICLE, network)
@@ -234,6 +235,31 @@ class RailDataTest {
         shifted(station("元町", "阪神本線"), station("元町", "東海道線"), -100.0),
       ),
     )
+  }
+
+  @Test
+  fun `乗った点が日比谷線より丸ノ内線の霞ヶ関に近い短い乗車には付けない`() {
+    // 乗った点は丸ノ内線の霞ヶ関から 6m、日比谷線の霞ヶ関から 145m。降りた点は日比谷線の銀座から 30m、丸ノ内線の銀座から 160m ほど
+    assertNull(
+      hopBetween(
+        shifted(station("霞ヶ関", "日比谷線"), station("霞ヶ関", "丸ノ内線"), 145.0),
+        shifted(station("銀座", "日比谷線"), station("銀座", "丸ノ内線"), -30.0),
+      ),
+    )
+  }
+
+  @Test
+  fun `乗った点が三田線より千代田線の大手町に近い短い乗車には付けない`() {
+    // 乗った点は千代田線の大手町の上で、三田線の大手町から 144m。降りた点は三田線の神保町の上
+    val to = station("神保町", "三田線")
+    assertNull(hopBetween(shifted(station("大手町", "三田線"), station("大手町", "千代田線"), 144.0), shifted(to, to, 0.0), seconds = 270))
+  }
+
+  @Test
+  fun `乗った点が京阪本線より大阪環状線の京橋に近い短い乗車には付けない`() {
+    // 乗った点は大阪環状線の京橋から 7m、京阪本線の京橋から 149m。降りた点は京阪本線の北浜の上
+    val to = station("北浜", "京阪本線")
+    assertNull(hopBetween(shifted(station("京橋", "京阪本線"), station("京橋", "大阪環状線"), 149.0), shifted(to, to, 0.0), seconds = 270))
   }
 
   @Test
