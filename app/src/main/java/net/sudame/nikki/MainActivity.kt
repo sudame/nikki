@@ -189,7 +189,7 @@ private fun App(
         }
 
         else -> {
-          PlacesScreen(state.places, state.placeNames, viewModel::renamePlace, viewModel::deletePlace) {
+          PlacesScreen(state.places, state.placeNames, state.placeNamesLoaded, viewModel::renamePlace, viewModel::deletePlace) {
             Column {
               SetupCard(state.setup, setupActions)
               ImportCard(state.importing, onPickTimeline)

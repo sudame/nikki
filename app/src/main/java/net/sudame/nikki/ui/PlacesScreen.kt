@@ -32,6 +32,7 @@ import net.sudame.nikki.core.KnownPlace
 fun PlacesScreen(
   places: List<KnownPlace>,
   placeNames: Map<Long, String>,
+  placeNamesLoaded: Boolean,
   onRename: (KnownPlace, String) -> Unit,
   onDelete: (KnownPlace) -> Unit,
   header: @Composable () -> Unit,
@@ -60,7 +61,8 @@ fun PlacesScreen(
             val own = place.name.ifBlank { null }
             val fetched = placeNames[place.id]
             // 候補から選んだだけの場所で名前が引けないとき（施設が消えた、通信できないなど）は、押して名前を付け直してもらう
-            Text(own ?: fetched ?: "名前を引けません。押して名前を付けてください", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
+            val fallback = if (placeNamesLoaded) "名前を引けません。押して名前を付けてください" else "（名前を読み込んでいます）"
+            Text(own ?: fetched ?: fallback, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
             if (own == null && fetched != null) GoogleMapsAttribution()
             Text("%.4f, %.4f".format(java.util.Locale.US, place.latitude, place.longitude), fontSize = 11.sp, color = Palette.faint)
           }

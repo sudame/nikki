@@ -209,8 +209,15 @@ class PlaceNamerTest {
   fun `Places API の応答から名前・場所 ID・候補を取り出す`() {
     assertEquals("見本の喫茶店", PlacesClient.displayNameOf("""{"displayName": {"text": "見本の喫茶店", "languageCode": "ja"}}"""))
     assertNull(PlacesClient.displayNameOf("{}"))
-    assertEquals("x1", PlacesClient.nearestIdOf("""{"places": [{"id": "x1"}]}"""))
-    assertNull(PlacesClient.nearestIdOf("{}"))
+    // 自動で当てる施設を選ぶときは、名前のない候補も種類つきで受け取る
+    val unnamed =
+      PlacesClient.candidatesOf(
+        """{"places": [{"id": "x1", "location": {"latitude": 35.68, "longitude": 139.76}, "types": ["train_station"]}]}""",
+        requireName = false,
+      )
+    assertEquals(listOf("train_station"), unnamed?.single()?.types)
+    assertEquals(true, unnamed?.single()?.isStation)
+    assertEquals(emptyList<PlaceCandidate>(), PlacesClient.candidatesOf("{}"))
     val candidates =
       PlacesClient.candidatesOf(
         """

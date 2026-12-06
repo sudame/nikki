@@ -75,7 +75,9 @@ fun EntrySheet(
   val note = entry.notes.firstOrNull()
   val stay = entry as? StayEntry
   val shownName = stay?.place?.name?.ifBlank { null } ?: autoName?.text
-  var placeName by rememberSaveable(entry.startMs) { mutableStateOf(shownName.orEmpty()) }
+  // 開いた時点の名前を覚えておき、保存するときはこれと比べる。開いている間に自動の名前が変わっても、本人が触っていなければ保存しない
+  val openedName by rememberSaveable(entry.startMs) { mutableStateOf(shownName.orEmpty()) }
+  var placeName by rememberSaveable(entry.startMs) { mutableStateOf(openedName) }
   var text by rememberSaveable(entry.startMs) { mutableStateOf(note?.text.orEmpty()) }
   // 候補を選んだかどうか。今の名前と同じ候補を選んでも、名前付きの場所として残すために覚える
   var picked by remember(entry.startMs) { mutableStateOf<PlaceCandidate?>(null) }
@@ -119,7 +121,7 @@ fun EntrySheet(
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
-        val editing = picked != null || placeName.trim() != shownName.orEmpty()
+        val editing = picked != null || placeName.trim() != openedName
         if (current != null && editing) {
           SeparateChoice(currentName = shownName.orEmpty(), separate = separate) { separate = it }
         }
@@ -140,7 +142,7 @@ fun EntrySheet(
       Row {
         Spacer(Modifier.weight(1f))
         TextButton(onClick = onDismiss) { Text("やめる") }
-        Button(onClick = { onSave(PlaceEdits.fromSheet(placeName, shownName, picked, separate).takeIf { stay != null }, text) }) {
+        Button(onClick = { onSave(PlaceEdits.fromSheet(placeName, openedName, picked, separate).takeIf { stay != null }, text) }) {
           Text("保存")
         }
       }

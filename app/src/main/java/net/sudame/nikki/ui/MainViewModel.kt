@@ -97,6 +97,8 @@ data class UiState(
   val places: List<KnownPlace> = emptyList(),
   /** 候補から選んだだけの場所の、引いた名前。場所の ID で引く。 */
   val placeNames: Map<Long, String> = emptyMap(),
+  /** [placeNames] を引き終えたか。引いている間は「読み込んでいます」と出す。 */
+  val placeNamesLoaded: Boolean = false,
   val setup: Setup = Setup(),
   val importing: ImportState = ImportState(),
   val candidates: CandidatesState = CandidatesState(),
@@ -225,7 +227,7 @@ class MainViewModel(
   private fun loadPlaces() {
     viewModelScope.launch {
       val places = withContext(Dispatchers.IO) { app.repository.places() }
-      _state.update { it.copy(places = places) }
+      _state.update { it.copy(places = places, placeNamesLoaded = false) }
       // 候補から選んだだけの場所は、名前を引いて一覧に出す
       val names =
         withContext(Dispatchers.IO) {
@@ -234,7 +236,7 @@ class MainViewModel(
             .mapNotNull { place -> app.placeNamer.nameOf(place.placeId!!)?.let { place.id to it } }
             .toMap()
         }
-      _state.update { it.copy(placeNames = names) }
+      _state.update { it.copy(placeNames = names, placeNamesLoaded = true) }
     }
   }
 

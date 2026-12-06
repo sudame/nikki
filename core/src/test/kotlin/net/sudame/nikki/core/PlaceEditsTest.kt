@@ -28,6 +28,12 @@ class PlaceEditsTest {
   }
 
   @Test
+  fun `欄を開いた時点の名前のまま保存したら、何も保存しない`() {
+    // シートは、開いた時点の名前を shown として渡す。開いている間に自動の名前が変わっても、触っていなければ保存しない
+    assertNull(PlaceEdits.fromSheet("見本の喫茶店", "見本の喫茶店", null, separate = false))
+  }
+
+  @Test
   fun `自動で付いた名前のままなら、何も保存しない`() {
     assertNull(PlaceEdits.fromSheet("見本の町", "見本の町", null, separate = false))
     assertNull(PlaceEdits.fromSheet("  ", "見本の町", candidate, separate = false))

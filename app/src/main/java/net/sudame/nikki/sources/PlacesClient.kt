@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
 import net.sudame.nikki.core.PlaceCandidate
+import net.sudame.nikki.core.PlaceCandidates
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -68,8 +69,12 @@ class PlacesClient(
     latitude: Double,
     longitude: Double,
   ): Lookup<String> =
-    request("$BASE/places:searchNearby", "places.id", nearbyBody(latitude, longitude, 1, NEAREST_RADIUS_M))
-      .parse(read = ::nearestIdOf)
+    // 駅を優先して選べるよう、種類つきで広めに受け取り、選ぶのは :core の PlaceCandidates.best に任せる
+    request(
+      "$BASE/places:searchNearby",
+      "places.id,places.location,places.types",
+      nearbyBody(latitude, longitude, NEAREST_COUNT, PlaceCandidates.STATION_RADIUS_M),
+    ).parse { json -> candidatesOf(json, requireName = false)?.let { PlaceCandidates.best(latitude, longitude, it)?.placeId } }
 
   override fun candidates(
     latitude: Double,
@@ -77,7 +82,7 @@ class PlacesClient(
   ): Lookup<List<PlaceCandidate>> =
     request(
       "$BASE/places:searchNearby",
-      "places.id,places.displayName,places.location,places.primaryTypeDisplayName",
+      "places.id,places.displayName,places.location,places.types,places.primaryTypeDisplayName",
       nearbyBody(latitude, longitude, CANDIDATE_COUNT, CANDIDATE_RADIUS_M),
     ).parse { json -> candidatesOf(json)?.takeIf { it.isNotEmpty() } }
 
@@ -159,8 +164,8 @@ class PlacesClient(
     private const val BASE = "https://places.googleapis.com/v1"
     private const val TIMEOUT_MS = 10_000
 
-    /** 滞在の中心からこの半径の中で、いちばん近い施設を探す。滞在の判定の半径（100m）より狭くする。 */
-    private const val NEAREST_RADIUS_M = 60.0
+    /** 自動で当てる施設を選ぶときに受け取る数。Nearby Search で一度に受け取れる上限。 */
+    private const val NEAREST_COUNT = 20
 
     /** 名前を選ぶ候補は、滞在の判定の半径より少し広く探す。滞在の中心が実際の場所からずれていても、候補に入るようにする。 */
     private const val CANDIDATE_RADIUS_M = 150.0
@@ -202,15 +207,14 @@ class PlacesClient(
           ?.takeIf { it.isNotEmpty() }
       }.getOrNull()
 
-    /** Nearby Search の応答から、いちばん近い施設の場所 ID を取り出す。施設がなければ null。 */
-    fun nearestIdOf(json: String): String? =
-      runCatching {
-        val places = JSONObject(json).optJSONArray("places") ?: JSONArray()
-        places.optJSONObject(0)?.optString("id")?.takeIf { it.isNotEmpty() }
-      }.getOrNull()
-
-    /** Nearby Search の応答から候補を取り出す。読めなければ null。 */
-    fun candidatesOf(json: String): List<PlaceCandidate>? =
+    /**
+     * Nearby Search の応答から候補を取り出す。読めなければ null。
+     * [requireName] が false なら、名前のない候補も残す（自動で当てる施設を選ぶときは場所 ID と種類だけを受け取る）。
+     */
+    fun candidatesOf(
+      json: String,
+      requireName: Boolean = true,
+    ): List<PlaceCandidate>? =
       runCatching {
         val places = JSONObject(json).optJSONArray("places") ?: JSONArray()
         (0 until places.length()).mapNotNull { i ->
@@ -222,12 +226,14 @@ class PlacesClient(
               ?.trim()
               .orEmpty()
           val location = place.optJSONObject("location") ?: return@mapNotNull null
-          if (name.isEmpty() || !location.has("latitude") || !location.has("longitude")) return@mapNotNull null
+          if ((requireName && name.isEmpty()) || !location.has("latitude") || !location.has("longitude")) return@mapNotNull null
+          val types = place.optJSONArray("types") ?: JSONArray()
           PlaceCandidate(
             name = name,
             latitude = location.getDouble("latitude"),
             longitude = location.getDouble("longitude"),
             placeId = place.optString("id").takeIf { it.isNotEmpty() },
+            types = (0 until types.length()).map { types.optString(it) },
             type = place.optJSONObject("primaryTypeDisplayName")?.optString("text")?.takeIf { it.isNotBlank() },
           )
         }

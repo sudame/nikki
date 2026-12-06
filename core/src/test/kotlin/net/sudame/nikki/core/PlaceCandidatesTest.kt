@@ -21,6 +21,38 @@ class PlaceCandidatesTest {
     assertEquals(30.0, ranked.first().distanceM, 1.0)
   }
 
+  private fun station(
+    name: String,
+    northM: Double,
+  ): PlaceCandidate {
+    val at = point(0, northM = northM)
+    return PlaceCandidate(name, at.latitude, at.longitude, placeId = name, types = listOf("train_station", "transit_station"))
+  }
+
+  @Test
+  fun `駅の中の売店より、少し離れた駅を当てる`() {
+    val kiosk = candidate("見本の売店", 5.0).copy(placeId = "kiosk")
+    val picked = PlaceCandidates.best(center.latitude, center.longitude, listOf(kiosk, station("見本の駅", 90.0)))
+    assertEquals("見本の駅", picked?.name)
+  }
+
+  @Test
+  fun `遠すぎる駅は当てず、近くの施設を当てる`() {
+    val cafe = candidate("見本の喫茶店", 20.0)
+    assertEquals("見本の喫茶店", PlaceCandidates.best(center.latitude, center.longitude, listOf(cafe, station("見本の駅", 300.0)))?.name)
+  }
+
+  @Test
+  fun `近くに何もなければ当てない`() {
+    assertEquals(null, PlaceCandidates.best(center.latitude, center.longitude, listOf(candidate("遠い店", 100.0))))
+  }
+
+  @Test
+  fun `候補の並びでも、近くの駅を先に出す`() {
+    val ranked = PlaceCandidates.rank(center.latitude, center.longitude, listOf(candidate("見本の売店", 5.0), station("見本の駅", 90.0)))
+    assertEquals(listOf("見本の駅", "見本の売店"), ranked.map { it.candidate.name })
+  }
+
   @Test
   fun `同じ名前は近いほうだけを残し、名前のないものは外す`() {
     val ranked =
