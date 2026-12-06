@@ -248,13 +248,28 @@ class MoveLegsTest {
   }
 
   @Test
-  fun `区切りごとの時間の和は移動の時間と同じになる`() {
-    // 10 分 15 秒、10 分 15 秒、9 分 30 秒。区切りごとに切り捨てると 29 分になる
-    val bounds = listOf(at(8), at(8, 10) + 15_000, at(8, 20) + 30_000, at(8, 30))
+  fun `区切りの時間は、画面に出す区切りの時刻の差にする`() {
+    // 8:10:00、8:22:50、8:43:10、8:52:10。画面の時刻は 8:10・8:22・8:43・8:52 になる。
+    // 経った時間で端数を配ると 13 分・20 分・9 分になり、8:10 に 13 分を足しても 8:22 にならない
+    val bounds = listOf(at(8, 10), at(8, 22) + 50_000, at(8, 43) + 10_000, at(8, 52) + 10_000)
     val legs = bounds.zipWithNext { a, b -> Leg(a, b, MoveMode.WALK, emptyList(), 0) }
-    val entry = MoveEntry(Move(at(8), at(8, 30), emptyList()), legs, 0, emptyList(), emptyList())
+    val entry = MoveEntry(Move(bounds.first(), bounds.last(), emptyList()), legs, 0, emptyList(), emptyList())
 
-    assertEquals(30 * MINUTE, entry.legDurationsMs.sum())
-    assertEquals(listOf(10 * MINUTE, 10 * MINUTE, 10 * MINUTE), entry.legDurationsMs)
+    assertEquals(listOf(12 * MINUTE, 21 * MINUTE, 9 * MINUTE), entry.legDurationsMs)
+    assertEquals(Format.span(entry.startMs, entry.endMs), entry.legDurationsMs.sum())
+  }
+
+  @Test
+  fun `日の境目で切った移動の終わりと区切りの境目が同じ点の空きにあっても、経路を戻らない`() {
+    // 3:40 から乗り物で進み、3:50 の点のあとは 4:10 まで点がない。その空きの 3:55 に歩きの知らせが来て、4 時で日が切れた
+    val ride = (40..50).map { point(at(3, it), northM = (it - 40) * 400.0) }
+    val move = Move(at(3, 40), at(4), ride + point(at(4, 10), northM = 4600.0))
+    val events = listOf(ActivityEvent(at(3, 40), ActivityKind.IN_VEHICLE), ActivityEvent(at(3, 55), ActivityKind.WALKING))
+    val legs = split(move, events)
+
+    // 日の中の道のりは、4 時の位置（3:50 と 4:10 の点のまん中、北へ 4300m）までの分だけ
+    val inDay = Geo.pathLengthM(ride + point(at(4), northM = 4300.0))
+    assertEquals(inDay, legs.sumOf { it.distanceM }, 1.0)
+    assertTrue(legs.zipWithNext().all { (a, b) -> a.path.last() == b.path.first() })
   }
 }

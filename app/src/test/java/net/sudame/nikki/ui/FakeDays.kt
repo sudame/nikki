@@ -64,13 +64,14 @@ object FakeDays {
     return MoveEntry(Move(from, to, path), listOf(Leg(from, to, mode, path, steps, rail)), steps, emptyList(), emptyList())
   }
 
-  /** 移動の 1 区切りの見本。[minutes] 分で、北東へ [distanceDeg] 度だけ進む。 */
+  /** 移動の 1 区切りの見本。[minutes] 分と [seconds] 秒で、北東へ [distanceDeg] 度だけ進む。 */
   data class LegSpec(
     val minutes: Int,
     val mode: MoveMode,
     val distanceDeg: Double,
     val steps: Long = 0,
     val rail: RailRoute? = null,
+    val seconds: Int = 0,
   )
 
   /** [from] から、[specs] の区切りを順につないだ移動。 */
@@ -83,7 +84,7 @@ object FakeDays {
     val legs =
       specs.map { spec ->
         val start = point(t, d, d)
-        t += spec.minutes * 60_000L
+        t += spec.minutes * 60_000L + spec.seconds * 1_000L
         d += spec.distanceDeg
         Leg(start.timeMs, t, spec.mode, listOf(start, point(t, d, d)), spec.steps, spec.rail)
       }
@@ -209,12 +210,15 @@ object FakeDays {
     )
   }
 
-  /** 徒歩・電車・徒歩の通勤と、種類の分からない乗り物の移動がある日。 */
+  /**
+   * 徒歩・電車・徒歩の通勤と、種類の分からない乗り物の移動がある日。
+   * 区切りの境目は 8:22:50 と 8:43:10 で、秒の端数がある。画面の時刻と区切りの時間が合うかを見る。
+   */
   val commute =
     trip(
       at(8, 10),
-      LegSpec(12, MoveMode.WALK, 0.006, steps = 1_300),
-      LegSpec(21, MoveMode.TRAIN, 0.06, rail = RailRoute(listOf("さくら線"), listOf(listOf("みなみ台"), listOf("きた浜")))),
+      LegSpec(12, MoveMode.WALK, 0.006, steps = 1_300, seconds = 50),
+      LegSpec(20, MoveMode.TRAIN, 0.06, rail = RailRoute(listOf("さくら線"), listOf(listOf("みなみ台"), listOf("きた浜"))), seconds = 20),
       LegSpec(9, MoveMode.WALK, 0.004, steps = 900),
     )
   val ride = move(at(17, 30), at(17, 55), MoveMode.VEHICLE, 0.08)

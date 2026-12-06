@@ -357,7 +357,7 @@ private fun StayRow(
       }
       // Places API から引いた名前には、規約どおり帰属を添える
       if (own == null && autoName?.fromGoogle == true) GoogleMapsAttribution()
-      val parts = listOfNotNull("〜$end", Format.duration(entry.endMs - entry.startMs), entry.steps.takeIf { it > 0 }?.let(Format::steps))
+      val parts = listOfNotNull("〜$end", Format.duration(Format.span(entry.startMs, entry.endMs)), entry.steps.takeIf { it > 0 }?.let(Format::steps))
       Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(top = 2.dp))
       // その時刻にあったカレンダーの予定
       events.forEach { EventLine(it, date, zone) }
@@ -373,7 +373,7 @@ private fun MoveRow(
   zone: ZoneId,
   onClick: () -> Unit,
 ) {
-  val total = moveParts(entry.endMs - entry.startMs, entry.distanceM, entry.steps)
+  val total = moveParts(Format.span(entry.startMs, entry.endMs), entry.distanceM, entry.steps)
   Rail(Format.clock(entry.startMs, date, zone), entry.mode.color(), dashed = true, onClick = onClick) {
     Column(Modifier.padding(start = 4.dp, top = 10.dp, bottom = 10.dp)) {
       val single = entry.legs.singleOrNull()
