@@ -64,8 +64,10 @@ import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.Entry
 import net.sudame.nikki.core.Format
 import net.sudame.nikki.core.MoveEntry
+import net.sudame.nikki.core.MoveMode
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
+import net.sudame.nikki.core.RailRoute
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.YearsAgo
 import net.sudame.nikki.core.YearsAgoGlance
@@ -396,7 +398,7 @@ private fun StayRow(
       }
       // Places API から引いた名前には、規約どおり帰属を添える
       if (own == null && autoName?.fromGoogle == true) GoogleMapsAttribution()
-      val parts = listOfNotNull("〜$end", Format.duration(entry.endMs - entry.startMs), entry.steps.takeIf { it > 0 }?.let(Format::steps))
+      val parts = listOfNotNull("〜$end", Format.duration(Format.span(entry.startMs, entry.endMs)), entry.steps.takeIf { it > 0 }?.let(Format::steps))
       Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(top = 2.dp))
       // その時刻にあったカレンダーの予定
       EventLines(events, eventsOpen, date, zone, onToggleEvents)
@@ -412,33 +414,76 @@ private fun MoveRow(
   zone: ZoneId,
   onClick: () -> Unit,
 ) {
-  val color = entry.mode.color()
-  Rail(Format.clock(entry.startMs, date, zone), color, dashed = true, onClick = onClick) {
+  val total = moveParts(Format.span(entry.startMs, entry.endMs), entry.distanceM, entry.steps)
+  Rail(Format.clock(entry.startMs, date, zone), entry.mode.color(), dashed = true, onClick = onClick) {
     Column(Modifier.padding(start = 4.dp, top = 10.dp, bottom = 10.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-          Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(color.copy(alpha = 0.14f))
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-        ) {
-          Text(entry.mode.label, fontSize = 12.sp, color = color, fontWeight = FontWeight.Bold)
+      val single = entry.legs.singleOrNull()
+      if (single != null) {
+        LegLine(single.mode, single.rail, total, clock = null)
+      } else {
+        // 徒歩・電車・徒歩のように手段が変わる移動は、Google マップのタイムラインのように区切りごとに 1 行ずつ並べる
+        Text(total.joinToString(" · "), fontSize = 12.sp, color = Palette.sub)
+        val durations = entry.legDurationsMs
+        entry.legs.forEachIndexed { i, leg ->
+          Spacer(Modifier.height(6.dp))
+          LegLine(leg.mode, leg.rail, moveParts(durations[i], leg.distanceM, leg.steps), Format.clock(leg.startMs, date, zone))
         }
-        val parts =
-          listOfNotNull(
-            Format.duration(entry.endMs - entry.startMs),
-            entry.segment.distanceM
-              .takeIf { it >= 50 }
-              ?.let(Format::distance),
-            entry.steps.takeIf { it > 0 }?.let(Format::steps),
-          )
-        Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(start = 8.dp))
-      }
-      // 路線は同梱の鉄道データからの推測。出典は設定の画面に出す
-      entry.rail?.let {
-        Text(it.label, fontSize = 14.sp, color = Palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
       }
       Extras(entry.photos, entry.notes)
+    }
+  }
+}
+
+private fun moveParts(
+  durationMs: Long,
+  distanceM: Double,
+  steps: Long,
+): List<String> =
+  listOfNotNull(
+    Format.duration(durationMs),
+    distanceM.takeIf { it >= 50 }?.let(Format::distance),
+    steps.takeIf { it > 0 }?.let(Format::steps),
+  )
+
+/** 移動の 1 区切り。手段の札、時間と道のり、電車なら乗った駅と路線を出す。[clock] は区切りの始まりの時刻。 */
+@Composable
+private fun LegLine(
+  mode: MoveMode,
+  rail: RailRoute?,
+  parts: List<String>,
+  clock: String?,
+) {
+  val color = mode.color()
+  val indent = 40.dp
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    if (clock != null) Text(clock, fontSize = 12.sp, color = Palette.sub, modifier = Modifier.width(indent))
+    Box(
+      Modifier
+        .clip(RoundedCornerShape(6.dp))
+        .background(color.copy(alpha = 0.14f))
+        .padding(horizontal = 8.dp, vertical = 2.dp),
+    ) {
+      Text(mode.label, fontSize = 12.sp, color = color, fontWeight = FontWeight.Bold)
+    }
+    Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(start = 8.dp))
+  }
+  // 路線と駅は同梱の鉄道データからの推測。出典は設定の画面に出す
+  // 駅と路線を 1 行に 1 つずつ並べる。1 行に詰めると、長い名前の途中で折り返して読みにくい。路線は駅より薄く、少し下げて出す。
+  // FlowRow は使わない。タイムラインの行は中身の高さを先に測るが、FlowRow はその測り方で高さを正しく返さず、下が切れる
+  rail?.let {
+    Column(Modifier.padding(top = 4.dp, start = if (clock != null) indent else 0.dp)) {
+      // 駅の名前がなければ、路線名だけを太字で出す
+      if (it.stations.isEmpty()) {
+        Text(it.label, fontSize = 14.sp, color = Palette.ink, fontWeight = FontWeight.Bold)
+        return@Column
+      }
+      it.parts.forEach { part ->
+        if (part.isStation) {
+          Text(part.text, fontSize = 14.sp, color = Palette.ink, fontWeight = FontWeight.Bold)
+        } else {
+          Text(part.text, fontSize = 13.sp, color = Palette.sub, modifier = Modifier.padding(start = 12.dp, top = 1.dp, bottom = 1.dp))
+        }
+      }
     }
   }
 }

@@ -17,7 +17,7 @@ class CalendarEventsTest {
   private fun move(
     from: Long,
     to: Long,
-  ) = MoveEntry(Move(from, to, emptyList()), MoveMode.WALK, steps = 0, photos = emptyList(), notes = emptyList())
+  ) = MoveEntry(Move(from, to, emptyList()), listOf(Leg(from, to, MoveMode.WALK, emptyList(), 0)), steps = 0, photos = emptyList(), notes = emptyList())
 
   private fun event(
     title: String,

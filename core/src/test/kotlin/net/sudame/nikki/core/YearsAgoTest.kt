@@ -93,7 +93,8 @@ class YearsAgoTest {
     from: Long,
     to: Long,
     photos: List<Photo> = emptyList(),
-  ): MoveEntry = MoveEntry(Move(from, to, listOf(point(from), point(to))), MoveMode.WALK, 0, photos, emptyList())
+  ): MoveEntry =
+    MoveEntry(Move(from, to, listOf(point(from), point(to))), listOf(Leg(from, to, MoveMode.WALK, listOf(point(from), point(to)), 0)), 0, photos, emptyList())
 
   private fun timeline(
     entries: List<Entry>,
