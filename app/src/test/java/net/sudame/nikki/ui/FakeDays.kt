@@ -14,6 +14,7 @@ import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.RailRoute
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayEntry
+import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.sources.PlaceName
 import java.time.LocalDate
 import java.time.YearMonth
@@ -120,6 +121,7 @@ object FakeDays {
           station.startMs to PlaceName("みなみ台駅", fromGoogle = true),
           cafe.startMs to PlaceName("喫茶こもれび", fromGoogle = true),
         ),
+      firstVisits = setOf(park.startMs),
       dayNote = "よく晴れて、歩くのが気持ちよかった。",
       dayNoteLoaded = true,
       events =
@@ -151,6 +153,8 @@ object FakeDays {
       date = date,
       timeline = timeline(listOf(own, train, auto)),
       names = mapOf(auto.startMs to PlaceName("架空の総合文化センター 大ホール棟 2 階 北側ロビー 臨時受付カウンター", fromGoogle = true)),
+      // 長い名前でも「はじめて」が押し出されて消えないかを見る
+      firstVisits = setOf(own.startMs, auto.startMs),
       dayNote = "",
       dayNoteLoaded = true,
       events =
@@ -160,6 +164,19 @@ object FakeDays {
     )
   }
 
-  /** 位置の記録がない日。 */
-  val emptyDay = DayState(date = date, timeline = timeline(emptyList()), dayNoteLoaded = true)
+  /** 位置の記録がない日。1 年前の同じ日の記録はあるので、ふり返りだけが出る。 */
+  val emptyDay: DayState by lazy {
+    val yearAgo = date.minusYears(1)
+    val shift = DayClock.startOf(yearAgo, zone) - DayClock.startOf(date, zone)
+    val stays = listOf(home, cafe).map { it.copy(segment = it.segment.copy(startMs = it.startMs + shift, endMs = it.endMs + shift)) }
+    val glance = YearsAgoGlance(years = 1, date = yearAgo, stays = stays, photos = emptyList())
+    DayState(
+      date = date,
+      timeline = timeline(emptyList()),
+      dayNoteLoaded = true,
+      yearsAgo = listOf(glance),
+      yearsAgoNames = mapOf(stays[1].startMs to PlaceName("喫茶こもれび", fromGoogle = true)),
+      yearsAgoNamed = setOf(glance),
+    )
+  }
 }
