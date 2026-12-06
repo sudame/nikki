@@ -9,7 +9,7 @@ import java.time.ZoneId
 
 /**
  * 1 日の天気を、保存したものから、なければ Open-Meteo から引く。
- * 過ぎた日のそろった天気は保存して二度と問わない。最近の日の天気は値が変わりうるので保存せず、アプリを開いている間だけしばらく覚える。
+ * 過去の天気の API から取ったそろった天気は保存して二度と問わない。予報の API から取った最近の日の天気は値が変わりうるので保存せず、アプリを開いている間だけしばらく覚える。
  */
 class WeatherSource(
   private val repository: Repository,
@@ -43,7 +43,7 @@ class WeatherSource(
     if (missing.isEmpty()) return found
     val fetched = lookup.fetch(date, zone, missing, api) ?: return found
     for (weather in fetched) {
-      if (Weathers.storable(date, today, zone, weather)) {
+      if (Weathers.storable(date, today, zone, weather, api)) {
         repository.saveWeather(date, weather)
       } else {
         memory[memoryKey(date, weather.spot)] = Remembered(nowMs, weather)

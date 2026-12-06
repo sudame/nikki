@@ -11,7 +11,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.time.LocalDate
 import java.time.ZoneId
@@ -45,7 +44,7 @@ class WeatherClient : WeatherLookup {
   }
 
   private fun request(url: String): String? {
-    val connection = URL(url).openConnection() as HttpURLConnection
+    val connection = openHttp(url)
     return try {
       connection.connectTimeout = CONNECT_TIMEOUT_MS
       connection.readTimeout = READ_TIMEOUT_MS

@@ -101,6 +101,42 @@ class WeatherSourceTest {
   }
 
   @Test
+  fun `予報の API から取った 2 日から 7 日前の天気は保存せず、しばらくだけ覚える`() {
+    for (daysAgo in 2L..7L) {
+      val date = today.minusDays(daysAgo)
+      var now = 0L
+      val lookup = FakeLookup { spots -> spots.map { full(it, date) } }
+      val source = WeatherSource(repository, lookup) { now }
+
+      source.forDay(date, today, zone, listOf(home))
+      source.forDay(date, today, zone, listOf(home))
+      assertEquals(listOf(listOf(home.key) to WeatherApi.FORECAST), lookup.calls)
+      assertTrue(repository.weather(date, listOf(home)).isEmpty())
+
+      // 覚えた分が切れたら問い直す。のちに過去の天気の API に移ったら、その値を保存する
+      now += WeatherSource.REMEMBER_MS
+      source.forDay(date, today, zone, listOf(home))
+      assertEquals(2, lookup.calls.size)
+    }
+  }
+
+  @Test
+  fun `予報の API の日だったものも、8 日前になれば過去の天気の API から取って保存する`() {
+    val date = today.minusDays(7)
+    val lookup = FakeLookup { spots -> spots.map { full(it, date) } }
+    WeatherSource(repository, lookup).forDay(date, today, zone, listOf(home))
+    assertTrue(repository.weather(date, listOf(home)).isEmpty())
+
+    val later = today.plusDays(1)
+    WeatherSource(repository, lookup).forDay(date, later, zone, listOf(home))
+    assertEquals(WeatherApi.ARCHIVE, lookup.calls.last().second)
+    assertEquals(1, repository.weather(date, listOf(home)).size)
+    // 保存したので、もう問わない
+    WeatherSource(repository, lookup).forDay(date, later, zone, listOf(home))
+    assertEquals(2, lookup.calls.size)
+  }
+
+  @Test
   fun `欠けた天気は保存しない`() {
     val date = today.minusDays(30)
     val lookup = FakeLookup { spots -> spots.map { full(it, date).copy(day = null) } }
