@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity() {
       // 一部だけ許可しているときは、もう一度求めるとシステムが写真を選び直す画面を出す
       photos = { ask(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.ACCESS_MEDIA_LOCATION) },
       steps = ::askSteps,
+      calendar = { ask(Manifest.permission.READ_CALENDAR) },
     )
   }
 
