@@ -80,6 +80,26 @@ class WeatherClientTest {
   }
 
   @Test
+  fun `問い合わせた時点と対象の日で時差が違っても、対象の日の値を取る`() {
+    // 冬に夏の日を問うと、Open-Meteo は問い合わせた時点の時差（+1 時間）で 0 時を数える
+    val berlin = ZoneId.of("Europe/Berlin")
+    val summer = LocalDate.of(2026, 7, 1)
+    val offset = 3600L
+    val midnight = summer.atStartOfDay(java.time.ZoneOffset.ofTotalSeconds(offset.toInt())).toEpochSecond()
+    val times = (0 until 48).map { midnight + it * 3600L }
+    val body =
+      """
+      {"utc_offset_seconds":$offset,
+       "hourly":{"time":$times,"temperature_2m":${times.map { 20.0 }},"weather_code":${times.map { 1 }}},
+       "daily":{"time":[$midnight,${midnight + 86_400}],"weather_code":[1,2],"temperature_2m_max":[28.0,25.0],"temperature_2m_min":[15.0,14.0]}}
+      """.trimIndent()
+    val weather = WeatherClient.parse(body, summer, berlin, listOf(home))!!.single()
+    assertEquals(28.0, weather.day!!.maxC, 0.0)
+    // 4 時から翌 4 時までの 24 時刻がそろう
+    assertEquals(24, weather.hours.size)
+  }
+
+  @Test
   fun `形が崩れていたら null`() {
     assertNull(WeatherClient.parse("not json", date, zone, listOf(home)))
     // 地点の数が合わない

@@ -15,6 +15,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 
 /** 天気を引くもの。テストでは偽物に差し替える。 */
 fun interface WeatherLookup {
@@ -144,7 +145,14 @@ class WeatherClient : WeatherLookup {
     ): DayWeather? {
       val daily = item.optJSONObject("daily") ?: return null
       val times = daily.optJSONArray("time") ?: return null
-      val midnight = date.atStartOfDay(zone).toEpochSecond()
+      // Open-Meteo は 1 日の値の 0 時を、問い合わせた時点の時差で数える。夏時間の前後で対象の日と時差が違っても合うよう、応答の時差を使う
+      val offset = item.optInt("utc_offset_seconds", Int.MIN_VALUE)
+      val midnight =
+        if (offset == Int.MIN_VALUE) {
+          date.atStartOfDay(zone).toEpochSecond()
+        } else {
+          date.atStartOfDay(ZoneOffset.ofTotalSeconds(offset)).toEpochSecond()
+        }
       val index = (0 until times.length()).firstOrNull { times.optLong(it) == midnight } ?: return null
       val code = daily.optJSONArray("weather_code")?.let { numberAt(it, index) } ?: return null
       val max = daily.optJSONArray("temperature_2m_max")?.let { numberAt(it, index) } ?: return null

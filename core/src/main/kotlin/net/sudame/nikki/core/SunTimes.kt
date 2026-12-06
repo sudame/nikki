@@ -10,20 +10,21 @@ import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.tan
 
-/** 日の出と日の入りの時刻（Unix 時刻のミリ秒）。白夜や極夜でその日に起きなければ null。 */
+/** 日の出と日の入りの時刻（Unix 時刻のミリ秒）。日の入りは、夜中の 0 時を過ぎて翌日になることがある。 */
 data class SunTimes(
-  val sunriseMs: Long?,
-  val sunsetMs: Long?,
+  val sunriseMs: Long,
+  val sunsetMs: Long,
 ) {
   companion object {
     /** 大気の屈折と太陽の半径の分だけ、地平線より下で日の出とみなす（天頂からの角度）。 */
     private const val ZENITH_DEG = 90.833
     private const val MINUTE_MS = 60_000L
-    private const val DAY_MINUTES = 1440.0
+    private const val DAY_MS = 86_400_000L
 
     /**
      * [date]（[zone] の暦の日）の、地点での日の出と日の入り。端末の中だけで計算する。
-     * 計算は NOAA の太陽の位置の近似式で、誤差は中緯度で 1 分ほど。どちらも起きない日は null。
+     * 計算は NOAA の太陽の位置の近似式で、誤差は中緯度で 1 分ほど。
+     * その日の南中から前後へ求めるので、日の入りはいつも日の出より後になる。白夜や極夜で日の出か日の入りがない日は null。
      */
     fun of(
       date: LocalDate,
@@ -32,58 +33,69 @@ data class SunTimes(
       zone: ZoneId,
     ): SunTimes? {
       val midnightUtcMs = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-      // 時差のある地点でも、その暦の日の昼に近い方の日の出と日の入りを選ぶ
       val localNoonMs =
         date
           .atTime(12, 0)
           .atZone(zone)
           .toInstant()
           .toEpochMilli()
-      val sunrise = event(midnightUtcMs, localNoonMs, latitude, longitude, rising = true)
-      val sunset = event(midnightUtcMs, localNoonMs, latitude, longitude, rising = false)
-      if (sunrise == null && sunset == null) return null
+      // その地点の暦の日の昼にいちばん近い南中を、その日の南中とする
+      val noonMs = nearest(midnightUtcMs + minutes(position(localNoonMs, latitude, longitude).noonMinutes), localNoonMs)
+      val sunrise = event(midnightUtcMs, noonMs, latitude, longitude, rising = true) ?: return null
+      val sunset = event(midnightUtcMs, noonMs, latitude, longitude, rising = false) ?: return null
       return SunTimes(sunrise, sunset)
     }
 
-    /** 「日の出 6:41 · 日の入り 16:28」。どちらもなければ空。 */
+    /** 「日の出 6:41 · 日の入り 16:28」。夜中の 0 時を過ぎた日の入りは「24:05」のように書く。 */
     fun text(
       sun: SunTimes,
       date: LocalDate,
       zone: ZoneId,
-    ): String =
-      listOfNotNull(
-        sun.sunriseMs?.let { "日の出 ${Format.clock(it, date, zone)}" },
-        sun.sunsetMs?.let { "日の入り ${Format.clock(it, date, zone)}" },
-      ).joinToString(" · ")
+    ): String = "日の出 ${Format.clock(sun.sunriseMs, date, zone)} · 日の入り ${Format.clock(sun.sunsetMs, date, zone)}"
 
     private fun event(
       midnightUtcMs: Long,
-      localNoonMs: Long,
+      noonMs: Long,
       latitude: Double,
       longitude: Double,
       rising: Boolean,
     ): Long? {
-      // 昼の近くで一度求め、その時刻で太陽の位置を求め直して精度を上げる
-      var guessMs = localNoonMs
+      // 南中で一度求め、求めた時刻で太陽の位置を求め直して精度を上げる
+      var guessMs = noonMs
       repeat(2) {
-        val minutes = eventMinutes(guessMs, latitude, longitude, rising) ?: return null
-        // 求めた分は UTC の 0 時から数えたもの。その地点の暦の日の昼に近い日へ寄せる
-        var at = midnightUtcMs + (minutes * MINUTE_MS).roundToLong()
-        val dayMs = (DAY_MINUTES * MINUTE_MS).toLong()
-        while (at - localNoonMs > dayMs / 2) at -= dayMs
-        while (localNoonMs - at > dayMs / 2) at += dayMs
-        guessMs = at
+        val position = position(guessMs, latitude, longitude)
+        val halfDay = position.halfDayMinutes ?: return null
+        val noon = nearest(midnightUtcMs + minutes(position.noonMinutes), noonMs)
+        guessMs = if (rising) noon - minutes(halfDay) else noon + minutes(halfDay)
       }
       return guessMs
     }
 
-    /** [timeMs] の太陽の位置での、UTC の 0 時から数えた日の出か日の入りの分。起きなければ null。 */
-    private fun eventMinutes(
+    private fun minutes(value: Double): Long = (value * MINUTE_MS).roundToLong()
+
+    /** [timeMs] を 1 日ずつずらし、[aroundMs] からいちばん近い時刻にする。 */
+    private fun nearest(
+      timeMs: Long,
+      aroundMs: Long,
+    ): Long {
+      var at = timeMs
+      while (at - aroundMs > DAY_MS / 2) at -= DAY_MS
+      while (aroundMs - at > DAY_MS / 2) at += DAY_MS
+      return at
+    }
+
+    /** 南中の時刻（UTC の 0 時から数えた分）と、南中から日の出・日の入りまでの分。日の出か日の入りがなければ後者は null。 */
+    private class Position(
+      val noonMinutes: Double,
+      val halfDayMinutes: Double?,
+    )
+
+    /** [timeMs] の太陽の位置。 */
+    private fun position(
       timeMs: Long,
       latitude: Double,
       longitude: Double,
-      rising: Boolean,
-    ): Double? {
+    ): Position {
       val julianDay = timeMs / 86_400_000.0 + 2_440_587.5
       val t = (julianDay - 2_451_545.0) / 36_525.0
       val meanLong = (280.46646 + t * (36_000.76983 + t * 0.0003032)).mod(360.0)
@@ -109,10 +121,9 @@ data class SunTimes(
           )
       val lat = Math.toRadians(latitude)
       val cosHourAngle = cos(Math.toRadians(ZENITH_DEG)) / (cos(lat) * cos(declination)) - tan(lat) * tan(declination)
-      if (cosHourAngle !in -1.0..1.0) return null
-      val hourAngle = Math.toDegrees(acos(cosHourAngle))
       val solarNoon = 720 - 4 * longitude - equationOfTime
-      return if (rising) solarNoon - 4 * hourAngle else solarNoon + 4 * hourAngle
+      val halfDay = if (cosHourAngle in -1.0..1.0) 4 * Math.toDegrees(acos(cosHourAngle)) else null
+      return Position(solarNoon, halfDay)
     }
   }
 }
