@@ -88,13 +88,27 @@ class WeatherTest {
   }
 
   @Test
-  fun `おとといより前で、そろった天気だけを保存する`() {
+  fun `過去の天気の API から取った、そろった天気だけを保存する`() {
     val full = SpotWeather(WeatherSpot.of(35.0, 139.0), DayWeather(1, 10.0, 2.0), (0 until 24).map { HourWeather(at(4) + it * 3_600_000L, 5.0, 1) })
-    assertTrue(Weathers.storable(DAY.minusDays(2), DAY, TOKYO, full))
-    assertFalse(Weathers.storable(DAY.minusDays(1), DAY, TOKYO, full))
-    assertFalse(Weathers.storable(DAY, DAY, TOKYO, full))
-    assertFalse(Weathers.storable(DAY.minusDays(2), DAY, TOKYO, full.copy(day = null)))
-    assertFalse(Weathers.storable(DAY.minusDays(2), DAY, TOKYO, full.copy(hours = full.hours.drop(1))))
+    val old = DAY.minusDays(8)
+    assertTrue(Weathers.storable(old, DAY, TOKYO, full, WeatherApi.ARCHIVE))
+    assertTrue(Weathers.storable(DAY.minusYears(5), DAY, TOKYO, full, WeatherApi.ARCHIVE))
+    assertFalse(Weathers.storable(old, DAY, TOKYO, full.copy(day = null), WeatherApi.ARCHIVE))
+    assertFalse(Weathers.storable(old, DAY, TOKYO, full.copy(hours = full.hours.drop(1)), WeatherApi.ARCHIVE))
+  }
+
+  @Test
+  fun `予報の API から取った天気は、過ぎた日でも保存しない`() {
+    val full = SpotWeather(WeatherSpot.of(35.0, 139.0), DayWeather(1, 10.0, 2.0), (0 until 24).map { HourWeather(at(4) + it * 3_600_000L, 5.0, 1) })
+    // 予報の API の過去の値は、あとで過去の天気の API の再解析の値と食い違う
+    for (daysAgo in 0L..7L) {
+      assertFalse(Weathers.storable(DAY.minusDays(daysAgo), DAY, TOKYO, full, WeatherApi.FORECAST))
+    }
+    assertFalse(Weathers.storable(DAY.minusDays(30), DAY, TOKYO, full, WeatherApi.FORECAST))
+    // 過去の天気の API の値でも、再解析がまだ入っていない最近の日は保存しない
+    for (daysAgo in 0L..7L) {
+      assertFalse(Weathers.storable(DAY.minusDays(daysAgo), DAY, TOKYO, full, WeatherApi.ARCHIVE))
+    }
   }
 
   @Test
@@ -105,8 +119,8 @@ class WeatherTest {
     val start = DayClock.startOf(date, zone)
     val hours = (0 until 23).map { HourWeather(start + it * 3_600_000L, 5.0, 1) }
     val weather = SpotWeather(WeatherSpot.of(52.0, 13.0), DayWeather(1, 10.0, 2.0), hours)
-    assertTrue(Weathers.storable(date, date.plusDays(5), zone, weather))
-    assertFalse(Weathers.storable(date, date.plusDays(5), zone, weather.copy(hours = hours.drop(1))))
+    assertTrue(Weathers.storable(date, date.plusDays(10), zone, weather, WeatherApi.ARCHIVE))
+    assertFalse(Weathers.storable(date, date.plusDays(10), zone, weather.copy(hours = hours.drop(1)), WeatherApi.ARCHIVE))
   }
 
   @Test

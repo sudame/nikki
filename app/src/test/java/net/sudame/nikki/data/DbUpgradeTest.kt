@@ -93,7 +93,7 @@ class DbUpgradeTest {
   }
 
   @Test
-  fun `天気の表がすでにある版 8 からでも上げられ、保存した天気は残る`() {
+  fun `天気の表がすでにある版 8 からでも上げられる`() {
     // 天気の表を版 8 で足していた途中のビルドの DB。版 9 で表を作り直そうとして落ちないことを確かめる
     val name = "upgrade8-weather.db"
     context.deleteDatabase(name)
@@ -104,16 +104,53 @@ class DbUpgradeTest {
       db.version = 8
     }
 
+    assertWeatherWorks(Repository(Db(context, name)))
+  }
+
+  @Test
+  fun `版 10 から上げると保存した天気を消し、ほかの記録は残す`() {
+    // 前の版では予報の API の値も保存していた。どれが予報の値か見分けられないので、すべて引き直す
+    val name = "upgrade10-weather.db"
+    context.deleteDatabase(name)
+    val date = LocalDate.of(2026, 11, 1)
+    val spot = WeatherSpot.of(35.0, 139.0)
+    Repository(Db(context, name)).run {
+      saveWeather(date, SpotWeather(spot, DayWeather(1, 10.0, 2.0), listOf(HourWeather(100, 5.0, 1))))
+      addSleepSegment(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL))
+    }
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("INSERT INTO place_ref VALUES ('1,2', 'x')")
+      db.version = 10
+    }
+
     val repository = Repository(Db(context, name))
-    assertEquals(
-      10.0,
-      repository
-        .weather(date, listOf(spot))
-        .single()
-        .day!!
-        .maxC,
-      0.0,
-    )
+    assertTrue(repository.weather(date, listOf(spot)).isEmpty())
+    val hours =
+      SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+        db.rawQuery("SELECT COUNT(*) FROM weather_hour", null).use { c ->
+          c.moveToFirst()
+          c.getInt(0)
+        }
+      }
+    assertEquals(0, hours)
+    assertEquals("x", repository.placeRef("1,2"))
+    assertEquals(listOf(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL)), repository.sleepSegments(0, 10_000))
+    assertWeatherWorks(repository)
+  }
+
+  @Test
+  fun `天気の表がない版 10 の DB を上げても落ちず、天気を保存できる`() {
+    // 版の番号がぶつかって移行が飛んだ DB でも、天気を消す前に表を作る
+    val name = "upgrade10-no-weather.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("DROP TABLE weather_day")
+      db.execSQL("DROP TABLE weather_hour")
+      db.version = 10
+    }
+
+    assertWeatherWorks(Repository(Db(context, name)))
   }
 
   /** 天気の表があり、保存して読み戻せる。 */
@@ -235,15 +272,15 @@ class DbUpgradeTest {
   }
 
   @Test
-  fun `版 10 から上げると、一言に書いた時刻の列が足され、前の一言は指す時刻のまま書いた時刻が分からない`() {
-    val name = "upgrade10.db"
+  fun `版 11 から上げると、一言に書いた時刻の列が足され、前の一言は指す時刻のまま書いた時刻が分からない`() {
+    val name = "upgrade11.db"
     context.deleteDatabase(name)
     Db(context, name).writableDatabase.close()
     SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
       db.execSQL("DROP TABLE note")
       db.execSQL("CREATE TABLE note (id INTEGER PRIMARY KEY AUTOINCREMENT, time_ms INTEGER NOT NULL, text TEXT NOT NULL)")
       db.execSQL("INSERT INTO note (time_ms, text) VALUES (1000, '前に書いた一言')")
-      db.version = 10
+      db.version = 11
     }
 
     val repository = Repository(Db(context, name))
@@ -259,7 +296,7 @@ class DbUpgradeTest {
     Db(context, name).writableDatabase.close()
     SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
       db.execSQL("INSERT INTO note (time_ms, text, written_ms) VALUES (1000, '一言', 5000)")
-      db.version = 10
+      db.version = 11
     }
 
     val repository = Repository(Db(context, name))
@@ -273,7 +310,7 @@ class DbUpgradeTest {
     Db(context, name).writableDatabase.close()
     SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
       db.execSQL("DROP TABLE note")
-      db.version = 10
+      db.version = 11
     }
 
     val repository = Repository(Db(context, name))
