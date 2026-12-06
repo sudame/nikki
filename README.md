@@ -34,10 +34,10 @@ maps.apiKey=AIza...
 
 ## データの出典
 
-電車の路線名の推測に、「国土数値情報（鉄道データ）」（国土交通省）（https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html）を加工して作成した `app/src/main/assets/rail.bin` を使っています。
+電車の路線名の推測に、「[国土数値情報（鉄道データ）](https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html)」（国土交通省）を加工して作成した `app/src/main/assets/rail.bin` を使っています。
 国土数値情報利用規約（CC BY 4.0 互換）に従って同梱しています。作り直すときは `mise run rail-data` を実行します。
 
-天気と気温は Open-Meteo.com（https://open-meteo.com/）のデータ（CC BY 4.0）を使っています。リポジトリには入れず、アプリが日ごとに問い合わせます。
+天気と気温は [Open-Meteo.com](https://open-meteo.com/)のデータ（CC BY 4.0）を使っています。リポジトリには入れず、アプリが日ごとに問い合わせます。
 
 ## 開発
 
