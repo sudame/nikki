@@ -15,7 +15,23 @@ object Steps {
     samples: List<StepSample>,
     startMs: Long,
     endMs: Long,
-  ): Long = samples.sumOf { share(it, startMs, endMs) }.roundToLong()
+  ): Long = exact(samples, startMs, endMs).roundToLong()
+
+  /** [between] の丸める前の値。 */
+  fun exact(
+    samples: List<StepSample>,
+    startMs: Long,
+    endMs: Long,
+  ): Double = samples.sumOf { share(it, startMs, endMs) }
+
+  /**
+   * 続けて並んだ区間 [spans] の歩数。和が、区間の全体を 1 つとして数えた歩数と同じになるよう、最大剰余で端数を配る。
+   * 区間ごとに丸めると、和が全体の歩数と合わないためである。
+   */
+  fun split(
+    samples: List<StepSample>,
+    spans: List<Pair<Long, Long>>,
+  ): List<Long> = Apportion.largestRemainder(spans.map { (from, to) -> exact(samples, from, to) })
 
   /** [startMs] から 1 時間ごとに区切った歩数。最後の区切りは [endMs] で切る。 */
   fun hourly(

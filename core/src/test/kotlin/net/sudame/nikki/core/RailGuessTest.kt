@@ -49,8 +49,6 @@ class RailGuessTest {
         station("北B", tohoku, 30000.0, 10000.0)
       }.build()
 
-  private val train = listOf(ActivityEvent(at(9), ActivityKind.IN_TRAIN))
-
   /** 駅から駅まで、両端の点だけの移動。地下鉄のように途中の点がない。 */
   private fun hop(
     from: Pair<Double, Double>,
@@ -80,11 +78,18 @@ class RailGuessTest {
     return Move(at(9), t, points)
   }
 
+  /** [move] のうち [fromMs] から [toMs] まで乗ったとして推測する。 */
+  private fun route(
+    move: Move,
+    mode: MoveMode = MoveMode.TRAIN,
+    fromMs: Long = move.startMs,
+    toMs: Long = move.endMs,
+  ) = RailGuess.guess(move, fromMs, toMs, mode, network)
+
   private fun guess(
     move: Move,
     mode: MoveMode = MoveMode.TRAIN,
-    events: List<ActivityEvent> = train,
-  ) = RailGuess.guess(move, mode, events, network)?.label
+  ) = route(move, mode)?.label
 
   @Test
   fun `点に合う路線を当てる`() {
@@ -106,25 +111,23 @@ class RailGuessTest {
   @Test
   fun `乗り物としか分からなければ、線路から離れた点では当てない`() {
     val move = ride(0.0 to 0.0, 0.0 to 5000.0, offsetNorthM = -130.0)
-    assertNull(guess(move, MoveMode.VEHICLE, listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE))))
+    assertNull(guess(move, MoveMode.VEHICLE))
   }
 
   @Test
   fun `乗り物としか分からなくても、線路に沿っていれば当てる`() {
     val move = ride(0.0 to 0.0, 0.0 to 5000.0)
-    assertEquals("東西線", guess(move, MoveMode.VEHICLE, listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE))))
+    assertEquals("東西線", guess(move, MoveMode.VEHICLE))
   }
 
   @Test
   fun `乗り物としか分からなくても、地下で点が取れなければ当てる`() {
-    val vehicle = listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE))
-    assertEquals("東西線 → 南北線", guess(hop(0.0 to 0.0, 8000.0 to 10250.0, minutes = 40), MoveMode.VEHICLE, vehicle))
+    assertEquals("東西線 → 南北線", guess(hop(0.0 to 0.0, 8000.0 to 10250.0, minutes = 40), MoveMode.VEHICLE))
   }
 
   @Test
   fun `乗り物としか分からない短い移動は、点がなければ当てない`() {
-    val vehicle = listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE))
-    assertNull(guess(hop(0.0 to 0.0, 8000.0 to 10250.0, minutes = 5), MoveMode.VEHICLE, vehicle))
+    assertNull(guess(hop(0.0 to 0.0, 8000.0 to 10250.0, minutes = 5), MoveMode.VEHICLE))
   }
 
   @Test
@@ -135,7 +138,7 @@ class RailGuessTest {
         val points = (0..8).map { point(at(9) + it * MINUTE, eastM = it * 550.0 / 8) }
         m.copy(endMs = points.last().timeMs, path = points)
       }
-    assertNull(guess(move, MoveMode.VEHICLE, listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE))))
+    assertNull(guess(move, MoveMode.VEHICLE))
     assertEquals("東西線", guess(move, MoveMode.TRAIN))
   }
 
@@ -157,21 +160,14 @@ class RailGuessTest {
   @Test
   fun `バスと車には付けない`() {
     val move = ride(0.0 to 0.0, 0.0 to 5000.0)
-    assertNull(guess(move, MoveMode.BUS, listOf(ActivityEvent(at(9), ActivityKind.IN_BUS))))
-    assertNull(guess(move, MoveMode.CAR, listOf(ActivityEvent(at(9), ActivityKind.IN_CAR))))
+    assertNull(guess(move, MoveMode.BUS))
+    assertNull(guess(move, MoveMode.CAR))
   }
 
   @Test
-  fun `徒歩の移動には、電車の知らせがなければ付けない`() {
+  fun `徒歩の区切りには付けない`() {
     val move = ride(0.0 to 0.0, 0.0 to 5000.0)
-    assertNull(guess(move, MoveMode.WALK, listOf(ActivityEvent(at(9), ActivityKind.WALKING))))
-  }
-
-  @Test
-  fun `歩いた時間が長くても、電車の知らせがあれば付ける`() {
-    val move = ride(0.0 to 0.0, 0.0 to 5000.0)
-    val events = listOf(ActivityEvent(at(8), ActivityKind.WALKING), ActivityEvent(at(9), ActivityKind.IN_TRAIN))
-    assertEquals("東西線", guess(move, MoveMode.WALK, events))
+    assertNull(guess(move, MoveMode.WALK))
   }
 
   @Test
@@ -195,32 +191,87 @@ class RailGuessTest {
   }
 
   @Test
-  fun `乗り物の知らせの前後の点から乗った駅と降りた駅を探す`() {
-    // 駅から 2km 離れた所から歩き、駅に着いてから乗り、遅れて乗り物の知らせが届く
+  fun `乗った区切りの前後の点から乗った駅と降りた駅を探す`() {
+    // 駅から 2km 離れた所から歩き、駅に着いてから乗る。乗り物の知らせは遅れて届くので、区切りは乗ってから始まる
     val walkIn = (0..20).map { point(at(8, 30) + it * MINUTE, northM = -2000.0 + it * 100.0) }
     val train = ride(0.0 to 0.0, 0.0 to 5000.0).path
     val walkOut = (1..10).map { point(train.last().timeMs + it * MINUTE, northM = it * 150.0, eastM = 5000.0) }
     val path = walkIn + train + walkOut
     val move = Move(path.first().timeMs, path.last().timeMs, path)
-    val events =
-      listOf(
-        ActivityEvent(at(8, 30), ActivityKind.WALKING),
-        ActivityEvent(at(9, 2), ActivityKind.IN_VEHICLE),
-        ActivityEvent(train.last().timeMs + MINUTE, ActivityKind.WALKING),
-      )
-    assertEquals("東西線", guess(move, MoveMode.VEHICLE, events))
+    assertEquals("東西線", route(move, MoveMode.VEHICLE, at(9, 2), train.last().timeMs + MINUTE)?.label)
+    // 歩いた区切りでは、乗る前の駅が見つからない
+    assertNull(route(move, MoveMode.VEHICLE, at(8, 30), at(8, 40)))
   }
 
   @Test
-  fun `区間の外の知らせは使わない`() {
-    // 前の日の電車の知らせが残っていても、区間の中の知らせだけを見る
+  fun `乗った駅、乗り換えた駅、降りた駅の名前を返す`() {
+    assertEquals(listOf(listOf("東A"), listOf("東B")), route(ride(0.0 to 0.0, 0.0 to 5000.0))?.stations)
+    // 名前の違う駅で乗り換えたら、両方の名前を出す
+    assertEquals(listOf(listOf("東A"), listOf("東C", "南A"), listOf("南B")), route(hop(0.0 to 0.0, 8000.0 to 10250.0, minutes = 40))?.stations)
+  }
+
+  @Test
+  fun `降りてから次の駅の方へ歩いても、降りた駅の名前を出す`() {
+    // 東B から西へ乗って東中で降り、さらに西の東近のそばまで歩いた
+    val train = ride(0.0 to 5000.0, 0.0 to 550.0).path
+    val walkOn = (1..4).map { point(train.last().timeMs + it * MINUTE, eastM = 550.0 - it * 80.0) }
+    val move = Move(at(9), walkOn.last().timeMs, train + walkOn)
+    assertEquals(listOf(listOf("東B"), listOf("東中")), route(move, toMs = train.last().timeMs)?.stations)
+  }
+
+  @Test
+  fun `乗り物の知らせが遅れて届いても、電車が出た駅の名前を出す`() {
     val move = ride(0.0 to 0.0, 0.0 to 5000.0)
-    val events = listOf(ActivityEvent(at(7), ActivityKind.IN_TRAIN), ActivityEvent(at(8), ActivityKind.WALKING))
-    assertNull(guess(move, MoveMode.WALK, events))
+    // 9:00 に東A を出て、9:01 は東中のそばを走っている。乗り物の知らせは 9:02 に届いた
+    assertEquals(listOf(listOf("東A"), listOf("東B")), route(move, fromMs = at(9, 2))?.stations)
+  }
+
+  @Test
+  fun `乗り物の区切りが走っている途中から始まったら、乗った駅を決めず路線名だけを出す`() {
+    // 東A から乗り、止まらずに通り過ぎた東B のあたりから乗り物の区切りが始まった
+    val move = ride(0.0 to 0.0, 0.0 to 5000.0, 0.0 to 10000.0)
+    val route = route(move, fromMs = at(9, 10))
+    assertEquals(listOf("東西線"), route?.lines)
+    assertEquals(emptyList<List<String>>(), route?.stations)
+  }
+
+  @Test
+  fun `自転車で駅へ来ても、自転車が動き出した所の駅を乗った駅にしない`() {
+    // 東中のそばから自転車で東A へ行き、7 分待って東B まで乗った
+    val bike = listOf(point(at(8, 51), eastM = 550.0), point(at(8, 52), eastM = 300.0), point(at(8, 53), eastM = 50.0))
+    val wait = (54..59).map { point(at(8, it)) }
+    val ride = ride(0.0 to 0.0, 0.0 to 5000.0)
+    val move = Move(at(8, 51), ride.endMs, bike + wait + ride.path)
+    assertEquals(listOf(listOf("東A"), listOf("東B")), route(move, fromMs = at(9))?.stations)
+  }
+
+  @Test
+  fun `電車が動き出した点のそばに駅がなければ、路線名だけを出す`() {
+    // 線路の外から速く進んできて、そのまま東A から東B まで乗った
+    val ride = ride(0.0 to 0.0, 0.0 to 5000.0)
+    val move = Move(at(8, 59), ride.endMs, listOf(point(at(8, 59), eastM = -1000.0)) + ride.path)
+    val route = route(move, fromMs = at(9))
+    assertEquals(listOf("東西線"), route?.lines)
+    assertEquals(emptyList<List<String>>(), route?.stations)
+    assertEquals("東西線", route?.detail)
   }
 
   @Test
   fun `路線の並びを矢印でつなぐ`() {
     assertEquals("千代田線 → 京成本線", RailRoute(listOf("千代田線", "京成本線")).label)
+  }
+
+  @Test
+  fun `駅と路線を乗った順に並べる`() {
+    assertEquals("東A駅 東西線 東C駅・南A駅 南北線 南B駅", RailRoute(listOf("東西線", "南北線"), listOf(listOf("東A"), listOf("東C", "南A"), listOf("南B"))).detail)
+    // 名前が駅で終わっていれば駅を足さない。駅の名前がなければ路線だけを出す
+    assertEquals("南の駅 見本線 北の駅", RailRoute(listOf("見本線"), listOf(listOf("南の駅"), listOf("北の駅"))).detail)
+    // 名前に「・」を含む駅は、1 つの駅として駅を 1 つだけ足す
+    assertEquals("見本・東口駅 見本線 北駅", RailRoute(listOf("見本線"), listOf(listOf("見本・東口"), listOf("北"))).detail)
+    assertEquals("見本線", RailRoute(listOf("見本線")).detail)
+    assertEquals(
+      listOf(RailPart("南の駅", true), RailPart("見本線", false), RailPart("北駅", true)),
+      RailRoute(listOf("見本線"), listOf(listOf("南の駅"), listOf("北"))).parts,
+    )
   }
 }

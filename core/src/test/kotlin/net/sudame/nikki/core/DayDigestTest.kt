@@ -14,13 +14,26 @@ class DayDigestTest {
     return StayEntry(Stay(from, to, p.latitude, p.longitude, listOf(p, point(to, northM = northM))), place, 0, emptyList(), emptyList())
   }
 
+  private fun leg(
+    from: Long,
+    to: Long,
+    fromNorthM: Double,
+    toNorthM: Double,
+    mode: MoveMode,
+  ): Leg = Leg(from, to, mode, listOf(point(from, northM = fromNorthM), point(to, northM = toNorthM)), 0)
+
+  /** 手段が 1 つだけの移動。 */
   private fun move(
     from: Long,
     to: Long,
     fromNorthM: Double,
     toNorthM: Double,
     mode: MoveMode,
-  ): MoveEntry = MoveEntry(Move(from, to, listOf(point(from, northM = fromNorthM), point(to, northM = toNorthM))), mode, 0, emptyList(), emptyList())
+  ): MoveEntry = moveOf(leg(from, to, fromNorthM, toNorthM, mode))
+
+  /** 区切りを順につないだ移動。 */
+  private fun moveOf(vararg legs: Leg): MoveEntry =
+    MoveEntry(Move(legs.first().startMs, legs.last().endMs, legs.flatMap { it.path }), legs.toList(), 0, emptyList(), emptyList())
 
   private fun day(
     entries: List<Entry>,
@@ -51,6 +64,26 @@ class DayDigestTest {
     // 同じ場所に戻った滞在は 1 か所と数える
     assertEquals(3, digest.places)
     assertEquals("8,432歩 · 移動 24km · 電車 1時間25分 · 3か所", DayDigests.text(digest))
+  }
+
+  @Test
+  fun `電車の時間には、駅までの歩きや待ちを入れず、電車の区切りだけを足す`() {
+    val commute =
+      moveOf(
+        leg(at(8), at(8, 10), 0.0, 700.0, MoveMode.WALK),
+        leg(at(8, 10), at(8, 40), 700.0, 15_000.0, MoveMode.TRAIN),
+        leg(at(8, 40), at(8, 50), 15_000.0, 15_600.0, MoveMode.WALK),
+      )
+    val digest = DayDigests.of(day(listOf(stay(at(7), at(8), 0.0), commute, stay(at(8, 50), at(18), 15_600.0))))
+    assertEquals(30 * MINUTE, digest.trainMs)
+    assertEquals(15_600.0, digest.moveDistanceM, 50.0)
+  }
+
+  @Test
+  fun `電車の時間は、区切りの行に出す時刻の差と合わせる`() {
+    // 8:22:40 から 8:43:10 まで。行には「8:22」「8:43」と出るので、21 分とする（経った時間の 20 分半を切り捨てない）
+    val ride = moveOf(leg(at(8, 22) + 40_000, at(8, 43) + 10_000, 0.0, 8_000.0, MoveMode.TRAIN))
+    assertEquals(21 * MINUTE, DayDigests.of(day(listOf(ride))).trainMs)
   }
 
   @Test

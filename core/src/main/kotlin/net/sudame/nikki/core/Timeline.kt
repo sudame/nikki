@@ -26,13 +26,41 @@ data class StayEntry(
 
 data class MoveEntry(
   override val segment: Move,
-  val mode: MoveMode,
+  /** 手段ごとの区切り。時刻順に並び、移動の全体を覆う。 */
+  val legs: List<Leg>,
   override val steps: Long,
   override val photos: List<Photo>,
   override val notes: List<Note>,
-  /** 推測した電車の路線。推測できなければ null。 */
-  val rail: RailRoute? = null,
-) : Entry
+) : Entry {
+  /**
+   * 道のり。区切りの道のりの和で、日の境目で切った移動では日の中の分だけを数える。
+   * [Move.distanceM] は、経路が途切れないよう残した日の外の点までを測る。
+   */
+  val distanceM: Double get() = legs.sumOf { it.distanceM }
+
+  /** 主な手段。いちばん長い道のりを進んだ区切りの手段とする。 */
+  val mode: MoveMode get() = legs.maxByOrNull { it.distanceM }?.mode ?: MoveMode.UNKNOWN
+
+  /** 乗った電車の路線を順につないだもの。電車の区切りが 1 つなら、その駅の名前も持つ。 */
+  val rail: RailRoute?
+    get() {
+      val routes = legs.mapNotNull { it.rail }
+      return when (routes.size) {
+        0 -> null
+        1 -> routes.single()
+        else -> RailRoute(routes.flatMap { it.lines })
+      }
+    }
+
+  /** 「徒歩 → 電車（銀座線） → 徒歩」。 */
+  val summary: String get() = legs.joinToString(" → ") { it.label }
+
+  /**
+   * 区切りごとに出す時間（ミリ秒、分の単位）。画面に出す始まりと終わりの時刻の差（[Format.span]）とする。
+   * こうすると、区切りの時刻に時間を足すと次の区切りの時刻になり、和は移動の合計の時間と同じになる。
+   */
+  val legDurationsMs: List<Long> get() = legs.map { Format.span(it.startMs, it.endMs) }
+}
 
 /** 1 日分のタイムライン。どの区間にも入れられなかった写真と一言は [loosePhotos] と [looseNotes] に残す。 */
 data class DayTimeline(
@@ -100,7 +128,7 @@ object Timeline {
     )
   }
 
-  /** 路線を推測できたら、手段は電車とする。歩いた時間の方が長い移動でも、電車に乗ったことの方を出す。 */
+  /** 移動を手段ごとの区切りに分け、乗り物の区切りには路線を推測する。路線を推測できたら、その区切りの手段は電車とする。 */
   private fun moveEntry(
     move: Move,
     steps: Long,
@@ -108,9 +136,12 @@ object Timeline {
     photos: List<Photo>,
     notes: List<Note>,
   ): MoveEntry {
-    val mode = MoveModes.classify(move, steps, input.activities)
-    val rail = input.railways?.let { RailGuess.guess(move, mode, input.activities, it) }
-    return MoveEntry(move, if (rail != null) MoveMode.TRAIN else mode, steps, photos, notes, rail)
+    val legs =
+      MoveLegs.split(move, input.activities, input.steps).map { leg ->
+        val rail = input.railways?.let { RailGuess.guess(move, leg.startMs, leg.endMs, leg.mode, it) }
+        if (rail != null) leg.copy(mode = MoveMode.TRAIN, rail = rail) else leg
+      }
+    return MoveEntry(move, legs, steps, photos, notes)
   }
 
   /** 中心から半径の内にある名前付きの場所のうち、いちばん近いもの。 */

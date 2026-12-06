@@ -97,7 +97,7 @@ fun EntrySheet(
       val title =
         when (entry) {
           is StayEntry -> shownName ?: "名前のない場所"
-          is MoveEntry -> entry.rail?.let { "${entry.mode.label}（${it.label}）" } ?: entry.mode.label
+          is MoveEntry -> entry.summary
         }
       Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
       if (stay?.place?.name.isNullOrBlank() && autoName?.fromGoogle == true) GoogleMapsAttribution()

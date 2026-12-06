@@ -5,7 +5,7 @@ data class DayDigest(
   val steps: Long,
   /** 移動の区間の道のりの合計（メートル）。 */
   val moveDistanceM: Double,
-  /** 電車に乗っていた時間の合計。 */
+  /** 電車に乗っていた時間の合計。移動のうち電車の区切りの時間だけを足す。 */
   val trainMs: Long,
   /** 訪れた場所の数。同じ場所に戻った滞在は 1 か所と数える。 */
   val places: Int,
@@ -23,8 +23,10 @@ object DayDigests {
     val moves = timeline.entries.filterIsInstance<MoveEntry>()
     return DayDigest(
       steps = timeline.totalSteps,
-      moveDistanceM = moves.sumOf { it.segment.distanceM },
-      trainMs = moves.filter { it.mode == MoveMode.TRAIN }.sumOf { it.endMs - it.startMs },
+      // 日の境目で切った移動は、日の中の分だけを数える
+      moveDistanceM = moves.sumOf { it.distanceM },
+      // 駅までの歩きや乗り換えの待ちを入れないよう、電車の区切りの時間だけを足す。区切りの行と同じく、画面に出す時刻の差で数える
+      trainMs = moves.flatMap { it.legs }.filter { it.mode == MoveMode.TRAIN }.sumOf { Format.span(it.startMs, it.endMs) },
       places = countPlaces(timeline.entries.filterIsInstance<StayEntry>()),
     )
   }

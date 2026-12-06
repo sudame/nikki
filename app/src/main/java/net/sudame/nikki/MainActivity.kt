@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.sudame.nikki.core.Entry
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.tracking.StoppedNotice
+import net.sudame.nikki.ui.CalendarChoiceCard
 import net.sudame.nikki.ui.CalendarScreen
 import net.sudame.nikki.ui.DayNoteSheet
 import net.sudame.nikki.ui.EntrySheet
@@ -193,6 +194,7 @@ private fun App(
               onNext = { viewModel.selectDate(state.day.date.plusDays(1)) },
               onEntry = { openEntry = it },
               onDayNote = { editingDayNote = true },
+              onToggleEvents = viewModel::toggleEvents,
               onDate = { viewModel.selectDate(it) },
               onYearsAgoShown = { viewModel.nameYearsAgo(it) },
               setup = setupActions,
@@ -212,6 +214,7 @@ private fun App(
             Column {
               SetupCard(state.setup, setupActions)
               ImportCard(state.importing, onPickTimeline)
+              if (state.setup.calendar) CalendarChoiceCard(state.calendars, state.chosenCalendars, viewModel::showCalendar)
             }
           }
         }

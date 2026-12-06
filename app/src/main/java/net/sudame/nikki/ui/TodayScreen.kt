@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -73,8 +74,10 @@ import net.sudame.nikki.core.Format
 import net.sudame.nikki.core.Holidays
 import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.MoveEntry
+import net.sudame.nikki.core.MoveMode
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
+import net.sudame.nikki.core.RailRoute
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.SunTimes
 import net.sudame.nikki.core.Weathers
@@ -98,6 +101,8 @@ data class TodayActions(
   val onNext: () -> Unit,
   val onEntry: (Entry) -> Unit,
   val onDayNote: () -> Unit,
+  /** 予定の並び（滞在の始まりの時刻か [HEADER_EVENTS]）の「ほか n 件」を開け閉めする。 */
+  val onToggleEvents: (Long) -> Unit,
   /** 1 年前の今日から、その日へ移る。 */
   val onDate: (LocalDate) -> Unit,
   /** 1 年前の今日の行が画面に出た。名前を引き始める。 */
@@ -127,7 +132,7 @@ fun TodayScreen(
     item(key = "header") {
       Column {
         DayHeader(day, isToday, state.zone, actions.onPrev, actions.onNext)
-        HeaderEvents(day.events, day.date, state.zone)
+        HeaderEvents(day.events, HEADER_EVENTS in day.openEvents, day.date, state.zone) { actions.onToggleEvents(HEADER_EVENTS) }
       }
     }
     item(key = "bars") {
@@ -152,10 +157,12 @@ fun TodayScreen(
               day.names[entry.startMs],
               day.stayWeather[entry.startMs],
               day.events.byStay[entry.startMs].orEmpty(),
+              entry.startMs in day.openEvents,
               entry.startMs in day.firstVisits,
               ongoing,
               day.date,
               state.zone,
+              onToggleEvents = { actions.onToggleEvents(entry.startMs) },
             ) { actions.onEntry(entry) }
           }
 
@@ -270,15 +277,49 @@ private fun OpenMeteoAttribution() {
 @Composable
 private fun HeaderEvents(
   events: DayEvents,
+  open: Boolean,
   date: LocalDate,
   zone: ZoneId,
+  onToggle: () -> Unit,
 ) {
   val shown = events.allDay + events.unmatched
   if (shown.isEmpty()) return
   Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-    shown.forEach { EventLine(it, date, zone, TextAlign.Center) }
+    EventLines(shown, open, date, zone, onToggle, TextAlign.Center)
   }
 }
+
+/**
+ * 予定を [CalendarEvents.MAX_SHOWN] 件まで並べ、残りは「ほか n 件」と畳む。押すと残りも出し、もう一度押すと畳む。
+ * 開いたかどうかは ViewModel が日ごとに持つので、一覧の外へ流れても畳まれない。
+ */
+@Composable
+private fun EventLines(
+  events: List<CalendarEvent>,
+  open: Boolean,
+  date: LocalDate,
+  zone: ZoneId,
+  onToggle: () -> Unit,
+  align: TextAlign = TextAlign.Start,
+) {
+  val folded = CalendarEvents.fold(events, open)
+  folded.shown.forEach { EventLine(it, date, zone, align) }
+  val toggle = folded.toggle ?: return
+  Text(
+    toggle,
+    fontSize = 12.sp,
+    color = Palette.faint,
+    textAlign = align,
+    modifier =
+      Modifier
+        .clickable(onClick = onToggle)
+        .heightIn(min = TOGGLE_TOUCH_HEIGHT)
+        .wrapContentHeight(),
+  )
+}
+
+/** 「ほか n 件」を押せる高さ。文字は小さいまま、指で押せる高さを行として取る。 */
+private val TOGGLE_TOUCH_HEIGHT = 48.dp
 
 /** 予定 1 件を「10:00〜11:00 定例会議」のように小さく 1 行で出す。 */
 @Composable
@@ -409,10 +450,12 @@ private fun StayRow(
   autoName: PlaceName?,
   weather: HourWeather?,
   events: List<CalendarEvent>,
+  eventsOpen: Boolean,
   first: Boolean,
   ongoing: Boolean,
   date: LocalDate,
   zone: ZoneId,
+  onToggleEvents: () -> Unit,
   onClick: () -> Unit,
 ) {
   // 本人が付けた名前があればそれを、なければ自動で付けた名前を出す
@@ -435,13 +478,13 @@ private fun StayRow(
       val parts =
         listOfNotNull(
           "〜$end",
-          Format.duration(entry.endMs - entry.startMs),
+          Format.duration(Format.span(entry.startMs, entry.endMs)),
           entry.steps.takeIf { it > 0 }?.let(Format::steps),
           weather?.let(Weathers::hourText),
         )
       DotLine(parts, Modifier.padding(top = 2.dp))
       // その時刻にあったカレンダーの予定
-      events.forEach { EventLine(it, date, zone) }
+      EventLines(events, eventsOpen, date, zone, onToggleEvents)
       Extras(entry.photos, entry.notes)
     }
   }
@@ -454,33 +497,76 @@ private fun MoveRow(
   zone: ZoneId,
   onClick: () -> Unit,
 ) {
-  val color = entry.mode.color()
-  Rail(Format.clock(entry.startMs, date, zone), color, dashed = true, onClick = onClick) {
+  val total = moveParts(Format.span(entry.startMs, entry.endMs), entry.distanceM, entry.steps)
+  Rail(Format.clock(entry.startMs, date, zone), entry.mode.color(), dashed = true, onClick = onClick) {
     Column(Modifier.padding(start = 4.dp, top = 10.dp, bottom = 10.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-          Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(color.copy(alpha = 0.14f))
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-        ) {
-          Text(entry.mode.label, fontSize = 12.sp, color = color, fontWeight = FontWeight.Bold)
+      val single = entry.legs.singleOrNull()
+      if (single != null) {
+        LegLine(single.mode, single.rail, total, clock = null)
+      } else {
+        // 徒歩・電車・徒歩のように手段が変わる移動は、Google マップのタイムラインのように区切りごとに 1 行ずつ並べる
+        Text(total.joinToString(" · "), fontSize = 12.sp, color = Palette.sub)
+        val durations = entry.legDurationsMs
+        entry.legs.forEachIndexed { i, leg ->
+          Spacer(Modifier.height(6.dp))
+          LegLine(leg.mode, leg.rail, moveParts(durations[i], leg.distanceM, leg.steps), Format.clock(leg.startMs, date, zone))
         }
-        val parts =
-          listOfNotNull(
-            Format.duration(entry.endMs - entry.startMs),
-            entry.segment.distanceM
-              .takeIf { it >= 50 }
-              ?.let(Format::distance),
-            entry.steps.takeIf { it > 0 }?.let(Format::steps),
-          )
-        Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(start = 8.dp))
-      }
-      // 路線は同梱の鉄道データからの推測。出典は設定の画面に出す
-      entry.rail?.let {
-        Text(it.label, fontSize = 14.sp, color = Palette.ink, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
       }
       Extras(entry.photos, entry.notes)
+    }
+  }
+}
+
+private fun moveParts(
+  durationMs: Long,
+  distanceM: Double,
+  steps: Long,
+): List<String> =
+  listOfNotNull(
+    Format.duration(durationMs),
+    distanceM.takeIf { it >= 50 }?.let(Format::distance),
+    steps.takeIf { it > 0 }?.let(Format::steps),
+  )
+
+/** 移動の 1 区切り。手段の札、時間と道のり、電車なら乗った駅と路線を出す。[clock] は区切りの始まりの時刻。 */
+@Composable
+private fun LegLine(
+  mode: MoveMode,
+  rail: RailRoute?,
+  parts: List<String>,
+  clock: String?,
+) {
+  val color = mode.color()
+  val indent = 40.dp
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    if (clock != null) Text(clock, fontSize = 12.sp, color = Palette.sub, modifier = Modifier.width(indent))
+    Box(
+      Modifier
+        .clip(RoundedCornerShape(6.dp))
+        .background(color.copy(alpha = 0.14f))
+        .padding(horizontal = 8.dp, vertical = 2.dp),
+    ) {
+      Text(mode.label, fontSize = 12.sp, color = color, fontWeight = FontWeight.Bold)
+    }
+    Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(start = 8.dp))
+  }
+  // 路線と駅は同梱の鉄道データからの推測。出典は設定の画面に出す
+  // 駅と路線を 1 行に 1 つずつ並べる。1 行に詰めると、長い名前の途中で折り返して読みにくい。路線は駅より薄く、少し下げて出す。
+  // FlowRow は使わない。タイムラインの行は中身の高さを先に測るが、FlowRow はその測り方で高さを正しく返さず、下が切れる
+  rail?.let {
+    Column(Modifier.padding(top = 4.dp, start = if (clock != null) indent else 0.dp)) {
+      // 駅の名前がなければ、路線名だけを太字で出す
+      if (it.stations.isEmpty()) {
+        Text(it.label, fontSize = 14.sp, color = Palette.ink, fontWeight = FontWeight.Bold)
+        return@Column
+      }
+      it.parts.forEach { part ->
+        if (part.isStation) {
+          Text(part.text, fontSize = 14.sp, color = Palette.ink, fontWeight = FontWeight.Bold)
+        } else {
+          Text(part.text, fontSize = 13.sp, color = Palette.sub, modifier = Modifier.padding(start = 12.dp, top = 1.dp, bottom = 1.dp))
+        }
+      }
     }
   }
 }

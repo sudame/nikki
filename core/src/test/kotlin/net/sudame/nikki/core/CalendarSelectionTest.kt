@@ -1,0 +1,59 @@
+package net.sudame.nikki.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class CalendarSelectionTest {
+  private val saved = mutableListOf<Set<String>?>()
+  private val selection = CalendarSelection { saved += it }
+
+  @Test
+  fun `読み込んだ選択をそのまま使い、保存はしない`() {
+    val token = selection.startLoad()
+    assertEquals(setOf("a"), selection.loaded(token, listOf("a", "b"), stored = setOf("a")))
+    assertEquals(setOf("a"), selection.chosen)
+    assertEquals(emptyList<Set<String>?>(), saved)
+  }
+
+  @Test
+  fun `選んだカレンダーが一つも端末になければ、すべて出す`() {
+    selection.loaded(selection.startLoad(), listOf("a", "b"), stored = setOf("消えた"))
+    assertEquals(null, selection.chosen)
+  }
+
+  @Test
+  fun `チェックを変えると選択を作り直して保存する`() {
+    selection.loaded(selection.startLoad(), listOf("a", "b", "c"), stored = null)
+    assertEquals(setOf("a", "c"), selection.set("b", shown = false))
+    assertEquals(setOf("a"), selection.set("c", shown = false))
+    assertEquals(listOf(setOf("a", "c"), setOf("a")), saved)
+    assertEquals(setOf("a"), selection.chosen)
+  }
+
+  @Test
+  fun `読み込みの途中でチェックを変えたら、読み込んだ古い選択で戻さない`() {
+    selection.loaded(selection.startLoad(), listOf("a", "b"), stored = null)
+    val token = selection.startLoad()
+    selection.set("b", shown = false)
+    // 読み込みは変える前の保存内容（すべて）を読んでいた
+    assertEquals(setOf("a"), selection.loaded(token, listOf("a", "b", "c"), stored = null))
+    assertEquals(setOf("a"), selection.chosen)
+    // カレンダーの一覧は新しいものを使う
+    assertEquals(setOf("a", "c"), selection.set("c", shown = true))
+  }
+
+  @Test
+  fun `変えたあとに始めた読み込みは使う`() {
+    selection.loaded(selection.startLoad(), listOf("a", "b"), stored = null)
+    selection.set("b", shown = false)
+    val token = selection.startLoad()
+    assertEquals(setOf("b"), selection.loaded(token, listOf("a", "b"), stored = setOf("b")))
+  }
+
+  @Test
+  fun `選んだカレンダーを非表示にしただけなら、ほかのカレンダーを出さないまま`() {
+    // 一覧には表示中の a と b だけが並ぶ。選んだ h は非表示だが、端末にはある
+    selection.loaded(selection.startLoad(), listOf("a", "b"), stored = setOf("h"), existing = listOf("a", "b", "h"))
+    assertEquals(setOf("h"), selection.chosen)
+  }
+}
