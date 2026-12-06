@@ -3,6 +3,7 @@ package net.sudame.nikki.sources
 import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
+import net.sudame.nikki.core.PlaceCandidate
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -11,21 +12,47 @@ import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 
+/** Places API への問い合わせの結果。 */
+sealed interface Lookup<out T> {
+  data class Found<T>(
+    val value: T,
+  ) : Lookup<T>
+
+  /** 見つからなかった。引き直しても同じなので、覚えておいてよい。 */
+  data object None : Lookup<Nothing>
+
+  /** 通信の失敗など。あとで引き直す。 */
+  data object Failed : Lookup<Nothing>
+
+  /** キーが使えない（403）。アプリを開いている間は、Places API を使わない。 */
+  data object Denied : Lookup<Nothing>
+}
+
 /** 施設の名前を引くもの。テストでは偽物に差し替える。 */
 interface PlaceLookup {
   fun available(): Boolean
 
-  fun details(placeId: String): String?
+  /** 場所 ID から名前を引く。 */
+  fun name(placeId: String): Lookup<String>
 
-  fun nearby(
+  /** 地点のいちばん近くにある施設の場所 ID を引く。 */
+  fun nearestPlaceId(
     latitude: Double,
     longitude: Double,
-  ): String?
+  ): Lookup<String>
+
+  /** 地点の近くの店や施設を、名前を選ぶ候補として引く。 */
+  fun candidates(
+    latitude: Double,
+    longitude: Double,
+  ): Lookup<List<PlaceCandidate>>
 }
 
 /**
  * Places API（New）で施設の名前を引く。座標と場所 ID は Google のサーバーに送られる。
  * API キーは Android アプリに制限してあるので、パッケージ名と署名の SHA-1 をヘッダーで送る。
+ *
+ * Places API の規約で、端末に保存してよいのは場所 ID だけである。名前や候補はここで返すだけにし、保存しない。
  */
 class PlacesClient(
   private val context: Context,
@@ -33,39 +60,71 @@ class PlacesClient(
 ) : PlaceLookup {
   override fun available(): Boolean = apiKey.isNotBlank()
 
-  /** 場所 ID から名前を引く。名前がなければ空文字、問い合わせに失敗したら null。 */
-  override fun details(placeId: String): String? {
-    val url = "$BASE/places/${URLEncoder.encode(placeId, "UTF-8")}?languageCode=ja"
-    return request(url, fieldMask = "displayName", body = null)?.let(::displayNameOf)
-  }
+  override fun name(placeId: String): Lookup<String> =
+    request("$BASE/places/${URLEncoder.encode(placeId, "UTF-8")}?languageCode=ja", "displayName", null)
+      .parse(::displayNameOf)
 
-  /** 地点のいちばん近くにある施設の名前を引く。近くに施設がなければ空文字、問い合わせに失敗したら null。 */
-  override fun nearby(
+  override fun nearestPlaceId(
     latitude: Double,
     longitude: Double,
-  ): String? {
-    val body =
-      JSONObject()
-        .put("maxResultCount", 1)
-        .put("rankPreference", "DISTANCE")
-        .put("languageCode", "ja")
-        .put(
-          "locationRestriction",
-          JSONObject().put(
-            "circle",
-            JSONObject()
-              .put("center", JSONObject().put("latitude", latitude).put("longitude", longitude))
-              .put("radius", NEARBY_RADIUS_M),
-          ),
-        )
-    return request("$BASE/places:searchNearby", fieldMask = "places.displayName", body = body.toString())?.let(::nearestNameOf)
+  ): Lookup<String> =
+    request("$BASE/places:searchNearby", "places.id", nearbyBody(latitude, longitude, 1, NEAREST_RADIUS_M))
+      .parse(::nearestIdOf)
+
+  override fun candidates(
+    latitude: Double,
+    longitude: Double,
+  ): Lookup<List<PlaceCandidate>> =
+    request(
+      "$BASE/places:searchNearby",
+      "places.id,places.displayName,places.location,places.primaryTypeDisplayName",
+      nearbyBody(latitude, longitude, CANDIDATE_COUNT, CANDIDATE_RADIUS_M),
+    ).parse { json -> candidatesOf(json)?.takeIf { it.isNotEmpty() } }
+
+  private fun nearbyBody(
+    latitude: Double,
+    longitude: Double,
+    count: Int,
+    radiusM: Double,
+  ): String =
+    JSONObject()
+      .put("maxResultCount", count)
+      .put("rankPreference", "DISTANCE")
+      .put("languageCode", "ja")
+      .put(
+        "locationRestriction",
+        JSONObject().put(
+          "circle",
+          JSONObject()
+            .put("center", JSONObject().put("latitude", latitude).put("longitude", longitude))
+            .put("radius", radiusM),
+        ),
+      ).toString()
+
+  /** 応答の番号と本文。通信に失敗したら番号は 0。 */
+  private class Response(
+    val code: Int,
+    val body: String?,
+  ) {
+    /** 本文を [read] で読む。読めて値があれば見つかった、値がなければ見つからなかったとする。 */
+    fun <T> parse(read: (String) -> T?): Lookup<T> =
+      when {
+        code == HttpURLConnection.HTTP_OK && body != null -> read(body)?.let { Lookup.Found(it) } ?: Lookup.None
+
+        // 消えた場所 ID（404）や形の違う ID（400）は、引き直しても直らない
+        code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_BAD_REQUEST -> Lookup.None
+
+        code == HttpURLConnection.HTTP_FORBIDDEN -> Lookup.Denied
+
+        else -> Lookup.Failed
+      }
   }
 
   private fun request(
     url: String,
     fieldMask: String,
     body: String?,
-  ): String? {
+  ): Response {
     val connection = URL(url).openConnection() as HttpURLConnection
     return try {
       connection.connectTimeout = TIMEOUT_MS
@@ -80,15 +139,16 @@ class PlacesClient(
         connection.setRequestProperty("Content-Type", "application/json")
         connection.outputStream.use { it.write(body.toByteArray()) }
       }
-      if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-        // 本文には問い合わせた内容が入りうるので、ログには状態の番号だけを出す
-        Log.w(TAG, "Places API が ${connection.responseCode} を返した")
-        return null
+      val code = connection.responseCode
+      if (code != HttpURLConnection.HTTP_OK) {
+        // 本文には問い合わせた内容が入りうるので、ログには番号だけを出す
+        Log.w(TAG, "Places API が $code を返した")
+        return Response(code, null)
       }
-      connection.inputStream.bufferedReader().use { it.readText() }
+      Response(code, connection.inputStream.bufferedReader().use { it.readText() })
     } catch (e: IOException) {
       Log.w(TAG, "Places API に問い合わせられなかった", e)
-      null
+      Response(0, null)
     } finally {
       connection.disconnect()
     }
@@ -107,28 +167,51 @@ class PlacesClient(
     private const val TIMEOUT_MS = 10_000
 
     /** 滞在の中心からこの半径の中で、いちばん近い施設を探す。滞在の判定の半径（100m）より狭くする。 */
-    private const val NEARBY_RADIUS_M = 60.0
+    private const val NEAREST_RADIUS_M = 60.0
 
-    /** Place Details の応答から名前を取り出す。名前がなければ空文字、読めなければ null。 */
+    /** 名前を選ぶ候補は、滞在の判定の半径より少し広く探す。滞在の中心が実際の場所からずれていても、候補に入るようにする。 */
+    private const val CANDIDATE_RADIUS_M = 150.0
+    private const val CANDIDATE_COUNT = 10
+
+    /** Place Details の応答から名前を取り出す。名前がなければ null。 */
     fun displayNameOf(json: String): String? =
       runCatching {
         JSONObject(json)
           .optJSONObject("displayName")
           ?.optString("text")
-          .orEmpty()
-          .trim()
+          ?.trim()
+          ?.takeIf { it.isNotEmpty() }
       }.getOrNull()
 
-    /** Nearby Search の応答から、いちばん近い施設の名前を取り出す。施設がなければ空文字、読めなければ null。 */
-    fun nearestNameOf(json: String): String? =
+    /** Nearby Search の応答から、いちばん近い施設の場所 ID を取り出す。施設がなければ null。 */
+    fun nearestIdOf(json: String): String? =
       runCatching {
-        val places: JSONArray = JSONObject(json).optJSONArray("places") ?: JSONArray()
-        places
-          .optJSONObject(0)
-          ?.optJSONObject("displayName")
-          ?.optString("text")
-          .orEmpty()
-          .trim()
+        val places = JSONObject(json).optJSONArray("places") ?: JSONArray()
+        places.optJSONObject(0)?.optString("id")?.takeIf { it.isNotEmpty() }
+      }.getOrNull()
+
+    /** Nearby Search の応答から候補を取り出す。読めなければ null。 */
+    fun candidatesOf(json: String): List<PlaceCandidate>? =
+      runCatching {
+        val places = JSONObject(json).optJSONArray("places") ?: JSONArray()
+        (0 until places.length()).mapNotNull { i ->
+          val place = places.optJSONObject(i) ?: return@mapNotNull null
+          val name =
+            place
+              .optJSONObject("displayName")
+              ?.optString("text")
+              ?.trim()
+              .orEmpty()
+          val location = place.optJSONObject("location") ?: return@mapNotNull null
+          if (name.isEmpty() || !location.has("latitude") || !location.has("longitude")) return@mapNotNull null
+          PlaceCandidate(
+            name = name,
+            latitude = location.getDouble("latitude"),
+            longitude = location.getDouble("longitude"),
+            placeId = place.optString("id").takeIf { it.isNotEmpty() },
+            type = place.optJSONObject("primaryTypeDisplayName")?.optString("text")?.takeIf { it.isNotBlank() },
+          )
+        }
       }.getOrNull()
   }
 }

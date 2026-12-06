@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -22,6 +23,7 @@ class DbUpgradeTest {
     SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(name), null).use { db ->
       db.execSQL("CREATE TABLE point (time_ms INTEGER NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, accuracy REAL NOT NULL)")
       db.execSQL("CREATE TABLE activity (time_ms INTEGER NOT NULL, kind TEXT NOT NULL)")
+      db.execSQL("CREATE TABLE geocode (key TEXT PRIMARY KEY, name TEXT NOT NULL)")
       db.execSQL("INSERT INTO point VALUES (100, 35.0, 139.0, 10.0)")
       db.execSQL("INSERT INTO activity VALUES (100, 'STILL')")
       db.version = 1
@@ -31,7 +33,28 @@ class DbUpgradeTest {
     assertEquals(100L, repository.firstRecordedTime())
     assertEquals(0, repository.importedSummary().first)
     assertEquals(1, repository.activities(0, 1000).size)
-    // 版 3 で足した、取り込んだ滞在の表も使える
+    // 版 3 と 4 で足した表も使える
     assertEquals(0, repository.importedVisits(0, 1000).size)
+    assertNull(repository.placeRef("x"))
+  }
+
+  @Test
+  fun `版 3 から上げると、保存していた施設の名前を消し、町名は残す`() {
+    val name = "upgrade3.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("DROP TABLE place_ref")
+      db.execSQL("INSERT INTO geocode VALUES ('pid:a', '見本の喫茶店')")
+      db.execSQL("INSERT INTO geocode VALUES ('near:1,2', '見本の公園')")
+      db.execSQL("INSERT INTO geocode VALUES ('1,2', '見本の町')")
+      db.version = 3
+    }
+
+    val repository = Repository(Db(context, name))
+    assertNull(repository.geocoded("pid:a"))
+    assertNull(repository.geocoded("near:1,2"))
+    assertEquals("見本の町", repository.geocoded("1,2"))
+    assertNull(repository.placeRef("1,2"))
   }
 }

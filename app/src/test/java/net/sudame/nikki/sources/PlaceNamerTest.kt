@@ -3,10 +3,12 @@ package net.sudame.nikki.sources
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
+import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceNames
 import net.sudame.nikki.data.Db
 import net.sudame.nikki.data.Repository
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,100 +20,158 @@ class PlaceNamerTest {
   private val context: Context = ApplicationProvider.getApplicationContext()
   private val repository = Repository(Db(context, name = null))
 
-  /** 問い合わせを数える偽物。[detailsName] と [nearbyName] を返す。null は問い合わせの失敗。 */
+  /** 問い合わせを数える偽物。 */
   private class FakeLookup(
-    var detailsName: String? = "",
-    var nearbyName: String? = "",
+    val names: Map<String, Lookup<String>> = emptyMap(),
+    var nearest: Lookup<String> = Lookup.None,
+    var candidates: Lookup<List<PlaceCandidate>> = Lookup.None,
     val enabled: Boolean = true,
   ) : PlaceLookup {
-    var detailsCalls = 0
-    var nearbyCalls = 0
+    var nameCalls = 0
+    var nearestCalls = 0
 
     override fun available() = enabled
 
-    override fun details(placeId: String): String? {
-      detailsCalls++
-      return detailsName
+    override fun name(placeId: String): Lookup<String> {
+      nameCalls++
+      return names[placeId] ?: Lookup.None
     }
 
-    override fun nearby(
+    override fun nearestPlaceId(
       latitude: Double,
       longitude: Double,
-    ): String? {
-      nearbyCalls++
-      return nearbyName
+    ): Lookup<String> {
+      nearestCalls++
+      return nearest
     }
+
+    override fun candidates(
+      latitude: Double,
+      longitude: Double,
+    ) = candidates
   }
 
-  private fun namer(lookup: FakeLookup) = PlaceNamer(context, repository, lookup)
+  private fun town() = repository.saveGeocoded(PlaceNames.cacheKey(35.68, 139.76), "見本の町")
+
+  private val placeKey = PlaceNames.placeKey(35.68, 139.76)
 
   @Test
   fun `場所 ID があれば、その施設の名前を使う`() =
     runBlocking {
-      val lookup = FakeLookup(detailsName = "見本の喫茶店", nearbyName = "となりの店")
-      assertEquals("見本の喫茶店", namer(lookup).name(35.68, 139.76, "place-a"))
-      assertEquals(0, lookup.nearbyCalls)
+      val lookup = FakeLookup(names = mapOf("a" to Lookup.Found("見本の喫茶店")))
+      assertEquals("見本の喫茶店", PlaceNamer(context, repository, lookup).name(35.68, 139.76, "a"))
+      assertEquals(0, lookup.nearestCalls)
     }
 
   @Test
-  fun `場所 ID がなければ、いちばん近い施設の名前を使う`() =
+  fun `場所 ID がなければ、いちばん近い施設の名前を使い、場所 ID だけを保存する`() =
     runBlocking {
-      val lookup = FakeLookup(nearbyName = "見本の公園")
-      assertEquals("見本の公園", namer(lookup).name(35.68, 139.76))
-      assertEquals(0, lookup.detailsCalls)
+      val lookup = FakeLookup(names = mapOf("b" to Lookup.Found("見本の公園")), nearest = Lookup.Found("b"))
+      assertEquals("見本の公園", PlaceNamer(context, repository, lookup).name(35.68, 139.76))
+      assertEquals("b", repository.placeRef(placeKey))
+      // 施設の名前は保存しない（Places API の規約）
+      assertNull(repository.geocoded("pid:b"))
     }
 
   @Test
-  fun `場所 ID から名前が引けなければ、近くの施設を探す`() =
+  fun `保存した場所 ID があれば、近くを探し直さず名前だけを引く`() =
     runBlocking {
-      val lookup = FakeLookup(detailsName = "", nearbyName = "見本の駅")
-      assertEquals("見本の駅", namer(lookup).name(35.68, 139.76, "place-a"))
+      repository.savePlaceRef(placeKey, "b")
+      val lookup = FakeLookup(names = mapOf("b" to Lookup.Found("見本の公園")))
+      assertEquals("見本の公園", PlaceNamer(context, repository, lookup).name(35.68, 139.76))
+      assertEquals(0, lookup.nearestCalls)
     }
 
   @Test
-  fun `一度引いた名前は、もう問い合わせない`() =
+  fun `名前は開くたびに引くが、アプリを開いている間は覚えておく`() =
     runBlocking {
-      val lookup = FakeLookup(nearbyName = "見本の公園")
-      namer(lookup).name(35.68, 139.76)
-      namer(lookup).name(35.68, 139.76)
-      assertEquals(1, lookup.nearbyCalls)
+      val lookup = FakeLookup(names = mapOf("a" to Lookup.Found("見本の喫茶店")))
+      val namer = PlaceNamer(context, repository, lookup)
+      namer.name(35.68, 139.76, "a")
+      namer.name(35.68, 139.76, "a")
+      assertEquals(1, lookup.nameCalls)
+      // アプリを開き直すと、引き直す
+      PlaceNamer(context, repository, lookup).name(35.68, 139.76, "a")
+      assertEquals(2, lookup.nameCalls)
     }
 
   @Test
-  fun `近くに施設がなかったことも覚えて、もう問い合わせない`() =
+  fun `消えた場所 ID は、アプリを開いている間は引き直さない`() =
     runBlocking {
-      repository.saveGeocoded(PlaceNames.cacheKey(35.68, 139.76), "見本の町")
-      val lookup = FakeLookup(nearbyName = "")
-      assertEquals("見本の町", namer(lookup).name(35.68, 139.76))
-      assertEquals("見本の町", namer(lookup).name(35.68, 139.76))
-      assertEquals(1, lookup.nearbyCalls)
+      town()
+      val lookup = FakeLookup(names = mapOf("gone" to Lookup.None))
+      val namer = PlaceNamer(context, repository, lookup)
+      assertEquals("見本の町", namer.name(35.68, 139.76, "gone"))
+      assertEquals("見本の町", namer.name(35.68, 139.76, "gone"))
+      assertEquals(1, lookup.nameCalls)
+    }
+
+  @Test
+  fun `近くに施設がなかったことも覚えて、もう探さない`() =
+    runBlocking {
+      town()
+      val lookup = FakeLookup(nearest = Lookup.None)
+      assertEquals("見本の町", PlaceNamer(context, repository, lookup).name(35.68, 139.76))
+      assertEquals("見本の町", PlaceNamer(context, repository, lookup).name(35.68, 139.76))
+      assertEquals(1, lookup.nearestCalls)
     }
 
   @Test
   fun `問い合わせに失敗したときは覚えず、次に引き直す`() =
     runBlocking {
-      repository.saveGeocoded(PlaceNames.cacheKey(35.68, 139.76), "見本の町")
-      val lookup = FakeLookup(nearbyName = null)
-      assertEquals("見本の町", namer(lookup).name(35.68, 139.76))
-      lookup.nearbyName = "見本の公園"
-      assertEquals("見本の公園", namer(lookup).name(35.68, 139.76))
+      town()
+      val lookup = FakeLookup(names = mapOf("b" to Lookup.Found("見本の公園")), nearest = Lookup.Failed)
+      assertEquals("見本の町", PlaceNamer(context, repository, lookup).name(35.68, 139.76))
+      lookup.nearest = Lookup.Found("b")
+      assertEquals("見本の公園", PlaceNamer(context, repository, lookup).name(35.68, 139.76))
+    }
+
+  @Test
+  fun `キーが使えなければ、アプリを開いている間は Places API を使わない`() =
+    runBlocking {
+      town()
+      val lookup = FakeLookup(nearest = Lookup.Denied)
+      val namer = PlaceNamer(context, repository, lookup)
+      assertEquals("見本の町", namer.name(35.68, 139.76))
+      assertEquals("見本の町", namer.name(35.68, 139.76, "a"))
+      assertEquals(1, lookup.nearestCalls + lookup.nameCalls)
+      assertNull(namer.candidates(35.68, 139.76))
     }
 
   @Test
   fun `キーがなければ Places API を使わない`() =
     runBlocking {
-      repository.saveGeocoded(PlaceNames.cacheKey(35.68, 139.76), "見本の町")
-      val lookup = FakeLookup(nearbyName = "見本の公園", enabled = false)
-      assertEquals("見本の町", namer(lookup).name(35.68, 139.76, "place-a"))
-      assertEquals(0, lookup.nearbyCalls + lookup.detailsCalls)
+      town()
+      val lookup = FakeLookup(nearest = Lookup.Found("b"), enabled = false)
+      assertEquals("見本の町", PlaceNamer(context, repository, lookup).name(35.68, 139.76, "a"))
+      assertEquals(0, lookup.nearestCalls + lookup.nameCalls)
     }
 
   @Test
-  fun `Places API の応答から名前を取り出す`() {
+  fun `候補は、なければ空、失敗したら null`() {
+    val found = listOf(PlaceCandidate("見本の店", 35.68, 139.76))
+    assertEquals(found, PlaceNamer(context, repository, FakeLookup(candidates = Lookup.Found(found))).candidates(35.68, 139.76))
+    assertEquals(emptyList<PlaceCandidate>(), PlaceNamer(context, repository, FakeLookup()).candidates(35.68, 139.76))
+    assertNull(PlaceNamer(context, repository, FakeLookup(candidates = Lookup.Failed)).candidates(35.68, 139.76))
+  }
+
+  @Test
+  fun `Places API の応答から名前・場所 ID・候補を取り出す`() {
     assertEquals("見本の喫茶店", PlacesClient.displayNameOf("""{"displayName": {"text": "見本の喫茶店", "languageCode": "ja"}}"""))
-    assertEquals("", PlacesClient.displayNameOf("{}"))
-    assertEquals("見本の駅", PlacesClient.nearestNameOf("""{"places": [{"displayName": {"text": "見本の駅"}}]}"""))
-    assertEquals("", PlacesClient.nearestNameOf("{}"))
-    assertEquals(null, PlacesClient.nearestNameOf("壊れた応答"))
+    assertNull(PlacesClient.displayNameOf("{}"))
+    assertEquals("x1", PlacesClient.nearestIdOf("""{"places": [{"id": "x1"}]}"""))
+    assertNull(PlacesClient.nearestIdOf("{}"))
+    val candidates =
+      PlacesClient.candidatesOf(
+        """
+        {"places": [
+          {"id": "x1", "displayName": {"text": "見本の駅"}, "location": {"latitude": 35.68, "longitude": 139.76},
+           "primaryTypeDisplayName": {"text": "駅"}},
+          {"id": "x2", "displayName": {"text": "位置のない店"}}
+        ]}
+        """.trimIndent(),
+      )
+    assertEquals(listOf(PlaceCandidate("見本の駅", 35.68, 139.76, placeId = "x1", type = "駅")), candidates)
+    assertNull(PlacesClient.candidatesOf("壊れた応答"))
   }
 }

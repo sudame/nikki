@@ -1,6 +1,7 @@
 package net.sudame.nikki.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -44,5 +45,11 @@ class PlaceNamesTest {
   fun `近い地点は同じ鍵になる`() {
     assertEquals(PlaceNames.cacheKey(35.68120, 139.76710), PlaceNames.cacheKey(35.68140, 139.76690))
     assertEquals("35681,139767", PlaceNames.cacheKey(35.6812, 139.7671))
+  }
+
+  @Test
+  fun `施設の鍵は 20m ほど離れると変わる`() {
+    assertEquals(PlaceNames.placeKey(35.68120, 139.76710), PlaceNames.placeKey(35.68125, 139.76712))
+    assertNotEquals(PlaceNames.placeKey(35.68120, 139.76710), PlaceNames.placeKey(35.68160, 139.76710))
   }
 }

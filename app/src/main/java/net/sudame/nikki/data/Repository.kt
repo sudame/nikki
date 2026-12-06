@@ -241,6 +241,24 @@ class Repository(
       LocalDate.parse(it.getString(0))
     }.toSet()
 
+  /** 滞在の場所の、施設の場所 ID。まだ調べていなければ null、近くに施設がなければ空文字。 */
+  fun placeRef(key: String): String? = query("SELECT place_id FROM place_ref WHERE key = ?", key) { it.getString(0) }.firstOrNull()
+
+  fun savePlaceRef(
+    key: String,
+    placeId: String,
+  ) {
+    db.writableDatabase.insertWithOnConflict(
+      "place_ref",
+      null,
+      ContentValues().apply {
+        put("key", key)
+        put("place_id", placeId)
+      },
+      android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
+    )
+  }
+
   fun geocoded(key: String): String? = query("SELECT name FROM geocode WHERE key = ?", key) { it.getString(0) }.firstOrNull()
 
   fun saveGeocoded(

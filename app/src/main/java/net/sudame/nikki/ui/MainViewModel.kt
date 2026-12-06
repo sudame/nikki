@@ -24,6 +24,9 @@ import net.sudame.nikki.core.Format
 import net.sudame.nikki.core.ImportedVisits
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.Months
+import net.sudame.nikki.core.PlaceCandidates
+import net.sudame.nikki.core.PlaceNames
+import net.sudame.nikki.core.RankedCandidate
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.Timeline
@@ -75,6 +78,14 @@ data class ImportState(
   val message: String? = null,
 )
 
+/** シートに出す、場所の名前の候補。[stayStartMs] はどの滞在の候補か。 */
+data class CandidatesState(
+  val stayStartMs: Long? = null,
+  val loading: Boolean = false,
+  val list: List<RankedCandidate> = emptyList(),
+  val failed: Boolean = false,
+)
+
 data class UiState(
   val zone: ZoneId,
   val today: LocalDate,
@@ -83,6 +94,7 @@ data class UiState(
   val places: List<KnownPlace> = emptyList(),
   val setup: Setup = Setup(),
   val importing: ImportState = ImportState(),
+  val candidates: CandidatesState = CandidatesState(),
 )
 
 class MainViewModel(
@@ -94,6 +106,9 @@ class MainViewModel(
   private val _state = MutableStateFlow(UiState(zone, today, DayState(today), MonthState(YearMonth.from(today))))
   val state: StateFlow<UiState> = _state
   private var dayJob: Job? = null
+
+  /** シートで出した候補。同じ場所でシートを開き直したときに、問い合わせ直さない。 */
+  private val candidateCache = mutableMapOf<String, List<RankedCandidate>>()
 
   /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。 */
   fun refresh() {
@@ -230,6 +245,32 @@ class MainViewModel(
   }
 
   fun deletePlace(place: KnownPlace) = write { app.repository.deletePlace(place.id) }
+
+  /** 滞在の近くの店や施設を、名前を選ぶ候補として読む。シートを開いたときだけ問い合わせる。 */
+  fun loadCandidates(stay: Stay) {
+    val key = PlaceNames.cacheKey(stay.latitude, stay.longitude)
+    candidateCache[key]?.let { cached ->
+      _state.update { it.copy(candidates = CandidatesState(stay.startMs, list = cached)) }
+      return
+    }
+    if (!app.places.available()) {
+      _state.update { it.copy(candidates = CandidatesState(stay.startMs)) }
+      return
+    }
+    _state.update { it.copy(candidates = CandidatesState(stay.startMs, loading = true)) }
+    viewModelScope.launch {
+      val found = withContext(Dispatchers.IO) { app.placeNamer.candidates(stay.latitude, stay.longitude) }
+      val ranked = found?.let { PlaceCandidates.rank(stay.latitude, stay.longitude, it) }
+      if (ranked != null) candidateCache[key] = ranked
+      _state.update {
+        if (it.candidates.stayStartMs != stay.startMs) {
+          it
+        } else {
+          it.copy(candidates = CandidatesState(stay.startMs, list = ranked.orEmpty(), failed = ranked == null))
+        }
+      }
+    }
+  }
 
   /** Google マップのタイムラインを書き出したファイルを取り込む。終わったら、見ている日と月を読み直す。 */
   fun importTimeline(uri: Uri) {

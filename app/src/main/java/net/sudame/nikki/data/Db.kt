@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class Db(
   context: Context,
   name: String? = "nikki.db",
-) : SQLiteOpenHelper(context, name, null, 3) {
+) : SQLiteOpenHelper(context, name, null, 4) {
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -75,6 +75,22 @@ class Db(
       """,
     )
     createImportedVisit(db)
+    createPlaceRef(db)
+  }
+
+  /**
+   * 滞在の場所がどの施設か。鍵は `PlaceNames.placeKey`、値は Google の場所 ID で、近くに施設がなければ空文字。
+   * Places API の規約で無期限に保存してよいのは場所 ID だけなので、名前は保存せず、開くたびに引く。
+   */
+  private fun createPlaceRef(db: SQLiteDatabase) {
+    db.execSQL(
+      """
+      CREATE TABLE place_ref (
+        key TEXT PRIMARY KEY,
+        place_id TEXT NOT NULL
+      )
+      """,
+    )
   }
 
   /** 取り込んだ Google のタイムラインの滞在。施設の名前を引くために、場所 ID を残す。 */
@@ -105,6 +121,11 @@ class Db(
     }
     // 版 3：取り込んだ滞在の場所 ID を残し、施設の名前を引けるようにする。場所 ID は取り込み直すと入る
     if (oldVersion < 3) createImportedVisit(db)
+    // 版 4：Places API の規約で、施設の名前は保存できない。場所 ID だけを残す表を足し、版 3 で保存した名前を消す
+    if (oldVersion < 4) {
+      createPlaceRef(db)
+      db.execSQL("DELETE FROM geocode WHERE key LIKE 'pid:%' OR key LIKE 'near:%'")
+    }
   }
 }
 
