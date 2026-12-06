@@ -63,11 +63,12 @@ class LocationService : LifecycleService() {
   ): Int {
     super.onStartCommand(intent, flags, startId)
     if (promoted) return START_STICKY
-    if (!promote()) {
-      StoppedNotice.show(this)
+    val failure = promote()
+    if (failure != null) {
+      StoppedNotice.show(this, failure)
       // 失敗するまでの間に届いた起動（画面を開いたときなど）は止めない。
       // startForegroundService で届いた起動を、startForeground を呼ばずに止めると落ちるためである
-      stopSelfResult(startId)
+      stopper(this, startId)
       return START_NOT_STICKY
     }
     promoted = true
@@ -82,27 +83,30 @@ class LocationService : LifecycleService() {
   }
 
   /**
-   * foreground に上げる。位置の許可がないときも、先に上げてから false を返す。
-   * startForegroundService で始めたサービスを、startForeground を呼ばずに止めると落ちるためである。
+   * foreground に上げる。上げられなければ、止まった理由を返す。
+   * 位置の許可がないときも、先に上げてから理由を返す。startForegroundService で始めたサービスを、
+   * startForeground を呼ばずに止めると落ちるためである。
    */
-  private fun promote(): Boolean {
+  private fun promote(): StoppedNotice.Reason? {
+    // 許可が足りないために上げられないこともあるので、例外の理由より許可の有無を先に見る
+    val reason = if (Tracker.canTrack(this)) StoppedNotice.Reason.NOT_ALLOWED else StoppedNotice.Reason.NO_PERMISSION
     try {
       promoter(this, NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
     } catch (e: IllegalStateException) {
       // 裏から始めてよい契機でない。ForegroundServiceStartNotAllowedException は IllegalStateException の子
       Log.w(TAG, "記録を foreground にできなかった", e)
-      return false
+      return reason
     } catch (e: SecurityException) {
-      // 裏にいて、常に許可がないので位置の許可が効いていない
+      // 位置の許可がないか、裏にいて常に許可がないので位置の許可が効いていない
       Log.w(TAG, "記録を foreground にできなかった", e)
-      return false
+      return reason
     }
     // アプリがバックグラウンドで制限されているときは、例外にならず黙って foreground にならない
     if (foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION == 0) {
       Log.w(TAG, "記録が foreground にならなかった")
-      return false
+      return reason
     }
-    return Tracker.canTrack(this)
+    return if (reason == StoppedNotice.Reason.NO_PERMISSION) reason else null
   }
 
   override fun onDestroy() {
@@ -167,5 +171,9 @@ class LocationService : LifecycleService() {
     /** foreground に上げる。テストでは、上げられない場面を作るために差し替える。 */
     @VisibleForTesting
     internal var promoter: (Service, Int, Notification, Int) -> Unit = ServiceCompat::startForeground
+
+    /** 失敗した起動を止める。テストでは、どの起動を止めたかを見るために差し替える。 */
+    @VisibleForTesting
+    internal var stopper: (Service, Int) -> Unit = { service, startId -> service.stopSelfResult(startId) }
   }
 }

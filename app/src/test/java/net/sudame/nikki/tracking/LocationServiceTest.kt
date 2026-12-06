@@ -3,6 +3,7 @@ package net.sudame.nikki.tracking
 import android.Manifest
 import android.app.Application
 import android.app.ForegroundServiceStartNotAllowedException
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.ComponentName
@@ -41,11 +42,21 @@ class LocationServiceTest {
   fun restore() {
     LocationService.promoter = ServiceCompat::startForeground
     LocationService.running = false
+    LocationService.stopper = { service, startId -> service.stopSelfResult(startId) }
   }
 
   private fun grantLocation() = shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
 
-  private fun stoppedNoticeShown() = notifications.getNotification(StoppedNotice.NOTIFICATION_ID) != null
+  private fun stoppedNotice(): Notification? = notifications.getNotification(StoppedNotice.NOTIFICATION_ID)
+
+  private fun stoppedNoticeShown() = stoppedNotice() != null
+
+  /** 出ている止まった知らせの題と、押したときに許可の一覧を開くか。 */
+  private fun stoppedNoticeContent(): Pair<String?, Boolean> {
+    val notice = checkNotNull(stoppedNotice())
+    val opened = shadowOf(notice.contentIntent).savedIntent
+    return notice.extras.getString(Notification.EXTRA_TITLE) to opened.getBooleanExtra(StoppedNotice.EXTRA_OPEN_SETUP, false)
+  }
 
   @Test
   fun `裏から foreground に上げられなければ、落ちずに自分を止めて知らせる`() {
@@ -57,7 +68,8 @@ class LocationServiceTest {
 
     assertEquals(Service.START_NOT_STICKY, result)
     assertTrue(shadowOf(controller.get()).isStoppedBySelf)
-    assertTrue(stoppedNoticeShown())
+    // 開けば再開するので、許可の一覧ではなくアプリを開く
+    assertEquals(StoppedNotice.Reason.NOT_ALLOWED.title to false, stoppedNoticeContent())
   }
 
   @Test
@@ -99,12 +111,60 @@ class LocationServiceTest {
     assertTrue(called)
     assertTrue(shadowOf(controller.get()).isStoppedBySelf)
     assertFalse(LocationService.running)
+    // 開いても許可がなければ再開しないので、許可がないと書き、許可の一覧を開く
+    assertEquals(StoppedNotice.Reason.NO_PERMISSION.title to true, stoppedNoticeContent())
+  }
+
+  @Test
+  fun `位置の許可がなく上げることも拒まれたら、許可がないと知らせる`() {
+    // Android 14 以降は、位置の許可がないと location の foreground service に上げられない
+    LocationService.promoter = { _, _, _, _ -> throw SecurityException("位置の許可がない") }
+    val controller = Robolectric.buildService(LocationService::class.java).create()
+    controller.get().onStartCommand(null, 0, 1)
+
+    assertEquals(StoppedNotice.Reason.NO_PERMISSION.title to true, stoppedNoticeContent())
+  }
+
+  @Test
+  fun `位置の許可を「おおよそ」に下げられたら、許可がないと知らせて止める`() {
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+    val controller = Robolectric.buildService(LocationService::class.java).create()
+    val result = controller.get().onStartCommand(null, 0, 1)
+
+    assertEquals(Service.START_NOT_STICKY, result)
+    assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+    assertEquals(StoppedNotice.Reason.NO_PERMISSION.title to true, stoppedNoticeContent())
+  }
+
+  @Test
+  fun `失敗した起動だけを止め、次の起動で上がったら記録を続ける`() {
+    grantLocation()
+    val stopped = mutableListOf<Int>()
+    LocationService.stopper = { _, startId -> stopped += startId }
+    var refuse = true
+    LocationService.promoter = { service, id, notification, type ->
+      if (refuse) throw ForegroundServiceStartNotAllowedException("裏からは上げられない")
+      ServiceCompat.startForeground(service, id, notification, type)
+    }
+    val service = Robolectric.buildService(LocationService::class.java).create().get()
+
+    assertEquals(Service.START_NOT_STICKY, service.onStartCommand(null, Service.START_FLAG_RETRY, 1))
+    // 止めるのは失敗した起動の番号だけ。その後に届いた起動（画面を開いたときなど）は止めない
+    assertEquals(listOf(1), stopped)
+    assertTrue(stoppedNoticeShown())
+
+    refuse = false
+    assertEquals(Service.START_STICKY, service.onStartCommand(null, 0, 2))
+    assertEquals(listOf(1), stopped)
+    assertTrue(LocationService.running)
+    assertNotNull(shadowOf(service).lastForegroundNotification)
+    assertFalse(stoppedNoticeShown())
   }
 
   @Test
   fun `上げられたら記録を続け、止まっていた知らせを消す`() {
     grantLocation()
-    StoppedNotice.show(app)
+    StoppedNotice.show(app, StoppedNotice.Reason.NOT_ALLOWED)
     val controller = Robolectric.buildService(LocationService::class.java).create()
     val service = controller.get()
     val result = service.onStartCommand(null, 0, 1)
@@ -144,7 +204,7 @@ class LocationServiceTest {
   @Test
   fun `画面を開いたら止まっていた知らせを消して始める`() {
     grantLocation()
-    StoppedNotice.show(app)
+    StoppedNotice.show(app, StoppedNotice.Reason.NOT_ALLOWED)
     Tracker.start(app, StartTrigger.APP_OPENED)
 
     assertEquals(LocationService::class.java.name, shadowOf(app).nextStartedService?.component?.className)
@@ -154,7 +214,7 @@ class LocationServiceTest {
   @Test
   fun `通知の許可がなければ知らせを出さない`() {
     notifications.setNotificationsEnabled(false)
-    StoppedNotice.show(app)
+    StoppedNotice.show(app, StoppedNotice.Reason.NOT_ALLOWED)
 
     assertFalse(stoppedNoticeShown())
   }

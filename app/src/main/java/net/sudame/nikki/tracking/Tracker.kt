@@ -53,8 +53,8 @@ object Tracker {
     // 画面を開いたら、そこで始め直すので、止まっていた知らせは消す
     if (trigger == StartTrigger.APP_OPENED) StoppedNotice.clear(context)
     when (TrackingStart.decide(trigger, LocationService.running, canTrack(context), canTrackInBackground(context))) {
-      StartAction.START -> if (!startService(context) && trigger != StartTrigger.APP_OPENED) StoppedNotice.show(context)
-      StartAction.NOTIFY_STOPPED -> StoppedNotice.show(context)
+      StartAction.START -> if (!startService(context) && trigger != StartTrigger.APP_OPENED) StoppedNotice.show(context, StoppedNotice.Reason.NOT_ALLOWED)
+      StartAction.NOTIFY_STOPPED -> StoppedNotice.show(context, StoppedNotice.Reason.NOT_ALLOWED)
       StartAction.NONE -> Unit
     }
   }
