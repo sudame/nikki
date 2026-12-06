@@ -376,6 +376,14 @@ class RailGuessTest {
   }
 
   @Test
+  fun `乗る前の最後の点と同じ時刻に大きく離れた点があれば、短い移動には当てない`() {
+    // 9:00 に、短A の点と、1.5km 離れた短B の前の点が同じ精度で入っていた。どちらにいたのか分からない
+    val glitch = point(at(9), SHORT_NORTH_M, 1500.0)
+    val move = shortHop(0.0, 3000.0, seconds = 180).let { m -> m.copy(path = (m.path + glitch).sortedBy { it.timeMs }) }
+    assertNull(route(move, MoveMode.VEHICLE, at(9), at(9, 3)))
+  }
+
+  @Test
   fun `在来線では出ない速さの短い移動には当てない`() {
     // 3km を 90 秒（時速 120km）。点が飛んだとみなす
     assertNull(route(shortHop(0.0, 3000.0, seconds = 90), MoveMode.VEHICLE, at(9), at(9, 1) + 30_000L))

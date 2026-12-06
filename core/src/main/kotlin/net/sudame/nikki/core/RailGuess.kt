@@ -1,5 +1,6 @@
 package net.sudame.nikki.core
 
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -134,6 +135,13 @@ object RailGuess {
    * 決まった距離で切ると、点が 2 つの駅の中ほどにあるとき、境目のわずかな差で片方だけが残る。
    */
   private const val RIVAL_SLACK_M = 100.0
+
+  /**
+   * 短い乗車で、乗る前の最後の点か降りた後の最初の点から [CONFLICT_MS] のうちに、[CONFLICT_M] より離れた点があれば、端の位置を信用しない。
+   * 5 秒で 500m 進むには時速 360km が要り、電車でも出ない。取り込んだ記録では、離れた 2 か所の点が同じ時刻で入っていることがある。
+   */
+  private const val CONFLICT_MS = 5_000L
+  private const val CONFLICT_M = 500.0
 
   /** 短い乗車で比べる相手にする駅の、乗り降りした点からの距離の上限。 */
   private const val RIVAL_MAX_M = 300.0
@@ -374,6 +382,11 @@ object RailGuess {
       val left = points.lastOrNull { it.timeMs in rideStart - LOOKBACK_MS..rideEnd && fronts(it, origin) } ?: return null
       // 降りた後に最初に取れた点が駅の前でなければ認めない。駅の前の点を探して先へ進むと、降りてから隣の駅の前まで歩いた点を拾う
       val arrived = points.firstOrNull { it.timeMs > left.timeMs }?.takeIf { it.timeMs <= rideEnd + LOOKBACK_MS && fronts(it, destination) } ?: return null
+      // 端と同じころに大きく離れた点があれば、どちらにいたのか分からない
+      val conflicting = { end: LocationPoint ->
+        points.any { abs(it.timeMs - end.timeMs) <= CONFLICT_MS && Geo.distanceM(it, end) > CONFLICT_M }
+      }
+      if (conflicting(left) || conflicting(arrived)) return null
       val between = all.filter { it.timeMs > left.timeMs && it.timeMs < arrived.timeMs }
       val near = { p: LocationPoint, stations: List<RailStation> ->
         stations.any { Geo.distanceM(p.latitude, p.longitude, it.latitude, it.longitude) <= NEAR_STATION_M }
