@@ -19,20 +19,29 @@ data class RailRoute(
   val label: String get() = lines.joinToString(" → ")
 
   /** 「渋谷駅 半蔵門線 大手町駅 丸ノ内線 東京駅」。駅の名前がなければ [label] と同じ。 */
-  val detail: String
+  val detail: String get() = parts.joinToString(" ") { it.text }
+
+  /** [detail] を駅と路線に分けたもの。画面で、名前の途中で折り返さないよう 1 つずつ並べるのに使う。 */
+  val parts: List<RailPart>
     get() {
-      if (stations.size != lines.size + 1) return label
+      if (stations.size != lines.size + 1) return listOf(RailPart(label, isStation = false))
       return buildList {
         lines.forEachIndexed { i, line ->
-          add(station(stations[i]))
-          add(line)
+          add(RailPart(station(stations[i]), isStation = true))
+          add(RailPart(line, isStation = false))
         }
-        add(station(stations.last()))
-      }.joinToString(" ")
+        add(RailPart(station(stations.last()), isStation = true))
+      }
     }
 
   private fun station(names: List<String>): String = names.joinToString("・") { if (it.endsWith("駅")) it else "${it}駅" }
 }
+
+/** 乗り継ぎを書くときの 1 語。駅か路線の名前。 */
+data class RailPart(
+  val text: String,
+  val isStation: Boolean,
+)
 
 /**
  * 電車での移動に、乗った路線を推測する。

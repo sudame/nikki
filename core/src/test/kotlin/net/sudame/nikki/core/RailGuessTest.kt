@@ -269,5 +269,9 @@ class RailGuessTest {
     // 名前に「・」を含む駅は、1 つの駅として駅を 1 つだけ足す
     assertEquals("見本・東口駅 見本線 北駅", RailRoute(listOf("見本線"), listOf(listOf("見本・東口"), listOf("北"))).detail)
     assertEquals("見本線", RailRoute(listOf("見本線")).detail)
+    assertEquals(
+      listOf(RailPart("南の駅", true), RailPart("見本線", false), RailPart("北駅", true)),
+      RailRoute(listOf("見本線"), listOf(listOf("南の駅"), listOf("北"))).parts,
+    )
   }
 }

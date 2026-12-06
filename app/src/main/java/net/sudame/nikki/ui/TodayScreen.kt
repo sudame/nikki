@@ -427,14 +427,23 @@ private fun LegLine(
     Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(start = 8.dp))
   }
   // 路線と駅は同梱の鉄道データからの推測。出典は設定の画面に出す
+  // 駅と路線を 1 行に 1 つずつ並べる。1 行に詰めると、長い名前の途中で折り返して読みにくい。路線は駅より薄く、少し下げて出す。
+  // FlowRow は使わない。タイムラインの行は中身の高さを先に測るが、FlowRow はその測り方で高さを正しく返さず、下が切れる
   rail?.let {
-    Text(
-      it.detail,
-      fontSize = 14.sp,
-      color = Palette.ink,
-      fontWeight = FontWeight.Bold,
-      modifier = Modifier.padding(top = 4.dp, start = if (clock != null) indent else 0.dp),
-    )
+    Column(Modifier.padding(top = 4.dp, start = if (clock != null) indent else 0.dp)) {
+      // 駅の名前がなければ、路線名だけを太字で出す
+      if (it.stations.isEmpty()) {
+        Text(it.label, fontSize = 14.sp, color = Palette.ink, fontWeight = FontWeight.Bold)
+        return@Column
+      }
+      it.parts.forEach { part ->
+        if (part.isStation) {
+          Text(part.text, fontSize = 14.sp, color = Palette.ink, fontWeight = FontWeight.Bold)
+        } else {
+          Text(part.text, fontSize = 13.sp, color = Palette.sub, modifier = Modifier.padding(start = 12.dp, top = 1.dp, bottom = 1.dp))
+        }
+      }
+    }
   }
 }
 
