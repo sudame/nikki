@@ -126,6 +126,36 @@ class RailDataTest {
     assertEquals(listOf(listOf("青砥"), listOf("京成船橋")), route?.stations)
   }
 
+  /** [from] の駅で 5 分待って 9:00 に出て、[seconds] 秒後に [to] の駅で次の点が取れた移動。乗っている間の点はない。 */
+  private fun shortHop(
+    from: RailStation,
+    to: RailStation,
+    seconds: Int,
+  ): Move {
+    val wait = (55..59).map { at(from, at(8, it)) } + at(from, at(9))
+    val arrived = at(9) + seconds * 1000L
+    val walkOut = (0..3).map { near(to, arrived + it * MINUTE, northM = it * 80.0) }
+    return Move(at(8, 55), walkOut.last().timeMs, wait + walkOut)
+  }
+
+  @Test
+  fun `乗り物としか分からない 2 駅だけの乗車でも、駅から駅へ電車らしい速さなら当てる`() {
+    val from = station("学芸大学", "東横線")
+    val to = station("自由が丘", "東横線")
+    val move = shortHop(from, to, seconds = 240)
+    val route = RailGuess.guess(move, at(9, 1), at(9, 4), MoveMode.VEHICLE, network)
+    assertEquals(listOf("東横線"), route?.lines)
+    assertEquals(listOf(listOf("学芸大学"), listOf("自由が丘")), route?.stations)
+  }
+
+  @Test
+  fun `駅前から隣の駅前へバスほどの速さで着いた乗り物には付けない`() {
+    val from = station("学芸大学", "東横線")
+    val to = station("都立大学", "東横線")
+    val move = shortHop(from, to, seconds = 300)
+    assertNull(RailGuess.guess(move, at(9, 1), at(9, 5), MoveMode.VEHICLE, network))
+  }
+
   @Test
   fun `山手線のように JR の線名の境目をまたぐ乗車には付けない`() {
     // 新橋から秋葉原は、N02 では東海道線と東北線に分かれていて、山手線の駅がない

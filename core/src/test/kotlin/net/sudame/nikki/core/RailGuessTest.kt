@@ -4,6 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
+/** 短線の線路の位置（北へのメートル）。 */
+private const val SHORT_NORTH_M = -40000.0
+
 /** 架空の路線網で、路線の推測を確かめる。位置は基準の地点から（北へ, 東へ）のメートル。 */
 class RailGuessTest {
   private val network =
@@ -47,7 +50,35 @@ class RailGuessTest {
         station("境", tokaido, 30000.0, 5000.0)
         station("境", tohoku, 30000.0, 5000.0)
         station("北B", tohoku, 30000.0, 10000.0)
+        // 駅の間が 1.5km の路線。2〜3 駅だけ乗る短い移動に使う
+        val s = line("短線", straightLine(-40000.0 to 0.0, -40000.0 to 6000.0))
+        station("短A", s, -40000.0, 0.0)
+        station("短B", s, -40000.0, 1500.0)
+        station("短C", s, -40000.0, 3000.0)
+        // 60m 離れて並んで走る 2 つの路線。駅も同じ所にある
+        val p = line("甲線", straightLine(-50000.0 to 0.0, -50000.0 to 3000.0))
+        val q = line("乙線", straightLine(-49940.0 to 0.0, -49940.0 to 3000.0))
+        station("甲A", p, -50000.0, 0.0)
+        station("甲B", p, -50000.0, 3000.0)
+        station("乙A", q, -49940.0, 0.0)
+        station("乙B", q, -49940.0, 3000.0)
       }.build()
+
+  /**
+   * 東西の線路（北へ [northM]）の [fromEastM] の所で 5 分待ち、9:00 に出て [seconds] 秒後に [toEastM] の所で次の点が取れ、そこから歩いた移動。
+   * 取り込んだ日のように、乗っている間の点はない。
+   */
+  private fun shortHop(
+    fromEastM: Double,
+    toEastM: Double,
+    seconds: Int,
+    northM: Double = SHORT_NORTH_M,
+  ): Move {
+    val wait = still(at(8, 55), at(9), northM, fromEastM)
+    val arrived = at(9) + seconds * 1000L
+    val out = (0..3).map { point(arrived + it * MINUTE, northM - it * 80.0, toEastM) }
+    return Move(at(8, 55), out.last().timeMs, wait + out)
+  }
 
   /** 駅から駅まで、両端の点だけの移動。地下鉄のように途中の点がない。 */
   private fun hop(
@@ -126,8 +157,53 @@ class RailGuessTest {
   }
 
   @Test
-  fun `乗り物としか分からない短い移動は、点がなければ当てない`() {
+  fun `乗り物としか分からない短い移動で乗り換えがあれば、点がなければ当てない`() {
     assertNull(guess(hop(0.0 to 0.0, 8000.0 to 10250.0, minutes = 5), MoveMode.VEHICLE))
+  }
+
+  @Test
+  fun `乗り物としか分からない短い移動でも、駅から同じ路線の駅へ電車らしい速さで着いたら当てる`() {
+    // 短A から 2 駅先の短C まで 3km を 5 分（時速 36km）
+    val move = shortHop(0.0, 3000.0, seconds = 300)
+    val ride = route(move, MoveMode.VEHICLE, at(9, 1), at(9, 5))
+    assertEquals(listOf("短線"), ride?.lines)
+    assertEquals(listOf(listOf("短A"), listOf("短C")), ride?.stations)
+    // 隣の駅まで 1.5km を 3 分（時速 30km）
+    assertEquals(listOf(listOf("短A"), listOf("短B")), route(shortHop(0.0, 1500.0, seconds = 180), MoveMode.VEHICLE, at(9, 1), at(9, 3))?.stations)
+  }
+
+  @Test
+  fun `乗り物の区切りが電車の出るより前から始まっても、駅で最後に取れた点から速さを測る`() {
+    // 駅で待つ間の止まっていた知らせが前後に半分ずつ入り、区切りは電車が出る 3 分前から始まった
+    val move = shortHop(0.0, 3000.0, seconds = 240)
+    assertEquals(listOf(listOf("短A"), listOf("短C")), route(move, MoveMode.VEHICLE, at(8, 57), at(9, 4))?.stations)
+  }
+
+  @Test
+  fun `駅から駅への短い移動でも、バスほどの速さなら当てない`() {
+    // 隣の駅まで 1.5km を 5 分（時速 18km）。駅前から駅前へ走る路線バスと見分けられない
+    assertNull(guess(shortHop(0.0, 1500.0, seconds = 300), MoveMode.VEHICLE))
+    // 電車と分かっていれば当てる
+    assertEquals("短線", guess(shortHop(0.0, 1500.0, seconds = 300), MoveMode.TRAIN))
+  }
+
+  @Test
+  fun `駅から離れた所で乗り降りした短い移動には付けない`() {
+    // 線路から 180m 南の道で乗り、180m 南で降りた。駅を探す 200m には入るが、駅の前とは言えない
+    assertNull(guess(shortHop(0.0, 3000.0, seconds = 300, northM = SHORT_NORTH_M - 180.0), MoveMode.VEHICLE))
+  }
+
+  @Test
+  fun `線路と並ぶ道を走った車は、駅から駅でも当てない`() {
+    // 短A の前から短C の前まで、線路の 130m 南の道を 4 分で走った。1 分おきに点が取れている
+    val road = (1..3).map { point(at(9) + it * MINUTE, SHORT_NORTH_M - 130.0, it * 750.0) }
+    val move = shortHop(0.0, 3000.0, seconds = 240).let { m -> m.copy(path = (m.path + road).sortedBy { it.timeMs }) }
+    assertNull(guess(move, MoveMode.VEHICLE))
+  }
+
+  @Test
+  fun `並んで走る路線の駅の間の短い移動は、点がなければ当てない`() {
+    assertNull(guess(shortHop(0.0, 3000.0, seconds = 300, northM = -49970.0), MoveMode.VEHICLE))
   }
 
   @Test
