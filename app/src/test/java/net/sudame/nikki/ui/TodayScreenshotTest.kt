@@ -27,7 +27,7 @@ class TodayScreenshotTest {
     name: String,
   ) {
     compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
-    compose.onRoot().captureRoboImage("today/$name.png")
+    compose.onRoot().captureRoboImage("today/today_$name.png")
   }
 
   @Test

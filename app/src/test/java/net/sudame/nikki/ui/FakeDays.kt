@@ -69,6 +69,10 @@ object FakeDays {
 
   fun known(name: String) = KnownPlace(id = 1, name = name, latitude = 35.0, longitude = 139.0)
 
+  /**
+   * 見出しの歩数の合計は [hourly] の和から出る。区間の歩数とは別に数えるので、
+   * 区間に歩数を書いたら、その時刻の [hourly] にも同じだけ入れて合計をそろえる。
+   */
   fun timeline(
     entries: List<Entry>,
     hourly: List<Long> = List(24) { 0L },
@@ -112,7 +116,7 @@ object FakeDays {
     val train = move(at(8, 40), at(9, 5), MoveMode.TRAIN, 0.02, steps = 210, rail = RailRoute(listOf("さくら線", "かえで線")))
     val back = move(at(11, 40), at(12, 10), MoveMode.BICYCLE, 0.01)
     val park = stay(at(12, 10), at(13, 0), dLat = 0.04, dLon = 0.03, steps = 900)
-    val hourly = List(24) { h -> listOf(0L, 0L, 0L, 0L, 1_500L, 260L, 120L, 200L, 900L, 300L, 0L).getOrElse(h) { 0L } }
+    val hourly = List(24) { h -> listOf(0L, 0L, 0L, 0L, 1_600L, 220L, 100L, 150L, 900L).getOrElse(h) { 0L } }
     DayState(
       date = date,
       timeline = timeline(listOf(home, walk, station, train, cafe, back, park), hourly),
@@ -135,10 +139,11 @@ object FakeDays {
   /** 1 つの滞在に予定が 12 件重なる日。予定の行が縦に伸びても崩れないかを見る。 */
   val busyDay: DayState by lazy {
     val office = stay(at(8, 50), at(20, 30), place = known("仕事場"), steps = 2_100)
+    val hourly = List(24) { h -> mapOf(4 to 300L, 8 to 600L, 13 to 400L, 16 to 800L)[h] ?: 0L }
     val events = (0 until 12).map { i -> CalendarEvent("打ち合わせ ${i + 1}", at(9 + i), at(9 + i, 45)) }
     DayState(
       date = date,
-      timeline = timeline(listOf(home.copy(segment = home.segment.copy(endMs = at(8, 30))), office)),
+      timeline = timeline(listOf(home.copy(segment = home.segment.copy(endMs = at(8, 30))), office), hourly),
       dayNoteLoaded = true,
       events = DayEvents(byStay = mapOf(office.startMs to events)),
     )

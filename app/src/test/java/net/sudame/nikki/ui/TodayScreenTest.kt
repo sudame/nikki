@@ -56,6 +56,6 @@ class TodayScreenTest {
     compose.onNodeWithText("喫茶こもれび").performClick()
 
     compose.onNodeWithText("この場所の名前").assertIsDisplayed()
-    captureScreenRoboImage("today/stay_sheet.png")
+    captureScreenRoboImage("today/today_stay_sheet.png")
   }
 }
