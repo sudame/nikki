@@ -88,6 +88,37 @@ class PlaceNamerTest {
   }
 
   @Test
+  fun `駅が当たれば駅を使い、当たらなければ近くの施設を探す`() {
+    var searched = 0
+    val nearby = {
+      searched++
+      Lookup.Found("cafe")
+    }
+    assertEquals(Lookup.Found("station"), PlacesClient.preferStation(Lookup.Found("station"), nearby))
+    assertEquals(0, searched)
+    // 駅がない、または駅が返ってきても選べなかった（None）ときは、近くの施設を探す
+    assertEquals(Lookup.Found("cafe"), PlacesClient.preferStation(Lookup.None, nearby))
+    assertEquals(1, searched)
+    // 失敗やキーの拒否は、そのまま返す（「施設なし」と保存させない）
+    assertEquals(Lookup.Failed, PlacesClient.preferStation(Lookup.Failed, nearby))
+    assertEquals(Lookup.Denied, PlacesClient.preferStation(Lookup.Denied, nearby))
+    assertEquals(1, searched)
+  }
+
+  @Test
+  fun `候補の一覧の頭に、別に探した駅を足す`() {
+    val station = PlaceCandidate("見本の駅", 35.68, 139.76, placeId = "s")
+    val cafe = PlaceCandidate("見本の喫茶店", 35.68, 139.76, placeId = "c")
+    assertEquals(Lookup.Found(listOf(station, cafe)), PlacesClient.mergeCandidates(Lookup.Found(listOf(station)), Lookup.Found(listOf(cafe))))
+    // 駅の問い合わせが失敗しても、近くの一覧は出す
+    assertEquals(Lookup.Found(listOf(cafe)), PlacesClient.mergeCandidates(Lookup.Failed, Lookup.Found(listOf(cafe))))
+    // 近くの一覧が失敗しても、駅があれば駅だけを出す
+    assertEquals(Lookup.Found(listOf(station)), PlacesClient.mergeCandidates(Lookup.Found(listOf(station)), Lookup.Failed))
+    assertEquals(Lookup.Failed, PlacesClient.mergeCandidates(Lookup.None, Lookup.Failed))
+    assertEquals(Lookup.None, PlacesClient.mergeCandidates(Lookup.None, Lookup.None))
+  }
+
+  @Test
   fun `見つかった値を変え、null になれば見つからなかったとする`() {
     assertEquals(Lookup.Found(2), Lookup.Found(1).map { it + 1 })
     assertEquals(Lookup.None, Lookup.Found(1).map { null })

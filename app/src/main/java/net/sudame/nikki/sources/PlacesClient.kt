@@ -79,14 +79,17 @@ class PlacesClient(
     longitude: Double,
   ): Lookup<String> {
     // 大きな駅の構内には店が多く、近い順の一覧に駅が入らないことがある。駅だけを先に探す
-    val stations = searchStations(latitude, longitude, "places.id,places.location,places.types")
-    if (stations !is Lookup.None) return stations.map { list -> PlaceCandidates.best(latitude, longitude, list)?.placeId }
+    val station =
+      searchStations(latitude, longitude, "places.id,places.location,places.types")
+        .map { list -> PlaceCandidates.best(latitude, longitude, list)?.placeId }
     // 近くに駅がなければ、いちばん近い施設を選ぶ。選ぶのは :core の PlaceCandidates.best に任せる
-    return request(
-      "$BASE/places:searchNearby",
-      "places.id,places.location,places.types",
-      nearbyBody(latitude, longitude, NEAREST_COUNT, PlaceCandidates.NEAREST_RADIUS_M),
-    ).parse { json -> candidatesOf(json, requireName = false)?.let { PlaceCandidates.best(latitude, longitude, it)?.placeId } }
+    return preferStation(station) {
+      request(
+        "$BASE/places:searchNearby",
+        "places.id,places.location,places.types",
+        nearbyBody(latitude, longitude, NEAREST_COUNT, PlaceCandidates.NEAREST_RADIUS_M),
+      ).parse { json -> candidatesOf(json, requireName = false)?.let { PlaceCandidates.best(latitude, longitude, it)?.placeId } }
+    }
   }
 
   override fun candidates(
@@ -97,13 +100,8 @@ class PlacesClient(
     val nearby =
       request("$BASE/places:searchNearby", fields, nearbyBody(latitude, longitude, CANDIDATE_COUNT, CANDIDATE_RADIUS_M))
         .parse { json -> candidatesOf(json)?.takeIf { it.isNotEmpty() } }
-    // 駅は近い順の一覧から漏れやすいので、別に探して足す。駅の問い合わせが失敗しても、近くの一覧は出す
-    val stations = (searchStations(latitude, longitude, fields) as? Lookup.Found)?.value.orEmpty()
-    return when (nearby) {
-      is Lookup.Found -> Lookup.Found(stations + nearby.value)
-      Lookup.None -> if (stations.isEmpty()) Lookup.None else Lookup.Found(stations)
-      else -> nearby
-    }
+    // 駅は近い順の一覧から漏れやすいので、別に探して足す
+    return mergeCandidates(searchStations(latitude, longitude, fields), nearby)
   }
 
   /** [PlaceCandidates.STATION_RADIUS_M] 以内の鉄道の駅。近くになければ None。 */
@@ -207,6 +205,31 @@ class PlacesClient(
     /** 名前を選ぶ候補は、滞在の判定の半径より少し広く探す。滞在の中心が実際の場所からずれていても、候補に入るようにする。 */
     private const val CANDIDATE_RADIUS_M = 150.0
     private const val CANDIDATE_COUNT = 10
+
+    /**
+     * 駅を探した結果を優先し、駅が当たらなかったときだけ [nearby] で近くの施設を探す。
+     * 駅が返ってきても選べなかったとき（None）も、近くの施設を探す。失敗やキーの拒否は、そのまま返して保存させない。
+     */
+    fun preferStation(
+      station: Lookup<String>,
+      nearby: () -> Lookup<String>,
+    ): Lookup<String> = if (station is Lookup.None) nearby() else station
+
+    /**
+     * 候補の一覧に、別に探した駅を頭に足す。駅の問い合わせが失敗しても、近くの一覧は出す。
+     * 近くの一覧が失敗したときは、駅が見つかっていれば駅だけを出す。
+     */
+    fun mergeCandidates(
+      stations: Lookup<List<PlaceCandidate>>,
+      nearby: Lookup<List<PlaceCandidate>>,
+    ): Lookup<List<PlaceCandidate>> {
+      val found = (stations as? Lookup.Found)?.value.orEmpty()
+      return when {
+        nearby is Lookup.Found -> Lookup.Found(found + nearby.value)
+        found.isNotEmpty() -> Lookup.Found(found)
+        else -> nearby
+      }
+    }
 
     /**
      * 応答の番号と本文を、問い合わせの結果に振り分ける。通信に失敗したときの番号は 0。
