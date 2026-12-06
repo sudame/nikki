@@ -61,7 +61,7 @@ object GoogleTimeline {
       lat.toDouble() to lon.toDouble()
     }
 
-  /** 「2025-05-17T17:56:58.000+09:00」を Unix 時刻のミリ秒にする。 */
+  /** 「2026-01-10T09:00:00.000+09:00」を Unix 時刻のミリ秒にする。 */
   fun parseTime(text: String): Long = OffsetDateTime.parse(text).toInstant().toEpochMilli()
 
   /** 移動の手段を Activity Recognition の種類に読み替える。分からなければ null。 */
