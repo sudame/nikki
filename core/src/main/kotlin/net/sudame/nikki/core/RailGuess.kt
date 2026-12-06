@@ -157,8 +157,16 @@ object RailGuess {
    * 短い乗車で、降りた後から区切りの終わりまでの点を、駅を出て歩き出した点とみなす、降りた駅からの距離の上限。
    * 鉄道データの駅はホームの中ほどの 1 点で、出口はそこから 100m を超えて離れることがあり、出てすぐの点が駅の前（[HOP_STATION_M]）を外れる。
    * 降りた点から測る速さでは決めない。降りた点がホームのどこで取れたかで、出口までの距離が変わるため。
+   * そのため、降りた駅の前に着いてから、線路を離れてこの距離の内をタクシーなどで進んだ場合は、歩き出したのと見分けられない。
    */
   private const val HOP_WALK_OUT_M = 200.0
+
+  /**
+   * 短い乗車で、降りた後の駅の前にない点を駅を出て歩き出した点とみなすのに、降りた駅の路線の線路から離れていなければならない距離。
+   * 降りた駅に止まった電車がそのまま次の駅へ走り出すと、線路の上で駅から 150〜200m 先の点が取れ、歩き出した点と見分けられない。
+   * 市街地の位置の誤差は数十 m なので、線路の上を進んだ点はこれより線路に近く出る。
+   */
+  private const val HOP_WALK_OFF_TRACK_M = 50.0
 
   private const val SHINKANSEN = "新幹線"
 
@@ -441,9 +449,11 @@ object RailGuess {
       if (all.any { it.timeMs >= rideStart && it.timeMs < left.timeMs && !fronts(it, origin) }) return null
       // 降りた後の点から区切りの終わりまでは、駅の前の点のほかに、駅を出て歩き出したとみなせる、降りた駅のそばの点だけを認める。
       // 駅から離れた点や、同じ路線のほかの駅の前の点は、降りた駅からさらに乗り物で進んだ点とみなす
+      // 線路の上の点は、降りた駅に止まった電車がそのまま次の駅へ走り出した点かもしれないので認めない
       val walkedOut = { p: LocationPoint ->
         Geo.distanceM(p.latitude, p.longitude, destination.latitude, destination.longitude) <= HOP_WALK_OUT_M &&
-          network.stationsNear(p.latitude, p.longitude, HOP_STATION_M).none { it.line == destination.line }
+          network.stationsNear(p.latitude, p.longitude, HOP_STATION_M).none { it.line == destination.line } &&
+          distanceToLine(p, network.lines[destination.line]) > HOP_WALK_OFF_TRACK_M
       }
       if (all.any { it.timeMs > arrived.timeMs && it.timeMs <= rideEnd && !fronts(it, destination) && !walkedOut(it) }) return null
       if (longestPathM(all.filter { it.timeMs in rideStart..rideEnd }) > HOP_PATH_RATIO * track.lengthM) return null
@@ -675,6 +685,17 @@ object RailGuess {
         .orEmpty()
     return best.withStations(stations)
   }
+
+  /** 点から路線の線路のいちばん近い所までの距離（メートル）。 */
+  private fun distanceToLine(
+    p: LocationPoint,
+    line: RailLine,
+  ): Double =
+    line.polylines.minOfOrNull { coords ->
+      val n = coords.size / 2
+      val track = Track(0.0, DoubleArray(n) { coords[2 * it] / RailNetwork.SCALE }, DoubleArray(n) { coords[2 * it + 1] / RailNetwork.SCALE })
+      distanceToTrack(p, track)
+    } ?: Double.POSITIVE_INFINITY
 
   /** 点から線路までの距離（メートル）。点のまわりを平面に写して測る。 */
   private fun distanceToTrack(

@@ -535,6 +535,15 @@ class RailGuessTest {
   }
 
   @Test
+  fun `駅に止まってから線路の上を先へ進んだ点があれば、その駅を降りた駅にしない`() {
+    // 短A から乗り、9:04 に短C に止まって点が取れ、そのまま先へ走り出して、短C から 170m 先の線路の上で点が取れた
+    val wait = still(at(8, 55), at(9), SHORT_NORTH_M)
+    val out = listOf(point(at(9, 4), SHORT_NORTH_M, 3000.0), point(at(9, 4) + 40_000L, SHORT_NORTH_M, 3170.0))
+    val path = wait + out
+    assertNull(route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.VEHICLE, at(9), at(9, 5)))
+  }
+
+  @Test
   fun `降りた後の点が同じ路線の隣の駅の前にあれば、短い移動には当てない`() {
     // 単A から単B まで乗り、2 分後に単B から 170m、隣の単D から 130m の点が乗り物の区切りに入った
     val wait = still(at(8, 55), at(9), -65000.0)
