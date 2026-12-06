@@ -39,6 +39,7 @@ import net.sudame.nikki.core.PlaceCandidates
 import net.sudame.nikki.core.PlaceEdits
 import net.sudame.nikki.core.PlaceNames
 import net.sudame.nikki.core.RankedCandidate
+import net.sudame.nikki.core.StartTrigger
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.SunTimes
@@ -185,7 +186,7 @@ class MainViewModel(
     val now = DayClock.dateOf(System.currentTimeMillis(), zone)
     _state.update { it.copy(today = now) }
     // 画面にいるうちに始める。Health Connect の応答を待つと、その間に裏へ回ることがある
-    Tracker.start(app)
+    Tracker.start(app, StartTrigger.APP_OPENED)
     viewModelScope.launch {
       val setup = readSetup()
       _state.update { it.copy(setup = setup) }
