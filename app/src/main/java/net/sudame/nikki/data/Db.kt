@@ -6,12 +6,13 @@ import android.database.sqlite.SQLiteOpenHelper
 
 /**
  * 時刻の列（`*_ms`）は Unix 時刻のミリ秒、日付の列（`date`）は 4 時区切りの日付の ISO 形式（例 `2026-12-06`）。
+ * 点と動きの知らせの `source` は出どころで、[SOURCE_RECORDED] が nikki 自身の記録、[SOURCE_IMPORTED] が取り込んだもの。
  * Room は KSP が要るので使わない。
  */
 class Db(
   context: Context,
   name: String? = "nikki.db",
-) : SQLiteOpenHelper(context, name, null, 1) {
+) : SQLiteOpenHelper(context, name, null, 2) {
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -19,7 +20,8 @@ class Db(
         time_ms INTEGER NOT NULL,
         latitude REAL NOT NULL,
         longitude REAL NOT NULL,
-        accuracy REAL NOT NULL
+        accuracy REAL NOT NULL,
+        source INTEGER NOT NULL DEFAULT 0
       )
       """,
     )
@@ -28,7 +30,8 @@ class Db(
       """
       CREATE TABLE activity (
         time_ms INTEGER NOT NULL,
-        kind TEXT NOT NULL
+        kind TEXT NOT NULL,
+        source INTEGER NOT NULL DEFAULT 0
       )
       """,
     )
@@ -78,6 +81,13 @@ class Db(
     oldVersion: Int,
     newVersion: Int,
   ) {
-    // 版を上げるときは、ここに前の版からの変え方を足す
+    // 版 2：取り込んだ記録を見分けるため、点と動きの知らせに出どころ（source）を足す
+    if (oldVersion < 2) {
+      db.execSQL("ALTER TABLE point ADD COLUMN source INTEGER NOT NULL DEFAULT 0")
+      db.execSQL("ALTER TABLE activity ADD COLUMN source INTEGER NOT NULL DEFAULT 0")
+    }
   }
 }
+
+const val SOURCE_RECORDED = 0
+const val SOURCE_IMPORTED = 1

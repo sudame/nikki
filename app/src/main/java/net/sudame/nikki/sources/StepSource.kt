@@ -3,6 +3,7 @@ package net.sudame.nikki.sources
 import android.content.Context
 import android.util.Log
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.request.AggregateGroupByDurationRequest
@@ -21,13 +22,29 @@ import java.time.Instant
 class StepSource(
   private val context: Context,
 ) {
+  /** 歩数を読む許可。これがあれば区間ごとの歩数を出せる。 */
   val permissions = setOf(HealthPermission.getReadPermission(StepsRecord::class))
+
+  /**
+   * 求める許可。Health Connect は、許可した日より 30 日以上前の記録を、過去のデータを読む許可がないと返さない。
+   * 取り込んだ過去の日にも歩数を出すため、使える端末ではこの許可も一緒に求める。
+   */
+  fun requested(): Set<String> = if (historyAvailable()) permissions + HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY else permissions
 
   fun available(): Boolean = HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
 
   private fun client(): HealthConnectClient? = if (available()) HealthConnectClient.getOrCreate(context) else null
 
+  private fun historyAvailable(): Boolean =
+    runCatching {
+      client()?.features?.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_HISTORY) ==
+        HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+    }.getOrDefault(false)
+
   suspend fun granted(): Boolean = safely(false) { client()?.permissionController?.getGrantedPermissions()?.containsAll(permissions) == true }
+
+  /** 求める許可がすべてそろっているか。歩数の許可だけで過去の許可がないときは、もう一度求める入り口を出す。 */
+  suspend fun grantedAll(): Boolean = safely(false) { client()?.permissionController?.getGrantedPermissions()?.containsAll(requested()) == true }
 
   suspend fun read(
     fromMs: Long,

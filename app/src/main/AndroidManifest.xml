@@ -21,6 +21,8 @@
 
     <!-- 歩数 -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <!-- 取り込んだ過去の日にも歩数を出すため。許可した日より 30 日以上前の記録を読む -->
+    <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />
 
     <queries>
         <package android:name="com.google.android.apps.healthdata" />

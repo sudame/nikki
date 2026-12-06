@@ -73,6 +73,15 @@ API キーは環境変数 `GOOGLE_MAPS_API_KEY` か、`local.properties` の `ma
 
 DB の形を変えるときは、`Db` の版を上げ、`onUpgrade` に前の版からの変え方を足す。
 位置の記録はクラウドのバックアップに載せない（`data_extraction_rules.xml`）。機種変更のときの端末間の移行だけは許す。
+点と動きの知らせには出どころ（`source`）があり、`SOURCE_RECORDED` が nikki 自身の記録、`SOURCE_IMPORTED` が取り込んだものである。
+
+### タイムラインの取り込み
+
+Google マップのタイムラインの JSON は数十 MB になるので、`TimelineImporter` は `JsonReader` で区間ごとに順に読む。
+区間を nikki の記録に変えるのは `:core` の `GoogleTimeline` で、滞在を 10 分おきの点にして、自分で記録した日と同じ `StayDetector` で区間に分ける。
+取り込みは、前に取り込んだ分を消して入れ直す 1 つのトランザクションで行う。nikki 自身が記録を始めた時刻より後は取り込まない。
+書き出しの形式は公開されていないので、形が変わったら実物の JSON を見て `TimelineImporter` を合わせる。
+テストの見本は架空の座標で作る。本物の書き出しは位置の履歴なので、リポジトリに入れない。
 
 ### 文章
 

@@ -51,7 +51,7 @@ fun SetupCard(
     } else {
       Item("写真", "撮った写真をタイムラインに並べます", setup.photos, enabled = true, actions.photos)
     }
-    if (setup.stepsAvailable) Item("歩数", "Health Connect の歩数を区間ごとに出します", setup.steps, enabled = true, actions.steps)
+    if (setup.stepsAvailable) Item("歩数", "Health Connect の歩数を区間ごとに出します。取り込んだ過去の日の歩数も読みます", setup.steps, enabled = true, actions.steps)
   }
 }
 
