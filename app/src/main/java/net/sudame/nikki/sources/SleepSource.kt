@@ -22,7 +22,10 @@ class SleepSource(
   /** 睡眠を読む許可。これがあれば就寝と起床を出せる。 */
   val permissions = setOf(HealthPermission.getReadPermission(SleepSessionRecord::class))
 
-  /** 求める許可。取り込んだ過去の日にも出せるよう、使える端末では過去のデータを読む許可も求める（歩数と同じ）。 */
+  /**
+   * 求める許可。取り込んだ過去の日にも出せるよう、使える端末では過去のデータを読む許可も一緒に求める。
+   * 過去のデータを読む許可は歩数と共有で、断られても睡眠は読めるので、許可済みかどうかは [permissions] だけで見る。
+   */
   fun requested(): Set<String> = if (historyAvailable()) permissions + HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY else permissions
 
   fun available(): Boolean = HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
@@ -35,10 +38,7 @@ class SleepSource(
         HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
     }.getOrDefault(false)
 
-  private suspend fun granted(): Boolean = safely(false) { client()?.permissionController?.getGrantedPermissions()?.containsAll(permissions) == true }
-
-  /** 求める許可がすべてそろっているか。 */
-  suspend fun grantedAll(): Boolean = safely(false) { client()?.permissionController?.getGrantedPermissions()?.containsAll(requested()) == true }
+  suspend fun granted(): Boolean = safely(false) { client()?.permissionController?.getGrantedPermissions()?.containsAll(permissions) == true }
 
   /** [fromMs] から [toMs] までに重なる睡眠の記録。眠りの段階（stages）は使わない。 */
   suspend fun read(

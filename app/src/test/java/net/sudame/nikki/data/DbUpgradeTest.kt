@@ -98,4 +98,21 @@ class DbUpgradeTest {
     // 範囲に重なる区間だけを返す
     assertEquals(listOf(SleepSegment(8_000, 9_000, SleepStatus.NOT_DETECTED)), repository.sleepSegments(5_000, 8_500))
   }
+
+  @Test
+  fun `版 7 から上げても、覚えた施設を残したまま眠りの表が足される`() {
+    val name = "upgrade7.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("DROP TABLE sleep_segment")
+      db.execSQL("INSERT INTO place_ref VALUES ('1,2', 'x')")
+      db.version = 7
+    }
+
+    val repository = Repository(Db(context, name))
+    assertEquals("x", repository.placeRef("1,2"))
+    repository.addSleepSegment(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL))
+    assertEquals(listOf(SleepSegment(1_000, 5_000, SleepStatus.SUCCESSFUL)), repository.sleepSegments(0, 10_000))
+  }
 }

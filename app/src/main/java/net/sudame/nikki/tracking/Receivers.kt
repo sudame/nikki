@@ -3,6 +3,8 @@ package net.sudame.nikki.tracking
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteException
+import android.util.Log
 import com.google.android.gms.location.ActivityTransition
 import com.google.android.gms.location.ActivityTransitionResult
 import net.sudame.nikki.core.ActivityEvent
@@ -27,6 +29,9 @@ class ActivityReceiver : BroadcastReceiver() {
             context.nikki.repository.addActivity(ActivityEvent(System.currentTimeMillis() - ageMs, kind))
             Tracker.activity.value = kind
           }
+      } catch (e: SQLiteException) {
+        // 書けなければ、この知らせは諦める。受信のスレッドで投げるとプロセスごと落ちる
+        Log.w("ActivityReceiver", "動きの知らせを保存できなかった", e)
       } finally {
         pending.finish()
       }

@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteException
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.ActivityRecognition
@@ -71,6 +72,9 @@ class SleepReceiver : BroadcastReceiver() {
           val status = SleepWatcher.statusOf(event.status) ?: return@forEach
           context.nikki.repository.addSleepSegment(SleepSegment(event.startTimeMillis, event.endTimeMillis, status))
         }
+      } catch (e: SQLiteException) {
+        // 書けなければ、この知らせは諦める。受信のスレッドで投げるとプロセスごと落ちる
+        Log.w("SleepReceiver", "眠りの区間を保存できなかった", e)
       } finally {
         pending.finish()
       }

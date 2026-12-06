@@ -100,7 +100,7 @@ Health Connect の StepsRecord を読む。歩数は Google Health などのア�
 
 - Health Connect の睡眠の記録（SleepSessionRecord）。複数のアプリが同じ夜を書いていたら、重なりを 1 つの眠りにまとめる。60 分以内に寝直した記録も同じ眠りとする。
 - Google Play services の Sleep API。nikki が登録した後の夜の分だけ届くので、届いた眠りを端末に保存する。判定が成功した眠りだけを使う。
-- 両方あれば Health Connect を使い、Health Connect に記録のない夜だけ Sleep API を使う。
+- 両方あれば Health Connect を使う。Sleep API の眠りは、Health Connect に 30 分以上の眠りがなく、前後 60 分以内にもかからない夜だけ使う。Health Connect に 30 分に満たない記録しかない夜も、Sleep API を使う。
 - 30 分に満たないうたた寝は出さない。昼寝は出す。
 
 ## Google マップのタイムラインの取り込み

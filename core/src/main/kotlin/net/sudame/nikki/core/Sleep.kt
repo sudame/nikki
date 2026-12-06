@@ -50,7 +50,8 @@ data class SleepSlots(
  * 睡眠の記録から、就寝と起床の点を作る。
  *
  * Health Connect には複数のアプリが同じ夜を書くことがあるので、重なる記録は 1 つの眠りにまとめる。
- * Sleep API の眠りは、Health Connect の眠りと重ならず、つなぐほど近くもないもの（Health Connect に記録のない夜）だけ使う。
+ * Sleep API の眠りは、Health Connect の眠り（30 分以上のもの）と重ならず、つなぐほど近くもないものだけ使う。
+ * Health Connect に 30 分に満たない記録しかない夜は、短い記録で一晩分を消さないよう Sleep API の眠りを使う。
  * 点はその時刻を含む日にだけ出すので、4 時をまたいでも切り分けない。
  */
 object Sleep {

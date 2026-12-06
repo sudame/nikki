@@ -133,6 +133,22 @@ class SleepTest {
   }
 
   @Test
+  fun `Health Connect に 30 分に満たない記録しかない夜は、Sleep API の眠りを使う`() {
+    val device = listOf(segment(at(23, 0), at(6, 0, next)))
+    val short = listOf(span(at(23, 30), at(23, 59)))
+    assertEquals(
+      listOf(bed(at(23, 0)), wake(at(6, 0, next), 420 * MINUTE)),
+      Sleep.marks(short, device, dayStart, nextEnd),
+    )
+    // 30 分あれば Health Connect の眠りとして出し、Sleep API の眠りは使わない
+    val enough = listOf(span(at(23, 30), at(0, 0, next)))
+    assertEquals(
+      listOf(bed(at(23, 30)), wake(at(0, 0, next), 30 * MINUTE)),
+      Sleep.marks(enough, device, dayStart, nextEnd),
+    )
+  }
+
+  @Test
   fun `Sleep API は成功の区間だけ使う`() {
     val device =
       listOf(

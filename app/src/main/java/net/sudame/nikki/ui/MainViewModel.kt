@@ -415,7 +415,7 @@ class MainViewModel(
       photosPartial = app.photos.granted() && !app.photos.fullAccess(),
       stepsAvailable = app.steps.available(),
       steps = app.steps.grantedAll(),
-      sleep = app.sleep.grantedAll(),
+      sleep = app.sleep.granted(),
       calendar = app.calendar.granted(),
     )
   }

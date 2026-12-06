@@ -99,7 +99,8 @@ class MainActivity : ComponentActivity() {
 
   private val requestSleep =
     registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
-      val count = if (granted.containsAll(nikki.sleep.requested())) 0 else blocked.getInt(SLEEP_DENIALS, 0) + 1
+      // 過去のデータを読む許可は歩数と共有で必須ではないので、睡眠を読む許可だけで断られたかを見る
+      val count = if (granted.containsAll(nikki.sleep.permissions)) 0 else blocked.getInt(SLEEP_DENIALS, 0) + 1
       blocked.edit { putInt(SLEEP_DENIALS, count) }
       viewModel.refresh()
     }
