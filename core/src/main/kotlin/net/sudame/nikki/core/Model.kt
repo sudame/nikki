@@ -1,0 +1,59 @@
+package net.sudame.nikki.core
+
+/** 位置の記録 1 点。時刻は Unix 時刻のミリ秒、精度はメートル。 */
+data class LocationPoint(
+  val timeMs: Long,
+  val latitude: Double,
+  val longitude: Double,
+  val accuracyM: Float,
+)
+
+/** Health Connect の歩数の記録 1 件。[startMs] から [endMs] までに [count] 歩。 */
+data class StepSample(
+  val startMs: Long,
+  val endMs: Long,
+  val count: Long,
+)
+
+/** 端末の写真 1 枚。位置は写真に残っているときだけ入る。 */
+data class Photo(
+  val id: Long,
+  val takenMs: Long,
+  val latitude: Double? = null,
+  val longitude: Double? = null,
+)
+
+/** 自分で名前を付けた場所。中心から [radiusM] 以内の滞在にこの名前を使う。 */
+data class KnownPlace(
+  val id: Long,
+  val name: String,
+  val latitude: Double,
+  val longitude: Double,
+  val radiusM: Double = DEFAULT_RADIUS_M,
+) {
+  companion object {
+    const val DEFAULT_RADIUS_M = 150.0
+  }
+}
+
+/** タイムラインに書く一言。[timeMs] を含む区間に出す。 */
+data class Note(
+  val id: Long,
+  val timeMs: Long,
+  val text: String,
+)
+
+/** Activity Recognition が知らせる動きの種類。 */
+enum class ActivityKind {
+  STILL,
+  WALKING,
+  RUNNING,
+  ON_BICYCLE,
+  IN_VEHICLE,
+}
+
+/** [timeMs] から [kind] の動きが始まったという知らせ。 */
+data class ActivityEvent(
+  val timeMs: Long,
+  val kind: ActivityKind,
+)

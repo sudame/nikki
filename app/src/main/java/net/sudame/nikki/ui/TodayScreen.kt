@@ -1,0 +1,410 @@
+package net.sudame.nikki.ui
+
+import android.content.Intent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import net.sudame.nikki.core.DayTimeline
+import net.sudame.nikki.core.Entry
+import net.sudame.nikki.core.Format
+import net.sudame.nikki.core.MoveEntry
+import net.sudame.nikki.core.Note
+import net.sudame.nikki.core.Photo
+import net.sudame.nikki.core.StayEntry
+import net.sudame.nikki.nikki
+import net.sudame.nikki.sources.PhotoSource
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** 最後の滞在がこの時間内に続いていれば「いま」とみなす。止まっている間の記録の間隔より少し長くする。 */
+private const val NOW_WINDOW_MS = 20 * 60_000L
+
+private val ROW_GAP = 12.dp
+
+data class TodayActions(
+  val onPrev: () -> Unit,
+  val onNext: () -> Unit,
+  val onEntry: (Entry) -> Unit,
+  val onDayNote: () -> Unit,
+  val setup: SetupActions,
+)
+
+@Composable
+fun TodayScreen(
+  state: UiState,
+  actions: TodayActions,
+) {
+  val day = state.day
+  val timeline = day.timeline
+  val listState = rememberLazyListState()
+  val scope = rememberCoroutineScope()
+  val isToday = day.date == state.today
+  val showSetup = isToday && !state.setup.essential
+  // 時間の棒を押したときに飛ぶ先を数えるため、タイムラインより前に並ぶ行の数を持っておく
+  val leading = 3 + (if (showSetup) 1 else 0)
+
+  LazyColumn(
+    state = listState,
+    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+    verticalArrangement = Arrangement.spacedBy(ROW_GAP),
+  ) {
+    item(key = "header") { DayHeader(day.date, isToday, timeline, actions.onPrev, actions.onNext) }
+    item(key = "bars") {
+      HourlyBars(timeline?.hourlySteps.orEmpty()) { hour ->
+        val t = timeline ?: return@HourlyBars
+        val at = t.startMs + hour * 3_600_000L
+        val index = t.entries.indexOfFirst { it.endMs > at }
+        if (index >= 0) scope.launch { listState.animateScrollToItem(leading + index) }
+      }
+    }
+    item(key = "map") { DayMap(timeline) }
+    if (showSetup) item(key = "setup") { SetupCard(state.setup, actions.setup) }
+
+    if (timeline != null) {
+      val now = System.currentTimeMillis()
+      items(timeline.entries, key = { "${it::class.simpleName}-${it.startMs}" }) { entry ->
+        val ongoing = isToday && entry == timeline.entries.last() && entry is StayEntry && now - entry.endMs < NOW_WINDOW_MS
+        when (entry) {
+          is StayEntry -> StayRow(entry, day.geocoded[entry.startMs], ongoing, day.date, state.zone) { actions.onEntry(entry) }
+          is MoveEntry -> MoveRow(entry, day.date, state.zone) { actions.onEntry(entry) }
+        }
+      }
+      if (timeline.entries.isEmpty()) item(key = "empty") { EmptyDay(isToday) }
+      if (timeline.loosePhotos.isNotEmpty() || timeline.looseNotes.isNotEmpty()) {
+        item(key = "loose") { LooseCard(timeline.loosePhotos, timeline.looseNotes) }
+      }
+    }
+    item(key = "dayNote") { DayNoteCard(day.dayNote, day.dayNoteLoaded, actions.onDayNote) }
+  }
+}
+
+@Composable
+private fun DayHeader(
+  date: LocalDate,
+  isToday: Boolean,
+  timeline: DayTimeline?,
+  onPrev: () -> Unit,
+  onNext: () -> Unit,
+) {
+  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    NavButton("‹", enabled = true, onPrev)
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+      Text(if (isToday) "きょう" else "${date.year}年", fontSize = 12.sp, color = Palette.sub)
+      Text(Format.date(date), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
+      Text(
+        timeline?.let { Format.steps(it.totalSteps) } ?: "　",
+        fontSize = 14.sp,
+        color = Palette.accent,
+        fontWeight = FontWeight.Bold,
+      )
+    }
+    NavButton("›", enabled = !isToday, onNext)
+  }
+}
+
+@Composable
+private fun NavButton(
+  label: String,
+  enabled: Boolean,
+  onClick: () -> Unit,
+) {
+  Text(
+    label,
+    fontSize = 28.sp,
+    color = if (enabled) Palette.ink else Palette.line,
+    modifier =
+      Modifier
+        .clip(CircleShape)
+        .clickable(enabled = enabled, onClick = onClick)
+        .padding(horizontal = 16.dp, vertical = 4.dp),
+  )
+}
+
+/** 1 時間ごとの歩数。4 時から並べ、棒を押すとその時刻の区間へ移る。 */
+@Composable
+private fun HourlyBars(
+  hourly: List<Long>,
+  onHour: (Int) -> Unit,
+) {
+  Card {
+    val max = (hourly.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    val count = hourly.size.coerceAtLeast(24)
+    Canvas(
+      Modifier
+        .fillMaxWidth()
+        .height(56.dp)
+        .pointerInput(count) {
+          detectTapGestures { offset -> onHour((offset.x / size.width * count).toInt().coerceIn(0, count - 1)) }
+        },
+    ) {
+      val slot = size.width / count
+      val barWidth = slot * 0.62f
+      for (i in 0 until count) {
+        val value = hourly.getOrElse(i) { 0L }
+        val h = if (value == 0L) 2.dp.toPx() else (value.toFloat() / max * size.height).coerceAtLeast(3.dp.toPx())
+        drawRoundRect(
+          color = if (value == 0L) Palette.line else Palette.accent,
+          topLeft = Offset(i * slot + (slot - barWidth) / 2, size.height - h),
+          size = Size(barWidth, h),
+          cornerRadius = CornerRadius(barWidth / 3),
+        )
+      }
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+      listOf("4時", "10時", "16時", "22時").forEach {
+        Text(it, fontSize = 10.sp, color = Palette.faint, modifier = Modifier.weight(1f))
+      }
+    }
+  }
+}
+
+/**
+ * 左に時刻、真ん中に点と縦線、右に中身。
+ * 縦線は行と行のすき間（[ROW_GAP]）の半分ずつ上下へ伸ばし、隣の行の線とつなげる。
+ */
+@Composable
+private fun Rail(
+  time: String,
+  dotColor: Color,
+  dashed: Boolean,
+  onClick: () -> Unit,
+  content: @Composable () -> Unit,
+) {
+  Row(
+    Modifier
+      .fillMaxWidth()
+      .height(IntrinsicSize.Min)
+      .heightIn(min = 56.dp),
+  ) {
+    Text(
+      time,
+      fontSize = 13.sp,
+      fontWeight = FontWeight.Bold,
+      color = Palette.ink,
+      textAlign = TextAlign.End,
+      modifier = Modifier.width(52.dp).padding(top = 14.dp),
+    )
+    Canvas(Modifier.width(28.dp).fillMaxHeight()) {
+      val reach = (ROW_GAP / 2).toPx()
+      drawLine(
+        color = if (dashed) dotColor.copy(alpha = 0.6f) else Palette.line,
+        start = Offset(size.width / 2, -reach),
+        end = Offset(size.width / 2, size.height + reach),
+        strokeWidth = if (dashed) 3.dp.toPx() else 2.dp.toPx(),
+        pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())) else null,
+      )
+      if (!dashed) {
+        drawCircle(Palette.paper, radius = 10.dp.toPx(), center = Offset(size.width / 2, 22.dp.toPx()))
+        drawCircle(dotColor, radius = 6.dp.toPx(), center = Offset(size.width / 2, 22.dp.toPx()))
+      }
+    }
+    Box(
+      Modifier
+        .weight(1f)
+        .clip(RoundedCornerShape(16.dp))
+        .clickable(onClick = onClick),
+    ) { content() }
+  }
+}
+
+@Composable
+private fun StayRow(
+  entry: StayEntry,
+  geocoded: String?,
+  ongoing: Boolean,
+  date: LocalDate,
+  zone: ZoneId,
+  onClick: () -> Unit,
+) {
+  val name = entry.place?.name ?: geocoded ?: "名前のない場所"
+  val end = if (ongoing) "いま" else Format.clock(entry.endMs, date, zone)
+  Rail(Format.clock(entry.startMs, date, zone), Palette.stay, dashed = false, onClick = onClick) {
+    Card {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink, modifier = Modifier.weight(1f))
+        if (ongoing) Text("いまここ", fontSize = 11.sp, color = Palette.accent, fontWeight = FontWeight.Bold)
+      }
+      val parts = listOfNotNull("〜$end", Format.duration(entry.endMs - entry.startMs), entry.steps.takeIf { it > 0 }?.let(Format::steps))
+      Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(top = 2.dp))
+      Extras(entry.photos, entry.notes)
+    }
+  }
+}
+
+@Composable
+private fun MoveRow(
+  entry: MoveEntry,
+  date: LocalDate,
+  zone: ZoneId,
+  onClick: () -> Unit,
+) {
+  val color = entry.mode.color()
+  Rail(Format.clock(entry.startMs, date, zone), color, dashed = true, onClick = onClick) {
+    Column(Modifier.padding(start = 4.dp, top = 10.dp, bottom = 10.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+          Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        ) {
+          Text(entry.mode.label, fontSize = 12.sp, color = color, fontWeight = FontWeight.Bold)
+        }
+        val parts =
+          listOfNotNull(
+            Format.duration(entry.endMs - entry.startMs),
+            entry.segment.distanceM
+              .takeIf { it >= 50 }
+              ?.let(Format::distance),
+            entry.steps.takeIf { it > 0 }?.let(Format::steps),
+          )
+        Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(start = 8.dp))
+      }
+      Extras(entry.photos, entry.notes)
+    }
+  }
+}
+
+@Composable
+private fun Extras(
+  photos: List<Photo>,
+  notes: List<Note>,
+) {
+  if (photos.isNotEmpty()) PhotoStrip(photos, Modifier.padding(top = 10.dp))
+  notes.forEach { note ->
+    Row(Modifier.padding(top = 8.dp)) {
+      Box(Modifier.width(3.dp).height(18.dp).background(Palette.accent.copy(alpha = 0.5f)))
+      Text(note.text, fontSize = 14.sp, color = Palette.ink, fontStyle = FontStyle.Normal, modifier = Modifier.padding(start = 8.dp))
+    }
+  }
+}
+
+@Composable
+fun PhotoStrip(
+  photos: List<Photo>,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  LazyRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    items(photos, key = { it.id }) { photo ->
+      Thumbnail(
+        photo.id,
+        Modifier.size(76.dp).clickable {
+          val intent =
+            Intent(Intent.ACTION_VIEW)
+              .setDataAndType(PhotoSource.uri(photo.id), "image/*")
+              .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          runCatching { context.startActivity(intent) }
+        },
+      )
+    }
+  }
+}
+
+@Composable
+private fun Thumbnail(
+  id: Long,
+  modifier: Modifier,
+) {
+  val context = LocalContext.current
+  val px = with(LocalDensity.current) { 152.dp.roundToPx() }
+  val bitmap by produceState<ImageBitmap?>(null, id) {
+    value =
+      withContext(Dispatchers.IO) {
+        context.nikki.photos
+          .thumbnail(id, px)
+          ?.asImageBitmap()
+      }
+  }
+  Box(modifier.clip(RoundedCornerShape(10.dp)).background(Palette.line)) {
+    bitmap?.let { Image(it, contentDescription = "写真", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().fillMaxHeight()) }
+  }
+}
+
+@Composable
+private fun EmptyDay(isToday: Boolean) {
+  Card {
+    Text(
+      if (isToday) "まだ記録がありません。動き出すと、ここに 1 日が並びます。" else "この日の位置の記録はありません。",
+      fontSize = 14.sp,
+      color = Palette.sub,
+    )
+  }
+}
+
+@Composable
+private fun LooseCard(
+  photos: List<Photo>,
+  notes: List<Note>,
+) {
+  Card {
+    Text("この日の写真と一言", fontSize = 13.sp, color = Palette.sub)
+    Extras(photos, notes)
+  }
+}
+
+@Composable
+private fun DayNoteCard(
+  text: String,
+  loaded: Boolean,
+  onClick: () -> Unit,
+) {
+  Card(Modifier.clip(RoundedCornerShape(16.dp)).clickable(enabled = loaded, onClick = onClick)) {
+    Text("きょうの一言", fontSize = 13.sp, color = Palette.sub)
+    Spacer(Modifier.height(6.dp))
+    if (text.isBlank()) {
+      Text("書きたくなったら、ここを押して一言どうぞ", fontSize = 14.sp, color = Palette.faint)
+    } else {
+      Text(text, fontSize = 15.sp, color = Palette.ink, lineHeight = 22.sp)
+    }
+  }
+}

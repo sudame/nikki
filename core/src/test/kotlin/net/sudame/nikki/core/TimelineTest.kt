@@ -1,0 +1,157 @@
+package net.sudame.nikki.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TimelineTest {
+  private val home = KnownPlace(1, "自宅", point(0).latitude, point(0).longitude)
+  private val commute =
+    still(at(7), at(9)) + walk(at(9), at(9, 20), 0.0, 3000.0) + still(at(9, 20), at(12), northM = 3000.0)
+
+  private fun input(
+    points: List<LocationPoint> = commute,
+    steps: List<StepSample> = emptyList(),
+    photos: List<Photo> = emptyList(),
+    notes: List<Note> = emptyList(),
+    places: List<KnownPlace> = listOf(home),
+    activities: List<ActivityEvent> = emptyList(),
+  ) = DayInput(points, steps, photos, notes, places, activities)
+
+  @Test
+  fun `滞在に名前付きの場所を当てる`() {
+    val timeline = Timeline.build(DAY, TOKYO, input())
+    val entries = timeline.entries
+    assertEquals("自宅", (entries[0] as StayEntry).place?.name)
+    assertNull((entries[2] as StayEntry).place)
+  }
+
+  @Test
+  fun `半径の外の場所は当てない`() {
+    val far = KnownPlace(2, "遠く", point(0, northM = 500.0).latitude, point(0).longitude, radiusM = 100.0)
+    val stay = StayDetector.segments(still(at(9), at(9, 30))).single() as Stay
+    assertNull(Timeline.matchPlace(stay, listOf(far)))
+  }
+
+  @Test
+  fun `近い場所が複数あればいちばん近いものを当てる`() {
+    val near = KnownPlace(2, "となり", point(0, northM = 50.0).latitude, point(0).longitude)
+    val stay = StayDetector.segments(still(at(9), at(9, 30), northM = 40.0)).single() as Stay
+    assertEquals("となり", Timeline.matchPlace(stay, listOf(home, near))?.name)
+  }
+
+  @Test
+  fun `区間ごとに歩数を数え、移動の手段を決める`() {
+    val steps = listOf(StepSample(at(9), at(9, 20), 2000), StepSample(at(10), at(10, 10), 300))
+    val timeline = Timeline.build(DAY, TOKYO, input(steps = steps))
+    val (_, move, office) = timeline.entries
+
+    assertEquals(2000L, move.steps)
+    assertEquals(MoveMode.WALK, (move as MoveEntry).mode)
+    assertEquals(300L, office.steps)
+    assertEquals(2300L, timeline.totalSteps)
+    assertEquals(24, timeline.hourlySteps.size)
+    assertEquals(2000L, timeline.hourlySteps[5])
+  }
+
+  @Test
+  fun `写真と一言を時刻の合う区間に入れる`() {
+    val photos = listOf(Photo(1, at(9, 10)), Photo(2, at(11)))
+    val notes = listOf(Note(1, at(8), "朝ごはん"))
+    val timeline = Timeline.build(DAY, TOKYO, input(photos = photos, notes = notes))
+    val (homeEntry, move, office) = timeline.entries
+
+    assertEquals(listOf(1L), move.photos.map { it.id })
+    assertEquals(listOf(2L), office.photos.map { it.id })
+    assertEquals(listOf("朝ごはん"), homeEntry.notes.map { it.text })
+  }
+
+  @Test
+  fun `境目ちょうどの写真と一言は、その時刻に始まる区間に入れる`() {
+    val timeline = Timeline.build(DAY, TOKYO, input())
+    val (homeEntry, move, office) = timeline.entries
+    val photos = listOf(Photo(1, move.startMs), Photo(2, office.startMs))
+    val notes = listOf(Note(1, move.startMs, "出発"), Note(2, office.startMs, "到着"))
+    val placed = Timeline.build(DAY, TOKYO, input(photos = photos, notes = notes)).entries
+
+    assertTrue(placed[0].photos.isEmpty() && placed[0].notes.isEmpty())
+    assertEquals(listOf(1L), placed[1].photos.map { it.id })
+    assertEquals(listOf("出発"), placed[1].notes.map { it.text })
+    assertEquals(listOf(2L), placed[2].photos.map { it.id })
+    assertEquals(listOf("到着"), placed[2].notes.map { it.text })
+    assertEquals(homeEntry.endMs, move.startMs)
+  }
+
+  @Test
+  fun `区間のすき間の写真は時刻のいちばん近い区間に入れる`() {
+    val photos = listOf(Photo(1, at(12, 20)), Photo(2, at(6)))
+    val timeline = Timeline.build(DAY, TOKYO, input(photos = photos))
+    assertEquals(
+      listOf(2L),
+      timeline.entries
+        .first()
+        .photos
+        .map { it.id },
+    )
+    assertEquals(
+      listOf(1L),
+      timeline.entries
+        .last()
+        .photos
+        .map { it.id },
+    )
+  }
+
+  @Test
+  fun `区間がなければ写真と一言はどこにも入れない`() {
+    val timeline = Timeline.build(DAY, TOKYO, input(points = emptyList(), photos = listOf(Photo(1, at(9))), notes = listOf(Note(1, at(9), "メモ"))))
+    assertTrue(timeline.entries.isEmpty())
+    assertEquals(1, timeline.loosePhotos.size)
+    assertEquals(1, timeline.looseNotes.size)
+  }
+
+  @Test
+  fun `ほかの日の写真と一言は入れない`() {
+    val photos = listOf(Photo(1, at(3)), Photo(2, at(5, 0, DAY.plusDays(1))))
+    val timeline = Timeline.build(DAY, TOKYO, input(photos = photos))
+    assertTrue(timeline.entries.all { it.photos.isEmpty() })
+  }
+
+  @Test
+  fun `日をまたぐ滞在は日の境目で切る`() {
+    val night = still(at(22), at(6, 0, DAY.plusDays(1)), everyMs = 10 * MINUTE)
+    val today = Timeline.build(DAY, TOKYO, input(points = night))
+    val tomorrow = Timeline.build(DAY.plusDays(1), TOKYO, input(points = night))
+
+    assertEquals(at(22), today.entries.single().startMs)
+    assertEquals(at(4, 0, DAY.plusDays(1)), today.entries.single().endMs)
+    assertEquals(at(4, 0, DAY.plusDays(1)), tomorrow.entries.single().startMs)
+    assertEquals(at(6, 0, DAY.plusDays(1)), tomorrow.entries.single().endMs)
+  }
+
+  @Test
+  fun `日をまたぐ移動は経路を境目の前後の点まで残す`() {
+    val points =
+      still(at(2, 0, DAY.plusDays(1)), at(3, 30, DAY.plusDays(1))) +
+        walk(at(3, 30, DAY.plusDays(1)), at(4, 30, DAY.plusDays(1)), 0.0, 3000.0) +
+        still(at(4, 30, DAY.plusDays(1)), at(5, 0, DAY.plusDays(1)), northM = 3000.0)
+    val timeline = Timeline.build(DAY, TOKYO, input(points = points))
+    val move = timeline.entries.last() as MoveEntry
+
+    assertEquals(at(4, 0, DAY.plusDays(1)), move.endMs)
+    // 4 時ちょうどの点と、その次の点まで残る
+    assertEquals(
+      at(4, 1, DAY.plusDays(1)),
+      move.segment.path
+        .last()
+        .timeMs,
+    )
+  }
+
+  @Test
+  fun `ほかの日だけの区間は入れない`() {
+    val timeline = Timeline.build(DAY.plusDays(3), TOKYO, input())
+    assertTrue(timeline.entries.isEmpty())
+  }
+}
