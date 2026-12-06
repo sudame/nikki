@@ -9,11 +9,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -159,8 +161,8 @@ class MainViewModel(
   /** 滞在の名前を引くのは 1 つずつ。 */
   private val naming = Mutex()
 
-  /** 名前を引いている 1 年前の今日。見ている日と、ふり返りの日の組で持つ。 */
-  private val yearsAgoNaming: MutableSet<Pair<LocalDate, LocalDate>> = ConcurrentHashMap.newKeySet()
+  /** 名前を引いている 1 年前の今日。見ている日と、ふり返りの日の組で持つ。別の日へ移ったら止める。 */
+  private val yearsAgoJobs = ConcurrentHashMap<Pair<LocalDate, LocalDate>, Job>()
 
   /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。 */
   fun refresh() {
@@ -184,6 +186,11 @@ class MainViewModel(
 
   fun loadDay(date: LocalDate) {
     dayJob?.cancel()
+    // 別の日へ移ったら、前の日の 1 年前の名前引きを止める。止めないと、見ている日の名前がその後ろで待たされる
+    if (_state.value.day.date != date) {
+      yearsAgoJobs.values.forEach { it.cancel() }
+      yearsAgoJobs.clear()
+    }
     _state.update { if (it.day.date == date) it else it.copy(day = DayState(date)) }
     dayJob =
       viewModelScope.launch {
@@ -310,29 +317,32 @@ class MainViewModel(
    */
   fun nameYearsAgo(glance: YearsAgoGlance) {
     val date = _state.value.day.date
-    if (!yearsAgoNaming.add(date to glance.date)) return
-    viewModelScope.launch {
-      try {
-        val visits =
-          withContext(Dispatchers.IO) {
-            app.repository.importedVisits(DayClock.startOf(glance.date, zone), DayClock.endOf(glance.date, zone))
+    val key = date to glance.date
+    if (yearsAgoJobs.containsKey(key) || date != _state.value.day.date) return
+    yearsAgoJobs[key] =
+      viewModelScope.launch(start = CoroutineStart.LAZY) {
+        try {
+          val visits =
+            withContext(Dispatchers.IO) {
+              app.repository.importedVisits(DayClock.startOf(glance.date, zone), DayClock.endOf(glance.date, zone))
+            }
+          for (entry in glance.stays) {
+            val name = withContext(Dispatchers.IO) { autoName(entry, visits) } ?: continue
+            _state.update {
+              if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNames = it.day.yearsAgoNames + (entry.startMs to name)))
+            }
           }
-        for (entry in glance.stays) {
-          val name = withContext(Dispatchers.IO) { autoName(entry, visits) } ?: continue
-          _state.update {
-            if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNames = it.day.yearsAgoNames + (entry.startMs to name)))
-          }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "1 年前の今日の名前を引けなかった", e)
+        } finally {
+          // 引き終えたら、名前の引けなかった滞在の「…」を消す。もう一度画面に出たら引き直せるよう、問い合わせ中の印を外す
+          yearsAgoJobs.remove(key, coroutineContext.job)
+          _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNamed = it.day.yearsAgoNamed + glance.date)) }
         }
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        Log.w(TAG, "1 年前の今日の名前を引けなかった", e)
-      } finally {
-        // 引き終えたら、名前の引けなかった滞在の「…」を消す。もう一度画面に出たら引き直せるよう、問い合わせ中の印を外す
-        yearsAgoNaming.remove(date to glance.date)
-        _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNamed = it.day.yearsAgoNamed + glance.date)) }
       }
-    }
+    yearsAgoJobs[key]?.start()
   }
 
   private suspend fun buildDay(date: LocalDate): DayTimeline {
