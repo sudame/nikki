@@ -82,6 +82,11 @@ class RailGuessTest {
         val third = line("第三線", listOf(-52850.0 to 100.0, -52850.0 to 3000.0, -54850.0 to 3000.0))
         station("三B", third, -52850.0, 100.0)
         station("三C", third, -54850.0, 3000.0)
+        // 降りた駅の 300m 先に隣の駅がある路線
+        val single = line("単線", straightLine(-65000.0 to 0.0, -65000.0 to 4000.0))
+        station("単A", single, -65000.0, 0.0)
+        station("単B", single, -65000.0, 3000.0)
+        station("単D", single, -65000.0, 3300.0)
         // 南へ 195m 膨らむ路線と、その 100m 北をまっすぐ走り、駅が少し内側にある別の路線
         val bulge = line("膨線", listOf(60000.0 to 0.0, 59805.0 to 500.0, 60000.0 to 1000.0))
         station("膨A", bulge, 60000.0, 0.0)
@@ -271,6 +276,18 @@ class RailGuessTest {
     val ride = route(shortHop(0.0, 3000.0, seconds = 240, northM = -55000.0), MoveMode.VEHICLE, at(9, 1), at(9, 4))
     assertEquals(listOf("本線"), ride?.lines)
     assertEquals(listOf(listOf("本A"), listOf("本C")), ride?.stations)
+  }
+
+  @Test
+  fun `地下にいたらしい長い乗車は、降りてから隣の駅の前まで歩いても、これまでどおり乗った駅と降りた駅を出す`() {
+    // 単A から単B まで 6 分、途中の点はない。降りてから、300m 先の単D の前まで歩いた
+    val wait = still(at(8, 55), at(9), -65000.0)
+    val walk = listOf(3000.0, 3100.0, 3200.0, 3250.0).mapIndexed { i, east -> point(at(9, 6) + i * MINUTE, -65000.0, east) }
+    val path = wait + walk
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    val ride = route(move, MoveMode.VEHICLE, at(9), at(9, 6))
+    assertEquals(listOf("単線"), ride?.lines)
+    assertEquals(listOf(listOf("単A"), listOf("単B")), ride?.stations)
   }
 
   @Test

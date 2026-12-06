@@ -166,8 +166,9 @@ object RailGuess {
     // 乗り物としか分からない短い移動では、車やバスでも比べる点が残らないことがあるため
     val middle = move.path.filter { it.accuracyM <= FIT_ACCURACY_M && it.timeMs > rideStart + AFTER_RIDE_MS && it.timeMs < rideEnd - AFTER_RIDE_MS }
     val allowNoFit = knownTrain || (rideEnd - rideStart >= UNDERGROUND_MS && middle.isEmpty())
-    // 短い移動でも、駅の前から同じ路線の駅の前へ電車らしい速さで着いていれば、比べる点がなくても認める
-    val hop = if (knownTrain) null else Hop(network, anchors, move.path, rideStart, rideEnd)
+    // 短い移動でも、駅の前から同じ路線の駅の前へ電車らしい速さで着いていれば、比べる点がなくても認める。
+    // 比べる点がない候補をもともと認める場面（電車と分かっているか、地下にいたらしい）では使わず、これまでと同じ決め方にする
+    val hop = if (allowNoFit) null else Hop(network, anchors, move.path, rideStart, rideEnd)
     val scorer = Scorer(network, ridePoints, hop)
     val sure = { c: Scored -> c.hop || (nearest(network, boardedAt, c.origin) && nearest(network, leftAt, c.destination)) }
     // 出発の駅から乗れる路線に途中で乗り換える乗り継ぎや、到着の駅を通る路線から乗り換える乗り継ぎは、遠回りなので外す
@@ -478,7 +479,7 @@ object RailGuess {
     sure: (Scored) -> Boolean,
   ): Decision {
     // 比べる点のない短い移動の候補（[Hop]）は、点数の上では線路にぴったり合うのと同じになる。
-    // そのため、点が線路に合う候補があるか、ほかの乗り継ぎ（速さや点で外れるものも含む）があれば、Hop の印を使わない。
+    // そのため、点が線路に合う候補があるか、ほかの乗り継ぎ（乗り換え 1 回までで、速さや点で外れるものも含む）があれば、Hop の印を使わない。
     // 印を外すと、順位付けも駅の決め方も、短い移動を認めないときと同じになる
     val fitted = scored.any { it.fit != null && it.fit <= maxFit }
     // 乗り換えのある乗り継ぎも比べる相手にするが、その時間では乗り切れないものは数えない
