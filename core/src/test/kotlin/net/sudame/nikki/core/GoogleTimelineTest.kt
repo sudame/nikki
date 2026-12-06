@@ -18,7 +18,7 @@ class GoogleTimelineTest {
 
   @Test
   fun `時差つきの時刻を読む`() {
-    assertEquals(at(17, 56), GoogleTimeline.parseTime("2026-12-06T17:56:00.000+09:00"))
+    assertEquals(at(9, 5), GoogleTimeline.parseTime("2026-12-06T09:05:00.000+09:00"))
   }
 
   @Test
