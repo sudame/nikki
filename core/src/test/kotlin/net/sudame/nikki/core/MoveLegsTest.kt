@@ -221,4 +221,40 @@ class MoveLegsTest {
     assertEquals(move.distanceM, legs.sumOf { it.distanceM }, 1.0)
     assertTrue(legs.zipWithNext().all { (a, b) -> a.path.last() == b.path.first() })
   }
+
+  @Test
+  fun `日の境目で切った移動の端と区切りの境目が同じ点の空きにあっても、経路を戻らない`() {
+    // 日の境目の 4 時で切った移動。4 時の前後の点は 3:50 と 4:10 で、その空きの途中で乗り物の知らせが来た
+    val ride = (11..20).map { point(at(4, it), northM = 600.0 + (it - 10) * 400.0) }
+    val move = Move(at(4), at(4, 20), listOf(point(at(3, 50)), point(at(4, 10), northM = 600.0)) + ride)
+    val events = listOf(ActivityEvent(at(3, 45), ActivityKind.WALKING), ActivityEvent(at(4, 5), ActivityKind.IN_VEHICLE))
+    val legs = split(move, events)
+
+    // 日の中の道のりは、4 時の位置（北へ 300m）から先の分だけ
+    val inDay = Geo.pathLengthM(listOf(point(at(4), northM = 300.0)) + move.path.drop(1))
+    assertEquals(inDay, legs.sumOf { it.distanceM }, 1.0)
+    assertTrue(legs.zipWithNext().all { (a, b) -> a.path.last() == b.path.first() })
+  }
+
+  @Test
+  fun `区切りの歩数の和は移動の歩数と同じになる`() {
+    // 3 つの区切りに 1000 歩を時間で割ると 333.3 歩ずつで、区切りごとに丸めると 999 歩になる
+    val move = trip(10 to 70.0, 10 to 450.0, 10 to 70.0)
+    val events = listOf(event(0, ActivityKind.WALKING), event(10, ActivityKind.IN_VEHICLE), event(20, ActivityKind.WALKING))
+    val legs = split(move, events, listOf(StepSample(at(8), at(8, 30), 1000)))
+
+    assertEquals(3, legs.size)
+    assertEquals(1000L, legs.sumOf { it.steps })
+  }
+
+  @Test
+  fun `区切りごとの時間の和は移動の時間と同じになる`() {
+    // 10 分 15 秒、10 分 15 秒、9 分 30 秒。区切りごとに切り捨てると 29 分になる
+    val bounds = listOf(at(8), at(8, 10) + 15_000, at(8, 20) + 30_000, at(8, 30))
+    val legs = bounds.zipWithNext { a, b -> Leg(a, b, MoveMode.WALK, emptyList(), 0) }
+    val entry = MoveEntry(Move(at(8), at(8, 30), emptyList()), legs, 0, emptyList(), emptyList())
+
+    assertEquals(30 * MINUTE, entry.legDurationsMs.sum())
+    assertEquals(listOf(10 * MINUTE, 10 * MINUTE, 10 * MINUTE), entry.legDurationsMs)
+  }
 }

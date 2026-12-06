@@ -54,6 +54,20 @@ data class MoveEntry(
 
   /** 「徒歩 → 電車（銀座線） → 徒歩」。 */
   val summary: String get() = legs.joinToString(" → ") { it.label }
+
+  /**
+   * 区切りごとに出す時間（ミリ秒、分の単位）。和は、移動の全体の時間を分で切り捨てたものにそろえる。
+   * 区切りごとに切り捨てると、10 分・10 分・9 分と合計 30 分のように合わなくなるためである。
+   */
+  val legDurationsMs: List<Long>
+    get() {
+      val total = (endMs - startMs) / MINUTE_MS
+      return Apportion.largestRemainder(legs.map { (it.endMs - it.startMs).toDouble() / MINUTE_MS }, total).map { it * MINUTE_MS }
+    }
+
+  private companion object {
+    const val MINUTE_MS = 60_000L
+  }
 }
 
 /** 1 日分のタイムライン。どの区間にも入れられなかった写真と一言は [loosePhotos] と [looseNotes] に残す。 */

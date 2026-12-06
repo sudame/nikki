@@ -52,25 +52,31 @@ object MoveLegs {
     val ends = listOf(positionAt(move.path, move.startMs), positionAt(move.path, move.endMs))
     if (runs.isEmpty()) return listOf(leg(move, ends[0], ends[1], null, steps))
     val times = runs.zipWithNext { a, b -> (a.endMs + b.startMs) / 2 }
-    val gaps = times.map { gapAt(move.path, it) }
+    // 移動の両端も、日の境目で切った移動では点の空きの途中に来る
+    val gaps = listOf(gapAt(move.path, move.startMs)) + times.map { gapAt(move.path, it) } + gapAt(move.path, move.endMs)
     val inner =
       times.mapIndexed { i, t ->
-        // 同じ点の空きに境目が 2 つ以上あれば、寄せると経路が行って戻るので、時刻で割って補う
-        val shared = gaps[i] != null && (gaps.getOrNull(i - 1) == gaps[i] || gaps.getOrNull(i + 1) == gaps[i])
+        // 同じ点の空きに境目や移動の端が 2 つ以上あれば、寄せると経路が行って戻るので、時刻で割って補う
+        val gap = gaps[i + 1]
+        val shared = gap != null && (gaps[i] == gap || gaps[i + 2] == gap)
         if (shared) positionAt(move.path, t) else boundary(move.path, t, runs[i].kind, runs[i + 1].kind)
       }
     val bounds = listOf(ends[0]) + inner + ends[1]
     val legs = runs.mapIndexed { i, run -> leg(move, bounds[i], bounds[i + 1], run.kind, steps) }
     // 速さで手段を直した結果、隣と同じ手段になった区切りはまとめる
-    return legs.fold(mutableListOf()) { merged, leg ->
-      val last = merged.lastOrNull()
-      if (last != null && last.mode == leg.mode) {
-        merged[merged.lastIndex] = withSpan(move, last.path.first(), leg.path.last(), leg.mode, steps)
-      } else {
-        merged += leg
+    val merged =
+      legs.fold(mutableListOf<Leg>()) { merged, leg ->
+        val last = merged.lastOrNull()
+        if (last != null && last.mode == leg.mode) {
+          merged[merged.lastIndex] = withSpan(move, last.path.first(), leg.path.last(), leg.mode, steps)
+        } else {
+          merged += leg
+        }
+        merged
       }
-      merged
-    }
+    // 区切りの歩数の和を、移動の歩数にそろえる
+    val counts = Steps.split(steps, merged.map { it.startMs to it.endMs })
+    return merged.mapIndexed { i, leg -> leg.copy(steps = counts[i]) }
   }
 
   /**

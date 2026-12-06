@@ -360,9 +360,10 @@ private fun MoveRow(
       } else {
         // 徒歩・電車・徒歩のように手段が変わる移動は、Google マップのタイムラインのように区切りごとに 1 行ずつ並べる
         Text(total.joinToString(" · "), fontSize = 12.sp, color = Palette.sub)
-        entry.legs.forEach { leg ->
+        val durations = entry.legDurationsMs
+        entry.legs.forEachIndexed { i, leg ->
           Spacer(Modifier.height(6.dp))
-          LegLine(leg.mode, leg.rail, moveParts(leg.endMs - leg.startMs, leg.distanceM, leg.steps), Format.clock(leg.startMs, date, zone))
+          LegLine(leg.mode, leg.rail, moveParts(durations[i], leg.distanceM, leg.steps), Format.clock(leg.startMs, date, zone))
         }
       }
       Extras(entry.photos, entry.notes)
