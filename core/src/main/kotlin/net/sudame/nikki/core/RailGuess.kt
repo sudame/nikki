@@ -321,11 +321,12 @@ object RailGuess {
    * - 乗り換えなしで、線路の道のりが駅と駅の直線から大きく外れない
    * - 乗る前に最後に取れた点が、出発の駅の前（[HOP_STATION_M] 以内）にあり、その路線ではその駅がいちばん近い
    * - そのあとに最初に取れた到着の駅の前の点も同じで、その路線ではその駅がいちばん近い
-   * - その 2 点の間（乗り物の区切りの外も含む）の点が、どれも線路か 2 つの駅の近くにある。
+   * - その 2 点の間（乗り物の区切りの外も含む）の点が、どれも線路の近くか、乗った駅から降りた駅までの駅（途中の駅を含む）の近くにある。
    *   知らせは遅れて届くので、走り出した直後の点は前の徒歩の区切りに入る。線路から離れた道を走った車を外すため、区切りの外の点も見る。
-   *   精度が粗くて線路の上か分からない点は、2 つの駅の近くになければ認めない
+   *   精度が粗くて線路の上か分からない点は、それらの駅の近くになければ認めない
    * - その 2 点の間の時間で線路の道のりを進む速さが、路線バスでは出ない速さ（[HOP_MIN_SPEED]）以上
    * 並んで走る路線のように同じ条件を満たす路線がほかにもあれば、点数の差がつかず、絞れないとみなされる。
+   * 途中の点が線路に合う候補がほかにあれば、比べる点のないこの候補は使わない（[decide]）。
    */
   private class Hop(
     private val network: RailNetwork,
@@ -344,23 +345,15 @@ object RailGuess {
       val left = points.lastOrNull { it.timeMs in rideStart - LOOKBACK_MS..rideEnd && fronts(it, origin) } ?: return false
       val arrived = points.firstOrNull { it.timeMs > left.timeMs && it.timeMs <= rideEnd + LOOKBACK_MS && fronts(it, destination) } ?: return false
       val between = all.filter { it.timeMs > left.timeMs && it.timeMs < arrived.timeMs }
-      if (!between.all {
-          nearStation(
-            it,
-            origin,
-            destination,
-          ) || (it.accuracyM <= FIT_ACCURACY_M && distanceToTrack(it, track) <= VEHICLE_MAX_FIT_M)
-        }
-      ) {
-        return false
+      // 地下では精度の粗い点が途中の駅のそばで取れることがあるので、出発と到着の駅だけでなく、線路の上の途中の駅も数える
+      val stations = network.stationsOf(origin.line).filter { distanceToTrack(it.latitude, it.longitude, track) <= VEHICLE_MAX_FIT_M }
+      val onRoute = { p: LocationPoint ->
+        stations.any { Geo.distanceM(p.latitude, p.longitude, it.latitude, it.longitude) <= NEAR_STATION_M } ||
+          (p.accuracyM <= FIT_ACCURACY_M && distanceToTrack(p.latitude, p.longitude, track) <= VEHICLE_MAX_FIT_M)
       }
+      if (!between.all(onRoute)) return false
       return track.lengthM / ((arrived.timeMs - left.timeMs) / 1000.0) >= HOP_MIN_SPEED
     }
-
-    private fun nearStation(
-      p: LocationPoint,
-      vararg stations: RailStation,
-    ): Boolean = stations.any { Geo.distanceM(p.latitude, p.longitude, it.latitude, it.longitude) <= NEAR_STATION_M }
 
     /** [p] が [station] の前にあり、[station] の路線の駅のうち [station] がいちばん近いか。 */
     private fun fronts(
@@ -451,9 +444,11 @@ object RailGuess {
     sure: (Scored) -> Boolean,
   ): Decision {
     // 同じ路線の並びは、乗り換えた駅が違っても同じ答えなので、いちばんよいものだけを残す
+    // 比べる点のない短い移動の候補（[Hop]）は点数の上では線路にぴったり合うのと同じになるので、点が線路に合う候補があればそちらで決める
+    val fitted = scored.any { it.fit != null && it.fit <= maxFit }
     val ranked =
       scored
-        .filter { if (it.fit == null) allowNoFit || it.hop else it.fit <= maxFit }
+        .filter { if (it.fit == null) allowNoFit || (it.hop && !fitted) else it.fit <= maxFit }
         .groupBy { it.route.lines }
         .map { (_, same) -> withStations(same.sortedBy { it.score }, sure) }
         .sortedBy { it.score }
@@ -490,12 +485,18 @@ object RailGuess {
   private fun distanceToTrack(
     p: LocationPoint,
     track: Track,
+  ): Double = distanceToTrack(p.latitude, p.longitude, track)
+
+  private fun distanceToTrack(
+    latitude: Double,
+    longitude: Double,
+    track: Track,
   ): Double {
-    val k = cos(Math.toRadians(p.latitude))
+    val k = cos(Math.toRadians(latitude))
 
-    fun x(i: Int) = (track.longitudes[i] - p.longitude) * k * METERS_PER_DEGREE
+    fun x(i: Int) = (track.longitudes[i] - longitude) * k * METERS_PER_DEGREE
 
-    fun y(i: Int) = (track.latitudes[i] - p.latitude) * METERS_PER_DEGREE
+    fun y(i: Int) = (track.latitudes[i] - latitude) * METERS_PER_DEGREE
     if (track.latitudes.size == 1) return hypot(x(0), y(0))
     var best = Double.POSITIVE_INFINITY
     for (i in 0 until track.latitudes.size - 1) {

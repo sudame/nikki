@@ -62,6 +62,20 @@ class RailGuessTest {
         station("甲B", p, -50000.0, 3000.0)
         station("乙A", q, -49940.0, 0.0)
         station("乙B", q, -49940.0, 3000.0)
+        // 南へ 195m 膨らむ路線と、その 100m 北をまっすぐ走り、駅が少し内側にある別の路線
+        val bulge = line("膨線", listOf(60000.0 to 0.0, 59805.0 to 500.0, 60000.0 to 1000.0))
+        station("膨A", bulge, 60000.0, 0.0)
+        station("膨B", bulge, 60000.0, 1000.0)
+        val inner = line("内線", straightLine(60100.0 to 0.0, 60100.0 to 1000.0))
+        station("内A", inner, 60100.0, 100.0)
+        station("内B", inner, 60100.0, 900.0)
+        // まっすぐな路線と、その 100m 北をまっすぐ走り、駅が少し内側にある別の路線
+        val plain = line("直線", straightLine(70000.0 to 0.0, 70000.0 to 1000.0))
+        station("直A", plain, 70000.0, 0.0)
+        station("直B", plain, 70000.0, 1000.0)
+        val side = line("脇線", straightLine(70100.0 to 0.0, 70100.0 to 1000.0))
+        station("脇A", side, 70100.0, 100.0)
+        station("脇B", side, 70100.0, 900.0)
       }.build()
 
   /**
@@ -215,6 +229,37 @@ class RailGuessTest {
     val road = (1..3).map { point(at(9) + it * MINUTE, SHORT_NORTH_M - 600.0, it * 750.0, accuracyM = 120f) }
     val move = shortHop(0.0, 3000.0, seconds = 240).let { m -> m.copy(path = (m.path + road).sortedBy { it.timeMs }) }
     assertNull(route(move, MoveMode.VEHICLE, at(9), at(9, 4)))
+  }
+
+  @Test
+  fun `地下で途中の駅のそばに精度の粗い点が取れても、短い移動に当てる`() {
+    // 短A から短C まで地下を走り、途中の短B のそばで精度 500m の点が 1 つ取れた
+    val coarse = point(at(9, 2), SHORT_NORTH_M + 50.0, 1500.0, accuracyM = 500f)
+    val move = shortHop(0.0, 3000.0, seconds = 240).let { m -> m.copy(path = (m.path + coarse).sortedBy { it.timeMs }) }
+    assertEquals(listOf(listOf("短A"), listOf("短C")), route(move, MoveMode.VEHICLE, at(9), at(9, 4))?.stations)
+  }
+
+  /** 北へ [northM] の路線の東の端 0m で待ち、9:00 に出て、途中の 2 点を取り、9:01:30 に東 1000m の駅に着いて東へ歩いた移動。 */
+  private fun withMiddle(
+    northM: Double,
+    middleNorthM: Double,
+  ): Move {
+    val wait = still(at(8, 55), at(9), northM)
+    val middle = listOf(point(at(9) + 30_000L, middleNorthM, 320.0), point(at(9, 1), middleNorthM, 680.0))
+    val out = (0..3).map { point(at(9, 1) + 30_000L + it * MINUTE, northM, 1000.0 + it * 80.0) }
+    return Move(at(8, 55), out.last().timeMs, wait + middle + out)
+  }
+
+  @Test
+  fun `途中の点が線路に合う路線があれば、比べる点のない駅の前どうしの路線より先に選ぶ`() {
+    // 膨線に沿って走った。内線の駅は乗り降りした点の 150m 以内にあるが、途中の点は内線の駅の 300m 以内で、比べられない
+    assertEquals("膨線", route(withMiddle(60000.0, 59900.0), MoveMode.VEHICLE, at(9), at(9, 1) + 30_000L)?.label)
+  }
+
+  @Test
+  fun `途中の点が線路に合う路線があれば、比べる点のない路線と差がつかないとはみなさない`() {
+    // 直線から 90m 南を走った。脇線の候補は比べる点がなく、点数の上では直線と並ぶ
+    assertEquals("直線", route(withMiddle(70000.0, 69910.0), MoveMode.VEHICLE, at(9), at(9, 1) + 30_000L)?.label)
   }
 
   @Test
