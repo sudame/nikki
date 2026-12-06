@@ -32,6 +32,9 @@ fun MoveMode.color(): Color =
     MoveMode.WALK -> Color(0xFF5B8C5A)
     MoveMode.RUN -> Color(0xFFC8553D)
     MoveMode.BICYCLE -> Color(0xFF3F7CAC)
+    MoveMode.TRAIN -> Color(0xFF7A6C9E)
+    MoveMode.BUS -> Color(0xFF9E6C8A)
+    MoveMode.CAR -> Color(0xFF6C7F9E)
     MoveMode.VEHICLE -> Color(0xFF7A6C9E)
     MoveMode.UNKNOWN -> Color(0xFFA39A8E)
   }

@@ -27,7 +27,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.sudame.nikki.core.KnownPlace
 
-/** 設定の画面。上に記録の許可（[header]）、下に名前を付けた場所の一覧を出す。場所は押すと名前を変えたり消したりできる。 */
+/**
+ * 設定の画面。上に記録の許可（[header]）、下に名前を付けた場所の一覧を出す。場所は押すと名前を変えたり消したりできる。
+ * いちばん下に、同梱したデータの出典を出す。
+ */
 @Composable
 fun PlacesScreen(
   places: List<KnownPlace>,
@@ -70,6 +73,7 @@ fun PlacesScreen(
         }
       }
     }
+    item { DataSources() }
   }
   editing?.let { place ->
     PlaceDialog(
@@ -125,4 +129,19 @@ private fun PlaceDialog(
       }
     },
   )
+}
+
+/** 同梱したデータの出典。国土数値情報の利用規約（CC BY 4.0 互換）で、出典と加工したことを書く決まりがある。 */
+@Composable
+private fun DataSources() {
+  Column(Modifier.padding(top = 24.dp)) {
+    Text("データの出典", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
+    Text(
+      "電車の路線名は、「国土数値情報（鉄道データ）」（国土交通省）（https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html）を加工して推測しています。" +
+        "推測は端末の中だけで行い、位置はどこにも送りません。",
+      fontSize = 12.sp,
+      color = Palette.sub,
+      modifier = Modifier.padding(top = 4.dp),
+    )
+  }
 }

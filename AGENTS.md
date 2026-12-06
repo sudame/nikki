@@ -7,7 +7,7 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 
 ## 構成
 
-- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、記録の間隔（`Tracking`）、地名の選び方（`PlaceNames`）、画面に出す書き方（`Format`）を置く。
+- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、地名の選び方（`PlaceNames`）、画面に出す書き方（`Format`）を置く。
 - **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・Geocoder の読み取りを受け持ち、判断は `:core` に任せる。
 
 ## よく使うコマンド
@@ -18,6 +18,7 @@ mise run coverage  # core の網羅率（下限 90%）
 mise run lint      # Android lint、ktlint、ワークフローの検査
 mise run format    # ktlint で書式を直す
 mise run build     # デバッグ版とリリース版の APK
+mise run rail-data # 鉄道データを落として app/src/main/assets/rail.bin を作り直す
 ```
 
 変更を終えたら、この 5 つ（format を除く）が通ることを確かめる。
@@ -89,6 +90,17 @@ API キーは環境変数 `GOOGLE_MAPS_API_KEY` か、`local.properties` の `ma
 キーがなければ、地図の代わりに案内を出し、名前は Geocoder だけで付ける。
 キーは Android アプリに制限する前提なので、Places API にはパッケージ名と署名の SHA-1 をヘッダーで送る（`PlacesClient`）。
 
+### 電車の路線
+
+電車の路線名は、国土数値情報の鉄道データ（N02）を `scripts/rail_data.py` で絞った `app/src/main/assets/rail.bin` から、`:core` の `RailGuess` が推測する。
+生データ（数十 MB）はリポジトリに入れない。`mise run rail-data` が `build/rail/` に落として変換する。新しい年度に替えるときは、スクリプトの `VERSION` と設定の画面の出典の URL を変える。
+路線名は、ふだん呼ぶ形に寄せる（「9号線千代田線」は「千代田線」、京成電鉄の「本線」は「京成本線」）。寄せ方はスクリプトの `display_name` にある。
+N02 の 2020 年以降のデータは CC BY 4.0（国土数値情報利用規約）なので、同梱と公開はできるが、出典と加工したことを書く。設定の画面（`PlacesScreen` の `DataSources`）と README に書いてある。
+
+推測は、乗る前と降りた後の点の近くの駅を候補にし、つなぐ路線の乗り継ぎ（乗り換え 2 回まで）を、点と線路の近さ・乗り換えの回数・遠回りの度合いで比べる。
+間違った路線名を出すより出さない方を選ぶ。次の乗り継ぎとの差が小さいとき、点が線路から離れているときは null を返す。数値は `RailGuess` の頭にまとめてある。
+`RailDataTest` は同梱したデータで実際の駅を使って確かめる。データを作り直して落ちたら、路線名の寄せ方か推測の数値を見直す。
+
 ### 保存
 
 DB の形を変えるときは、`Db` の版を上げ、`onUpgrade` に前の版からの変え方を足す。
@@ -99,6 +111,7 @@ DB の形を変えるときは、`Db` の版を上げ、`onUpgrade` に前の版
 
 Google マップのタイムラインの JSON は数十 MB になるので、`TimelineImporter` は `JsonReader` で区間ごとに順に読む。
 区間を nikki の記録に変えるのは `:core` の `GoogleTimeline` で、滞在を 10 分おきの点にして、自分で記録した日と同じ `StayDetector` で区間に分ける。
+移動の手段は、電車・バス・車を `ActivityKind` の `IN_TRAIN`・`IN_BUS`・`IN_CAR` として残す。Activity Recognition はこの区別を知らせないので、自分で記録した日の乗り物は `IN_VEHICLE` のままである。
 取り込みは、前に取り込んだ分を消して入れ直す 1 つのトランザクションで行う。nikki 自身が記録を始めた時刻より後は取り込まない。
 書き出しの形式は公開されていないので、形が変わったら実物の JSON を見て `TimelineImporter` を合わせる。
 テストの見本は架空の座標で作る。本物の書き出しは位置の履歴なので、リポジトリに入れない。

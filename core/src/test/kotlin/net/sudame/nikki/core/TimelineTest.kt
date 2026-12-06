@@ -175,4 +175,23 @@ class TimelineTest {
     val timeline = Timeline.build(DAY.plusDays(3), TOKYO, input())
     assertTrue(timeline.entries.isEmpty())
   }
+
+  @Test
+  fun `駅から駅への電車の移動に路線を付け、手段を電車にする`() {
+    val railways =
+      RailFixture()
+        .apply {
+          val line = line("見本線", straightLine(0.0 to 0.0, 3000.0 to 0.0))
+          station("南の駅", line, 0.0, 0.0)
+          station("北の駅", line, 3000.0, 0.0)
+        }.build()
+    val activities = listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE), ActivityEvent(at(9, 20), ActivityKind.STILL))
+    val move = Timeline.build(DAY, TOKYO, input(activities = activities).copy(railways = railways)).entries[1] as MoveEntry
+    assertEquals(RailRoute(listOf("見本線")), move.rail)
+    assertEquals(MoveMode.TRAIN, move.mode)
+
+    val without = Timeline.build(DAY, TOKYO, input(activities = activities)).entries[1] as MoveEntry
+    assertNull(without.rail)
+    assertEquals(MoveMode.VEHICLE, without.mode)
+  }
 }

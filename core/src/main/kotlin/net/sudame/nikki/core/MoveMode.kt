@@ -10,6 +10,11 @@ enum class MoveMode(
   WALK("徒歩"),
   RUN("ラン"),
   BICYCLE("自転車"),
+  TRAIN("電車"),
+  BUS("バス"),
+  CAR("車"),
+
+  /** 乗り物の種類が分からないもの。 */
   VEHICLE("乗り物"),
   UNKNOWN("移動"),
 }
@@ -68,6 +73,9 @@ object MoveModes {
       ActivityKind.RUNNING -> MoveMode.RUN
       ActivityKind.ON_BICYCLE -> MoveMode.BICYCLE
       ActivityKind.IN_VEHICLE -> MoveMode.VEHICLE
+      ActivityKind.IN_TRAIN -> MoveMode.TRAIN
+      ActivityKind.IN_BUS -> MoveMode.BUS
+      ActivityKind.IN_CAR -> MoveMode.CAR
       ActivityKind.STILL, null -> null
     }
   }

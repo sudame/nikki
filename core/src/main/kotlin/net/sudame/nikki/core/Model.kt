@@ -46,13 +46,21 @@ data class Note(
   val text: String,
 )
 
-/** Activity Recognition が知らせる動きの種類。 */
+/**
+ * 動きの種類。Activity Recognition が知らせるのは [IN_VEHICLE] までで、乗り物の種類は分からない。
+ * [IN_TRAIN]・[IN_BUS]・[IN_CAR] は、取り込んだ Google のタイムラインに手段が書いてあるときだけ使う。
+ */
 enum class ActivityKind {
   STILL,
   WALKING,
   RUNNING,
   ON_BICYCLE,
   IN_VEHICLE,
+
+  /** 電車・地下鉄・路面電車。 */
+  IN_TRAIN,
+  IN_BUS,
+  IN_CAR,
 }
 
 /** [timeMs] から [kind] の動きが始まったという知らせ。 */
