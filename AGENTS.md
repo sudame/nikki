@@ -12,7 +12,7 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 
 外への問い合わせ（Open-Meteo・Places API・Jev）は、どれも `openHttp`（`sources/Http.kt`）で接続を開く。
 User-Agent を固定の `nikki` にするためで、既定の User-Agent は Android の版と機種名を含む。
-`HttpTest` が、ほかの場所で `openConnection` を呼んでいないことを確かめる。
+`HttpTest` が、ほかのソース（`:app` と `:core`）で `java.net.URL`・`openConnection`・`openStream` を使っていないことを確かめる。
 
 ## よく使うコマンド
 

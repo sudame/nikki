@@ -33,10 +33,22 @@ class HttpTest {
 
   @Test
   fun `外への接続は openHttp だけが開く`() {
-    // 既定の User-Agent は端末の版と機種名を含む。ほかの場所で接続を開くと、それが送られてしまう
-    val sources = File("src/main/java").walk().filter { it.isFile && it.extension == "kt" }.toList()
-    check(sources.isNotEmpty()) { "ソースが見つからない" }
-    val opening = sources.filter { "openConnection(" in it.readText() }.map { it.name }
+    // 既定の User-Agent は端末の版と機種名を含む。ほかの場所で URL から接続を開くと、それが送られてしまう
+    // openConnection のほか、openStream や Kotlin の URL.readText も使えないよう、java.net.URL を使うソースを探す
+    val roots = listOf(File("src/main/java"), File("../core/src/main/kotlin"))
+    val sources = roots.flatMap { root -> root.walk().filter { it.isFile && it.extension == "kt" }.toList() }
+    check(sources.any { it.name == "Http.kt" } && sources.any { it.name == "Weather.kt" }) { "ソースが見つからない" }
+    val opening =
+      sources
+        .filter { file ->
+          val text = file.readText()
+          URL_USE.containsMatchIn(text) || "openConnection(" in text || "openStream(" in text
+        }.map { it.name }
     assertEquals(listOf("Http.kt"), opening)
+  }
+
+  private companion object {
+    /** java.net.URL を使うところ。URLEncoder などは含めない。 */
+    val URL_USE = Regex("""java\.net\.URL(?![A-Za-z])""")
   }
 }
