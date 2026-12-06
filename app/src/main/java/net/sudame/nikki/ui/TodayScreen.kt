@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,6 +66,8 @@ import net.sudame.nikki.core.MoveEntry
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
 import net.sudame.nikki.core.StayEntry
+import net.sudame.nikki.core.YearsAgo
+import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.nikki
 import net.sudame.nikki.sources.PhotoSource
 import net.sudame.nikki.sources.PlaceName
@@ -81,6 +84,10 @@ data class TodayActions(
   val onNext: () -> Unit,
   val onEntry: (Entry) -> Unit,
   val onDayNote: () -> Unit,
+  /** 1 年前の今日から、その日へ移る。 */
+  val onDate: (LocalDate) -> Unit,
+  /** 1 年前の今日の行が画面に出た。名前を引き始める。 */
+  val onYearsAgoShown: (YearsAgoGlance) -> Unit,
   val setup: SetupActions,
 )
 
@@ -130,6 +137,7 @@ fun TodayScreen(
               entry,
               day.names[entry.startMs],
               day.events.byStay[entry.startMs].orEmpty(),
+              entry.startMs in day.firstVisits,
               ongoing,
               day.date,
               state.zone,
@@ -147,6 +155,14 @@ fun TodayScreen(
       }
     }
     item(key = "dayNote") { DayNoteCard(day.dayNote, day.dayNoteLoaded, actions.onDayNote) }
+    items(day.yearsAgo, key = { "yearsAgo-${it.date}" }) { glance ->
+      // 名前は、この行が画面に出たときに初めて引く
+      LaunchedEffect(glance) { actions.onYearsAgoShown(glance) }
+      YearsAgoRow(glance, yearsAgoLabels(glance, day.yearsAgoNames, glance in day.yearsAgoNamed), day.yearsAgoNames) {
+        scope.launch { listState.scrollToItem(0) }
+        actions.onDate(glance.date)
+      }
+    }
   }
 }
 
@@ -316,6 +332,7 @@ private fun StayRow(
   entry: StayEntry,
   autoName: PlaceName?,
   events: List<CalendarEvent>,
+  first: Boolean,
   ongoing: Boolean,
   date: LocalDate,
   zone: ZoneId,
@@ -328,7 +345,12 @@ private fun StayRow(
   Rail(Format.clock(entry.startMs, date, zone), Palette.stay, dashed = false, onClick = onClick) {
     Card {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink, modifier = Modifier.weight(1f))
+        // 名前は残りの幅いっぱいまで使い、「はじめて」は名前のすぐ後ろに添える。
+        // 重みを持つのは名前だけにして、「はじめて」を先に測る。長い名前でも押し出されて消えない
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+          Text(name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink, modifier = Modifier.weight(1f, fill = false))
+          if (first) Text("はじめて", fontSize = 11.sp, color = Palette.sub, modifier = Modifier.padding(start = 6.dp))
+        }
         if (ongoing) Text("いまここ", fontSize = 11.sp, color = Palette.accent, fontWeight = FontWeight.Bold)
       }
       // Places API から引いた名前には、規約どおり帰属を添える
@@ -439,6 +461,47 @@ private fun Thumbnail(
     bitmap?.let { Image(it, contentDescription = "写真", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().fillMaxHeight()) }
   }
 }
+
+/** 1 年前の今日。見出しと主な滞在の名前、小さな写真を控えめに並べる。押すとその日へ移る。 */
+@Composable
+private fun YearsAgoRow(
+  glance: YearsAgoGlance,
+  labels: List<String>,
+  names: Map<Long, PlaceName>,
+  onClick: () -> Unit,
+) {
+  Column(
+    Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(16.dp))
+      .clickable(onClick = onClick)
+      .padding(horizontal = 4.dp, vertical = 6.dp),
+  ) {
+    Text("${YearsAgo.label(glance.years)}　${glance.date.year}年${Format.date(glance.date)}", fontSize = 12.sp, color = Palette.sub)
+    if (labels.isNotEmpty()) Text(labels.joinToString("、"), fontSize = 14.sp, color = Palette.ink, modifier = Modifier.padding(top = 2.dp))
+    // Places API から引いた名前があれば、規約どおり帰属を添える
+    val fromGoogle = glance.stays.any { entry -> entry.place?.name.isNullOrBlank() && names[entry.startMs]?.fromGoogle == true }
+    if (fromGoogle) GoogleMapsAttribution()
+    if (glance.photos.isNotEmpty()) {
+      Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        glance.photos.forEach { Thumbnail(it.id, Modifier.size(40.dp)) }
+      }
+    }
+  }
+}
+
+/**
+ * 1 年前の今日に並べる滞在の名前。本人が付けた名前があればそれを、なければ引いた名前を出す。
+ * 名前を引き終えるまで（[named] が false の間）は、まだ名前のない滞在を「…」で控えめに示す。引き終えても名前のない滞在は出さない。
+ */
+internal fun yearsAgoLabels(
+  glance: YearsAgoGlance,
+  names: Map<Long, PlaceName>,
+  named: Boolean,
+): List<String> =
+  glance.stays.mapNotNull { entry ->
+    entry.place?.name?.ifBlank { null } ?: names[entry.startMs]?.text ?: if (named) null else "…"
+  }
 
 @Composable
 private fun EmptyDay(isToday: Boolean) {
