@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
+  alias(libs.plugins.roborazzi)
 }
 
 // 地図の API キーはリポジトリに入れず、環境変数 GOOGLE_MAPS_API_KEY か local.properties の maps.apiKey から読む。
@@ -79,6 +80,12 @@ android {
   }
 }
 
+// 画面のスクリーンショットの基準の画像は、リポジトリの src/test/screenshots に置く。
+// 比べて違ったときの画像は build/outputs/roborazzi に出る
+roborazzi {
+  outputDir.set(file("src/test/screenshots"))
+}
+
 kotlin {
   compilerOptions {
     allWarningsAsErrors.set(true)
@@ -114,4 +121,9 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.robolectric)
   testImplementation(libs.androidx.test.core)
+  testImplementation(composeBom)
+  testImplementation(libs.androidx.compose.ui.test.junit4)
+  testImplementation(libs.roborazzi)
+  // createComposeRule が開く空の Activity を、デバッグ版のマニフェストに足す
+  debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
