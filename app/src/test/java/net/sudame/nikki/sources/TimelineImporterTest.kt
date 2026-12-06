@@ -90,6 +90,8 @@ class TimelineImporterTest {
     assertEquals(ms("2026-01-10T09:30:00+09:00"), result.toMs)
     val kinds = repository.activities(0, Long.MAX_VALUE).map { it.kind }
     assertEquals(listOf(ActivityKind.STILL, ActivityKind.IN_VEHICLE), kinds)
+    // 場所 ID のある滞在は、施設の名前を引くために残す
+    assertEquals(listOf("place-home"), repository.importedVisits(0, Long.MAX_VALUE).map { it.placeId })
   }
 
   @Test

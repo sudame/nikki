@@ -5,6 +5,7 @@ import android.database.Cursor
 import androidx.core.database.sqlite.transaction
 import net.sudame.nikki.core.ActivityEvent
 import net.sudame.nikki.core.ActivityKind
+import net.sudame.nikki.core.ImportedVisit
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.LocationPoint
 import net.sudame.nikki.core.Note
@@ -53,6 +54,8 @@ class Repository(
       val w = this
       w.delete("point", "source = ?", arrayOf(SOURCE_IMPORTED.toString()))
       w.delete("activity", "source = ?", arrayOf(SOURCE_IMPORTED.toString()))
+      w.delete("imported_visit", null, null)
+      val visitStatement = w.compileStatement("INSERT INTO imported_visit (start_ms, end_ms, latitude, longitude, place_id) VALUES (?, ?, ?, ?, ?)")
       val pointStatement = w.compileStatement("INSERT INTO point (time_ms, latitude, longitude, accuracy, source) VALUES (?, ?, ?, ?, $SOURCE_IMPORTED)")
       val activityStatement = w.compileStatement("INSERT INTO activity (time_ms, kind, source) VALUES (?, ?, $SOURCE_IMPORTED)")
       block(
@@ -74,10 +77,30 @@ class Repository(
               activityStatement.executeInsert()
             }
           }
+
+          override fun visits(visits: List<ImportedVisit>) {
+            for (v in visits) {
+              visitStatement.bindLong(1, v.startMs)
+              visitStatement.bindLong(2, v.endMs)
+              visitStatement.bindDouble(3, v.latitude)
+              visitStatement.bindDouble(4, v.longitude)
+              visitStatement.bindString(5, v.placeId)
+              visitStatement.executeInsert()
+            }
+          }
         },
       )
     }
   }
+
+  /** [fromMs] から [toMs] までに重なる、取り込んだ滞在。 */
+  fun importedVisits(
+    fromMs: Long,
+    toMs: Long,
+  ): List<ImportedVisit> =
+    query("SELECT start_ms, end_ms, latitude, longitude, place_id FROM imported_visit WHERE start_ms < ? AND end_ms > ?", toMs, fromMs) {
+      ImportedVisit(it.getLong(0), it.getLong(1), it.getDouble(2), it.getDouble(3), it.getString(4))
+    }
 
   fun lastPoint(): LocationPoint? =
     query("SELECT time_ms, latitude, longitude, accuracy FROM point ORDER BY time_ms DESC LIMIT 1") {
@@ -109,8 +132,8 @@ class Repository(
     ActivityKind.entries.firstOrNull { it.name == cursor.getString(1) }?.let { ActivityEvent(cursor.getLong(0), it) }
 
   fun places(): List<KnownPlace> =
-    query("SELECT id, name, latitude, longitude, radius FROM place ORDER BY name") {
-      KnownPlace(it.getLong(0), it.getString(1), it.getDouble(2), it.getDouble(3), it.getDouble(4))
+    query("SELECT id, name, latitude, longitude, radius, place_id FROM place ORDER BY name") {
+      KnownPlace(it.getLong(0), it.getString(1), it.getDouble(2), it.getDouble(3), it.getDouble(4), if (it.isNull(5)) null else it.getString(5))
     }
 
   fun addPlace(
@@ -118,6 +141,7 @@ class Repository(
     latitude: Double,
     longitude: Double,
     radiusM: Double = KnownPlace.DEFAULT_RADIUS_M,
+    placeId: String? = null,
   ): Long =
     db.writableDatabase.insert(
       "place",
@@ -127,6 +151,7 @@ class Repository(
         put("latitude", latitude)
         put("longitude", longitude)
         put("radius", radiusM)
+        put("place_id", placeId)
       },
     )
 
@@ -138,6 +163,7 @@ class Repository(
         put("latitude", place.latitude)
         put("longitude", place.longitude)
         put("radius", place.radiusM)
+        put("place_id", place.placeId)
       },
       "id = ?",
       arrayOf(place.id.toString()),
@@ -218,6 +244,29 @@ class Repository(
       LocalDate.parse(it.getString(0))
     }.toSet()
 
+  /** 保存した施設の場所 ID が消えていたときに、その覚えを消す。次に開いたとき、近くの施設を探し直す。 */
+  fun deletePlaceRef(key: String) {
+    db.writableDatabase.delete("place_ref", "key = ?", arrayOf(key))
+  }
+
+  /** 滞在の場所の、施設の場所 ID。まだ調べていなければ null、近くに施設がなければ空文字。 */
+  fun placeRef(key: String): String? = query("SELECT place_id FROM place_ref WHERE key = ?", key) { it.getString(0) }.firstOrNull()
+
+  fun savePlaceRef(
+    key: String,
+    placeId: String,
+  ) {
+    db.writableDatabase.insertWithOnConflict(
+      "place_ref",
+      null,
+      ContentValues().apply {
+        put("key", key)
+        put("place_id", placeId)
+      },
+      android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
+    )
+  }
+
   fun geocoded(key: String): String? = query("SELECT name FROM geocode WHERE key = ?", key) { it.getString(0) }.firstOrNull()
 
   fun saveGeocoded(
@@ -250,4 +299,6 @@ interface ImportSink {
   fun points(points: List<LocationPoint>)
 
   fun activities(events: List<ActivityEvent>)
+
+  fun visits(visits: List<ImportedVisit>)
 }

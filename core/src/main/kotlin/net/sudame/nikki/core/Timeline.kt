@@ -163,3 +163,17 @@ object Timeline {
     t: Long,
   ): Long = min(abs(segment.startMs - t), abs(segment.endMs - t))
 }
+
+object PlaceChoice {
+  /** 滞在の中心が、当たった場所の中心からこれより離れていたら、別の場所である見込みが高い。 */
+  private const val SEPARATE_DISTANCE_M = 15.0
+
+  /**
+   * 名前付きの場所に当たった滞在で名前を変えるとき、最初から「別の場所として登録する」を選んでおくか。
+   * 駅と、その近くの店のように、離れた別の場所の名前を書き換えてしまうのを防ぐ。
+   */
+  fun suggestSeparate(
+    stay: Stay,
+    place: KnownPlace,
+  ): Boolean = Geo.distanceM(stay.latitude, stay.longitude, place.latitude, place.longitude) > SEPARATE_DISTANCE_M
+}

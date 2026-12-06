@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class Db(
   context: Context,
   name: String? = "nikki.db",
-) : SQLiteOpenHelper(context, name, null, 2) {
+) : SQLiteOpenHelper(context, name, null, 7) {
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -43,7 +43,8 @@ class Db(
         name TEXT NOT NULL,
         latitude REAL NOT NULL,
         longitude REAL NOT NULL,
-        radius REAL NOT NULL
+        radius REAL NOT NULL,
+        place_id TEXT
       )
       """,
     )
@@ -65,7 +66,7 @@ class Db(
       )
       """,
     )
-    // Geocoder の結果。同じ場所で何度も問い合わせないようにする
+    // 地名を引いた結果。同じ場所で何度も問い合わせないようにする。鍵の頭で引き方を分ける（PlaceNamer）
     db.execSQL(
       """
       CREATE TABLE geocode (
@@ -74,6 +75,39 @@ class Db(
       )
       """,
     )
+    createImportedVisit(db)
+    createPlaceRef(db)
+  }
+
+  /**
+   * 滞在の場所がどの施設か。鍵は `PlaceNames.placeKey`、値は Google の場所 ID で、近くに施設がなければ空文字。
+   * Places API の規約で無期限に保存してよいのは場所 ID だけなので、名前は保存せず、開くたびに引く。
+   */
+  private fun createPlaceRef(db: SQLiteDatabase) {
+    db.execSQL(
+      """
+      CREATE TABLE place_ref (
+        key TEXT PRIMARY KEY,
+        place_id TEXT NOT NULL
+      )
+      """,
+    )
+  }
+
+  /** 取り込んだ Google のタイムラインの滞在。施設の名前を引くために、場所 ID を残す。 */
+  private fun createImportedVisit(db: SQLiteDatabase) {
+    db.execSQL(
+      """
+      CREATE TABLE imported_visit (
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        latitude REAL NOT NULL,
+        longitude REAL NOT NULL,
+        place_id TEXT NOT NULL
+      )
+      """,
+    )
+    db.execSQL("CREATE INDEX imported_visit_start ON imported_visit(start_ms)")
   }
 
   override fun onUpgrade(
@@ -85,6 +119,23 @@ class Db(
     if (oldVersion < 2) {
       db.execSQL("ALTER TABLE point ADD COLUMN source INTEGER NOT NULL DEFAULT 0")
       db.execSQL("ALTER TABLE activity ADD COLUMN source INTEGER NOT NULL DEFAULT 0")
+    }
+    // 版 3：取り込んだ滞在の場所 ID を残し、施設の名前を引けるようにする。場所 ID は取り込み直すと入る
+    if (oldVersion < 3) createImportedVisit(db)
+    // 版 4：Places API の規約で、施設の名前は保存できない。場所 ID だけを残す表を足し、版 3 で保存した名前を消す
+    if (oldVersion < 4) {
+      createPlaceRef(db)
+      db.execSQL("DELETE FROM geocode WHERE key LIKE 'pid:%' OR key LIKE 'near:%'")
+    }
+    // 版 5：候補から選んだ施設は、名前ではなく場所 ID で覚える（Places API の規約）
+    // あわせて、名前付きの場所の範囲を 150m から 30m に狭める。駅と近くの店のような、隣り合う場所を分けるため
+    if (oldVersion < 5) {
+      db.execSQL("ALTER TABLE place ADD COLUMN place_id TEXT")
+      db.execSQL("UPDATE place SET radius = 30 WHERE radius = 150")
+    }
+    // 版 6・7：自動で当てる施設の選び方を変えた（近くの鉄道の駅を別に探して優先する）。覚えた対応を消し、次に開いたときに選び直す
+    if (oldVersion < 7) {
+      db.execSQL("DELETE FROM place_ref")
     }
   }
 }

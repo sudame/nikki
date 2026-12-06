@@ -63,6 +63,7 @@ import net.sudame.nikki.core.Photo
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.nikki
 import net.sudame.nikki.sources.PhotoSource
+import net.sudame.nikki.sources.PlaceName
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -115,7 +116,7 @@ fun TodayScreen(
       items(timeline.entries, key = { "${it::class.simpleName}-${it.startMs}" }) { entry ->
         val ongoing = isToday && entry == timeline.entries.last() && entry is StayEntry && now - entry.endMs < NOW_WINDOW_MS
         when (entry) {
-          is StayEntry -> StayRow(entry, day.geocoded[entry.startMs], ongoing, day.date, state.zone) { actions.onEntry(entry) }
+          is StayEntry -> StayRow(entry, day.names[entry.startMs], ongoing, day.date, state.zone) { actions.onEntry(entry) }
           is MoveEntry -> MoveRow(entry, day.date, state.zone) { actions.onEntry(entry) }
         }
       }
@@ -260,13 +261,15 @@ private fun Rail(
 @Composable
 private fun StayRow(
   entry: StayEntry,
-  geocoded: String?,
+  autoName: PlaceName?,
   ongoing: Boolean,
   date: LocalDate,
   zone: ZoneId,
   onClick: () -> Unit,
 ) {
-  val name = entry.place?.name ?: geocoded ?: "名前のない場所"
+  // 本人が付けた名前があればそれを、なければ自動で付けた名前を出す
+  val own = entry.place?.name?.ifBlank { null }
+  val name = own ?: autoName?.text ?: "名前のない場所"
   val end = if (ongoing) "いま" else Format.clock(entry.endMs, date, zone)
   Rail(Format.clock(entry.startMs, date, zone), Palette.stay, dashed = false, onClick = onClick) {
     Card {
@@ -274,6 +277,8 @@ private fun StayRow(
         Text(name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink, modifier = Modifier.weight(1f))
         if (ongoing) Text("いまここ", fontSize = 11.sp, color = Palette.accent, fontWeight = FontWeight.Bold)
       }
+      // Places API から引いた名前には、規約どおり帰属を添える
+      if (own == null && autoName?.fromGoogle == true) GoogleMapsAttribution()
       val parts = listOfNotNull("〜$end", Format.duration(entry.endMs - entry.startMs), entry.steps.takeIf { it > 0 }?.let(Format::steps))
       Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(top = 2.dp))
       Extras(entry.photos, entry.notes)

@@ -31,6 +31,8 @@ android {
     versionName = "0.1"
     manifestPlaceholders["mapsApiKey"] = mapsApiKey
     buildConfigField("boolean", "HAS_MAPS_KEY", (mapsApiKey.isNotBlank()).toString())
+    // Places API で施設の名前を引くのにも同じキーを使う。キーは Android アプリに制限してある
+    buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
   }
 
   buildTypes {

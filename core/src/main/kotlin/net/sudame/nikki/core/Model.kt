@@ -26,13 +26,16 @@ data class Photo(
 /** 自分で名前を付けた場所。中心から [radiusM] 以内の滞在にこの名前を使う。 */
 data class KnownPlace(
   val id: Long,
+  /** 本人が付けた名前。候補から選んだだけなら空で、[placeId] の施設の名前を表示のたびに引く。 */
   val name: String,
   val latitude: Double,
   val longitude: Double,
   val radiusM: Double = DEFAULT_RADIUS_M,
+  /** 候補から選んだ施設の Google の場所 ID。Places API の規約で、施設の名前ではなくこれを保存する。 */
+  val placeId: String? = null,
 ) {
   companion object {
-    const val DEFAULT_RADIUS_M = 150.0
+    const val DEFAULT_RADIUS_M = 30.0
   }
 }
 

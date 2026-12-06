@@ -43,4 +43,13 @@ object PlaceNames {
     latitude: Double,
     longitude: Double,
   ): String = "${(latitude * 1000).roundToLong()},${(longitude * 1000).roundToLong()}"
+
+  /**
+   * 滞在がどの施設かを覚えておくときの鍵。およそ 20m 四方で同じ鍵になるよう、緯度経度を 0.0002 度単位に丸める。
+   * 町名と違って店は隣り合うので、[cacheKey] より細かく分ける。
+   */
+  fun placeKey(
+    latitude: Double,
+    longitude: Double,
+  ): String = "${(latitude * 5000).roundToLong()},${(longitude * 5000).roundToLong()}"
 }
