@@ -15,6 +15,13 @@ class FormatTest {
   }
 
   @Test
+  fun `時間は分で切り捨てた時刻の差にする`() {
+    // 8:09:40 から 8:30:20 は 20 分 40 秒たっているが、画面の時刻は 8:09 と 8:30 なので 21 分
+    assertEquals(21 * MINUTE, Format.span(at(8, 9) + 40_000, at(8, 30) + 20_000))
+    assertEquals(0L, Format.span(at(8, 9) + 10_000, at(8, 9) + 50_000))
+  }
+
+  @Test
   fun `長さは時間と分で書く`() {
     assertEquals("1分未満", Format.duration(30_000))
     assertEquals("45分", Format.duration(45 * MINUTE))

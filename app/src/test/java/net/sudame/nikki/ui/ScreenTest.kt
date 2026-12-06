@@ -41,6 +41,7 @@ val noTodayActions =
     onNext = {},
     onEntry = {},
     onDayNote = {},
+    onToggleEvents = {},
     onDate = {},
     onYearsAgoShown = {},
     setup = SetupActions({}, {}, {}, {}, {}, {}, {}, {}),

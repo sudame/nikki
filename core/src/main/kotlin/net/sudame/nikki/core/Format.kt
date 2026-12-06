@@ -22,6 +22,17 @@ object Format {
     return String.format(Locale.US, "%d:%02d", local.hour + extra, local.minute)
   }
 
+  /**
+   * 画面に出す時刻どうしの差（ミリ秒、分の単位）。[clock] は分で切り捨てて出すので、時間も切り捨てた時刻の差にする。
+   * 経った時間をそのまま切り捨てると、「8:09〜8:30 · 20分」のように時刻と時間が食い違うことがある。
+   */
+  fun span(
+    startMs: Long,
+    endMs: Long,
+  ): Long = floorToMinute(endMs) - floorToMinute(startMs)
+
+  private fun floorToMinute(ms: Long): Long = ms - Math.floorMod(ms, MINUTE_MS)
+
   /** 「45分」「2時間」「2時間5分」。1 分に満たなければ「1分未満」。 */
   fun duration(ms: Long): String {
     val minutes = ms / MINUTE_MS

@@ -6,6 +6,7 @@ import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.Entry
 import net.sudame.nikki.core.KnownPlace
+import net.sudame.nikki.core.Leg
 import net.sudame.nikki.core.LocationPoint
 import net.sudame.nikki.core.Move
 import net.sudame.nikki.core.MoveEntry
@@ -60,16 +61,41 @@ object FakeDays {
     distanceDeg: Double,
     steps: Long = 0,
     rail: RailRoute? = null,
-  ) = MoveEntry(
-    Move(from, to, listOf(point(from, 0.0, 0.0), point(to, distanceDeg, distanceDeg))),
-    mode,
-    steps,
-    emptyList(),
-    emptyList(),
-    rail,
+  ): MoveEntry {
+    val path = listOf(point(from, 0.0, 0.0), point(to, distanceDeg, distanceDeg))
+    return MoveEntry(Move(from, to, path), listOf(Leg(from, to, mode, path, steps, rail)), steps, emptyList(), emptyList())
+  }
+
+  /** 移動の 1 区切りの見本。[minutes] 分と [seconds] 秒で、北東へ [distanceDeg] 度だけ進む。 */
+  data class LegSpec(
+    val minutes: Int,
+    val mode: MoveMode,
+    val distanceDeg: Double,
+    val steps: Long = 0,
+    val rail: RailRoute? = null,
+    val seconds: Int = 0,
   )
 
-  fun known(name: String) = KnownPlace(id = 1, name = name, latitude = 35.0, longitude = 139.0)
+  /** [from] から、[specs] の区切りを順につないだ移動。 */
+  fun trip(
+    from: Long,
+    vararg specs: LegSpec,
+  ): MoveEntry {
+    var t = from
+    var d = 0.0
+    val legs =
+      specs.map { spec ->
+        val start = point(t, d, d)
+        t += spec.minutes * 60_000L + spec.seconds * 1_000L
+        d += spec.distanceDeg
+        Leg(start.timeMs, t, spec.mode, listOf(start, point(t, d, d)), spec.steps, spec.rail)
+      }
+    val path = listOf(legs.first().path.first()) + legs.map { it.path.last() }
+    return MoveEntry(Move(from, t, path), legs, legs.sumOf { it.steps }, emptyList(), emptyList())
+  }
+
+  /** 名前を付けた場所。名前ごとに ID を変え、別の場所が同じ場所と数えられないようにする（見出しの「何か所」）。 */
+  fun known(name: String) = KnownPlace(id = name.hashCode().toLong(), name = name, latitude = 35.0, longitude = 139.0)
 
   /**
    * 見出しの歩数の合計は [hourly] の和から出る。区間の歩数とは別に数えるので、
@@ -151,6 +177,41 @@ object FakeDays {
     )
   }
 
+  /** 予定の多い日の、予定が 6 件重なる滞在。 */
+  val library = stay(at(12, 20), at(17), dLat = 0.01, dLon = 0.01, place = known("市立図書館"))
+
+  /**
+   * 予定が 3 件の滞在と 6 件の滞在があり、見出しの下にも予定が 5 件ある日。「ほか n 件」の畳み方を見る。
+   * 開いた状態を見るときは、[DayState.openEvents] に滞在の始まりの時刻か [HEADER_EVENTS] を入れる。
+   */
+  val eventsDay: DayState by lazy {
+    val office = stay(at(9), at(12), place = known("仕事場"))
+    val walk = move(at(12), at(12, 20), MoveMode.WALK, 0.005)
+    val office3 =
+      listOf(
+        CalendarEvent("朝会", at(9), at(9, 30)),
+        CalendarEvent("資料づくり", at(10), at(10, 30)),
+        CalendarEvent("昼前の確認", at(11, 30), at(11, 45)),
+      )
+    val library6 = (1..6).map { CalendarEvent("勉強会 $it", at(12, 30) + (it - 1) * 40 * 60_000L, at(13) + (it - 1) * 40 * 60_000L) }
+    DayState(
+      date = date,
+      timeline = timeline(listOf(office, walk, library)),
+      dayNoteLoaded = true,
+      events =
+        DayEvents(
+          allDay = listOf(CalendarEvent("資源ごみの日", 0, 0, allDay = true), CalendarEvent("町内の清掃", 0, 0, allDay = true)),
+          byStay = mapOf(office.startMs to office3, library.startMs to library6),
+          unmatched =
+            listOf(
+              CalendarEvent("夕方の電話", at(18), at(18, 15)),
+              CalendarEvent("夜の連絡", at(19), at(19, 10)),
+              CalendarEvent("日記を書く", at(20, 30), at(20, 45)),
+            ),
+        ),
+    )
+  }
+
   /** 場所や路線の名前がとても長い日。折り返しと省略を見る。 */
   val longNamesDay: DayState by lazy {
     val own = stay(at(7), at(9), place = known("とても長い名前を付けてしまった、川沿いの公園の東側にある大きなけやきの木の下のベンチ"))
@@ -184,6 +245,61 @@ object FakeDays {
       yearsAgo = listOf(glance),
       yearsAgoNames = mapOf(stays[1].startMs to PlaceName("喫茶こもれび", fromGoogle = true)),
       yearsAgoNamed = setOf(glance),
+    )
+  }
+
+  /**
+   * 徒歩・電車・徒歩の通勤と、種類の分からない乗り物の移動がある日。
+   * 区切りの境目は 8:22:50 と 8:43:10 で、秒の端数がある。画面の時刻と区切りの時間が合うかを見る。
+   */
+  val commute =
+    trip(
+      at(8, 10),
+      LegSpec(12, MoveMode.WALK, 0.006, steps = 1_300, seconds = 50),
+      LegSpec(20, MoveMode.TRAIN, 0.06, rail = RailRoute(listOf("さくら線"), listOf(listOf("みなみ台"), listOf("きた浜"))), seconds = 20),
+      LegSpec(9, MoveMode.WALK, 0.004, steps = 900),
+    )
+  val ride = move(at(17, 30), at(17, 55), MoveMode.VEHICLE, 0.08)
+  val legsDay: DayState by lazy {
+    val office = stay(commute.endMs, ride.startMs, dLat = 0.07, dLon = 0.07, place = known("仕事場"), steps = 400)
+    val back = stay(ride.endMs, at(23), dLat = 0.15, dLon = 0.15, place = known("自宅"))
+    val hourly = List(24) { h -> mapOf(4 to 2_200L, 13 to 400L)[h] ?: 0L }
+    DayState(
+      date = date,
+      timeline = timeline(listOf(home, commute, office, ride, back), hourly),
+      dayNoteLoaded = true,
+    )
+  }
+
+  /** 区切りが多く、駅や路線の名前が長い移動の日。 */
+  val longTrip =
+    trip(
+      at(9),
+      LegSpec(8, MoveMode.WALK, 0.004, steps = 800),
+      LegSpec(
+        34,
+        MoveMode.TRAIN,
+        0.2,
+        rail =
+          RailRoute(
+            listOf("ひがしやまなみ高原鉄道本線", "にしかわらまち臨海線"),
+            listOf(listOf("ひがしやまなみ高原中央公園前"), listOf("みなとみらいかわら", "かわらまち海浜公園"), listOf("にしかわらまち臨海総合運動場前")),
+          ),
+      ),
+      LegSpec(6, MoveMode.WALK, 0.003, steps = 600),
+      LegSpec(18, MoveMode.BUS, 0.05),
+      LegSpec(4, MoveMode.WALK, 0.002, steps = 400),
+      LegSpec(25, MoveMode.BICYCLE, 0.04),
+    )
+  val manyLegsDay: DayState by lazy {
+    val start = home.copy(segment = home.segment.copy(endMs = longTrip.startMs))
+    val goal = stay(longTrip.endMs, at(15), dLat = 0.3, dLon = 0.3)
+    val hourly = List(24) { h -> mapOf(5 to 1_800L)[h] ?: 0L }
+    DayState(
+      date = date,
+      timeline = timeline(listOf(start, longTrip, goal), hourly),
+      names = mapOf(goal.startMs to PlaceName("みなと公園", fromGoogle = true)),
+      dayNoteLoaded = true,
     )
   }
 

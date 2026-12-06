@@ -78,6 +78,7 @@ class Db(
     )
     createImportedVisit(db)
     createPlaceRef(db)
+    createWeather(db)
     createSleepSegment(db)
   }
 
@@ -94,6 +95,38 @@ class Db(
         end_ms INTEGER NOT NULL,
         status TEXT NOT NULL,
         PRIMARY KEY (start_ms, end_ms)
+      )
+      """,
+    )
+  }
+
+  /**
+   * Open-Meteo から引いた天気。鍵は丸めた地点（`WeatherSpot.key`）と日付。保存するのは過ぎた日の、そろったものだけ（`Weathers.storable`）。
+   * `weather_day` に行があれば、その日の地点はもう問い合わせない。
+   * 表を別の版で足していたビルドの DB もあるので、すでにあれば作らない。
+   */
+  private fun createWeather(db: SQLiteDatabase) {
+    db.execSQL(
+      """
+      CREATE TABLE IF NOT EXISTS weather_day (
+        spot TEXT NOT NULL,
+        date TEXT NOT NULL,
+        code INTEGER NOT NULL,
+        max REAL NOT NULL,
+        min REAL NOT NULL,
+        PRIMARY KEY (spot, date)
+      )
+      """,
+    )
+    db.execSQL(
+      """
+      CREATE TABLE IF NOT EXISTS weather_hour (
+        spot TEXT NOT NULL,
+        date TEXT NOT NULL,
+        time_ms INTEGER NOT NULL,
+        temperature REAL NOT NULL,
+        code INTEGER NOT NULL,
+        PRIMARY KEY (spot, date, time_ms)
       )
       """,
     )
@@ -176,6 +209,8 @@ class Db(
     }
     // 版 8：はじめて来た場所かを確かめるため、場所で点を引く索引を足す
     if (oldVersion < 8) createPointSpot(db)
+    // 版 9：引いた天気を保存し、同じ日を二度問わない
+    if (oldVersion < 9) createWeather(db)
     // 版 10：Sleep API が知らせた眠りを残す
     if (oldVersion < 10) createSleepSegment(db)
   }

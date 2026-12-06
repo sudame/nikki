@@ -51,8 +51,9 @@ class RailDataTest {
     val to = station("京成船橋", "京成本線")
     val path = listOf(at(from, at(9))) + along(from, to, at(9), at(9, 20)) + at(to, at(9, 20))
     val move = Move(at(9), at(9, 20), path)
-    val events = listOf(ActivityEvent(at(9), ActivityKind.IN_TRAIN), ActivityEvent(at(9, 20), ActivityKind.WALKING))
-    assertEquals(RailRoute(listOf("京成本線")), RailGuess.guess(move, MoveMode.TRAIN, events, network))
+    val route = RailGuess.guess(move, move.startMs, move.endMs, MoveMode.TRAIN, network)
+    assertEquals(listOf("京成本線"), route?.lines)
+    assertEquals(listOf(listOf("青砥"), listOf("京成船橋")), route?.stations)
   }
 
   @Test
@@ -64,8 +65,9 @@ class RailDataTest {
     // 地下鉄の間は点がなく、地上に出てから点が取れる
     val path = listOf(at(from, at(9))) + at(change, at(9, 15)) + along(on, to, at(9, 20), at(9, 50)) + at(to, at(9, 50))
     val move = Move(at(9), at(9, 50), path)
-    val events = listOf(ActivityEvent(at(9), ActivityKind.IN_TRAIN), ActivityEvent(at(9, 50), ActivityKind.WALKING))
-    assertEquals(RailRoute(listOf("千代田線", "京成本線")), RailGuess.guess(move, MoveMode.TRAIN, events, network))
+    val route = RailGuess.guess(move, move.startMs, move.endMs, MoveMode.TRAIN, network)
+    assertEquals(listOf("千代田線", "京成本線"), route?.lines)
+    assertEquals("大手町駅 千代田線 町屋駅 京成本線 京成船橋駅", route?.detail)
   }
 
   @Test
@@ -73,8 +75,7 @@ class RailDataTest {
     val from = station("表参道", "銀座線")
     val to = station("浅草", "銀座線")
     val move = Move(at(9), at(9, 30), listOf(at(from, at(9)), at(to, at(9, 30))))
-    val events = listOf(ActivityEvent(at(9), ActivityKind.IN_TRAIN))
-    assertEquals(RailRoute(listOf("銀座線")), RailGuess.guess(move, MoveMode.TRAIN, events, network))
+    assertEquals(listOf("銀座線"), RailGuess.guess(move, move.startMs, move.endMs, MoveMode.TRAIN, network)?.lines)
   }
 
   @Test
@@ -83,8 +84,7 @@ class RailDataTest {
     val from = station("品川", "京急本線")
     val to = station("横浜", "京急本線")
     val move = Move(at(9), at(9, 20), listOf(at(from, at(9)), at(to, at(9, 20))))
-    val events = listOf(ActivityEvent(at(9), ActivityKind.IN_TRAIN))
-    assertNull(RailGuess.guess(move, MoveMode.TRAIN, events, network))
+    assertNull(RailGuess.guess(move, move.startMs, move.endMs, MoveMode.TRAIN, network))
   }
 
   @Test
@@ -93,8 +93,7 @@ class RailDataTest {
     val to = station("横浜", "京急本線")
     val path = listOf(at(from, at(9))) + along(from, to, at(9), at(9, 20)) + at(to, at(9, 20))
     val move = Move(at(9), at(9, 20), path)
-    val events = listOf(ActivityEvent(at(9), ActivityKind.IN_TRAIN))
-    assertEquals(RailRoute(listOf("京急本線")), RailGuess.guess(move, MoveMode.TRAIN, events, network))
+    assertEquals(listOf("京急本線"), RailGuess.guess(move, move.startMs, move.endMs, MoveMode.TRAIN, network)?.lines)
   }
 
   /** [s] から北へ [northM]、東へ [eastM] だけ離れた点。 */
@@ -120,13 +119,11 @@ class RailDataTest {
     val walkOut = (1..5).map { near(to, at(9, 20) + it * MINUTE, northM = it * 80.0) }
     val path = walkIn + at(from, at(8, 58)) + ride + at(to, at(9, 20)) + walkOut
     val move = Move(at(8, 50), at(9, 25), path)
-    val events =
-      listOf(
-        ActivityEvent(at(8, 50), ActivityKind.WALKING),
-        ActivityEvent(at(9, 2), ActivityKind.IN_VEHICLE),
-        ActivityEvent(at(9, 21), ActivityKind.WALKING),
-      )
-    assertEquals(RailRoute(listOf("京成本線")), RailGuess.guess(move, MoveMode.VEHICLE, events, network))
+    // 乗った区切りは、遅れて届いた乗り物の知らせから歩きの知らせまで
+    val route = RailGuess.guess(move, at(9, 2), at(9, 21), MoveMode.VEHICLE, network)
+    assertEquals(listOf("京成本線"), route?.lines)
+    // 知らせは電車が出てから届いたが、乗った駅は電車が動き出した点から決める
+    assertEquals(listOf(listOf("青砥"), listOf("京成船橋")), route?.stations)
   }
 
   @Test
@@ -138,7 +135,7 @@ class RailDataTest {
     val to = station("秋葉原", "東北線")
     val path = listOf(at(from, at(9))) + along(from, change, at(9), at(9, 4)) + along(on, to, at(9, 4), at(9, 8)) + at(to, at(9, 8))
     val move = Move(at(9), at(9, 8), path)
-    assertNull(RailGuess.guess(move, MoveMode.TRAIN, listOf(ActivityEvent(at(9), ActivityKind.IN_TRAIN)), network))
+    assertNull(RailGuess.guess(move, move.startMs, move.endMs, MoveMode.TRAIN, network))
   }
 
   @Test
@@ -149,6 +146,6 @@ class RailDataTest {
     val road = along(from, to, at(9), at(9, 40)).map { it.copy(latitude = it.latitude + 500 / 111_320.0) }
     val path = listOf(at(from, at(9))) + road + at(to, at(9, 40))
     val move = Move(at(9), at(9, 40), path)
-    assertNull(RailGuess.guess(move, MoveMode.VEHICLE, listOf(ActivityEvent(at(9), ActivityKind.IN_VEHICLE)), network))
+    assertNull(RailGuess.guess(move, move.startMs, move.endMs, MoveMode.VEHICLE, network))
   }
 }

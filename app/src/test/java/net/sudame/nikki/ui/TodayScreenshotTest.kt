@@ -43,6 +43,21 @@ class TodayScreenshotTest {
   fun emptyDay() = capture(FakeDays.emptyDay, "empty_day")
 
   @Test
+  fun eventsFolded() = capture(FakeDays.eventsDay, "events_folded")
+
+  /** 6 件の滞在と見出しの下を開いたところ。 */
+  @Test
+  fun eventsOpen() = capture(FakeDays.eventsDay.copy(openEvents = setOf(FakeDays.library.startMs, HEADER_EVENTS)), "events_open")
+
+  /** 徒歩・電車・徒歩の区切りのある移動と、路線を推測できなかった「乗り物」の移動。 */
+  @Test
+  fun moveLegs() = capture(FakeDays.legsDay, "move_legs")
+
+  /** 区切りが 6 つあり、駅や路線の名前が長い移動。 */
+  @Test
+  fun manyLegs() = capture(FakeDays.manyLegsDay, "many_legs")
+
+  @Test
   fun sleepDay() = capture(FakeDays.sleepDay, "sleep_day")
 
   @Test

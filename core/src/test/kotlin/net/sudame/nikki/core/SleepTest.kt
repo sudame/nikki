@@ -196,5 +196,5 @@ class SleepTest {
   private fun moveEntry(
     from: Long,
     to: Long,
-  ) = MoveEntry(Move(from, to, emptyList()), MoveMode.WALK, 0, emptyList(), emptyList())
+  ) = MoveEntry(Move(from, to, emptyList()), listOf(Leg(from, to, MoveMode.WALK, emptyList(), 0)), 0, emptyList(), emptyList())
 }
