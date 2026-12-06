@@ -446,7 +446,7 @@ class MainViewModel(
         activities = app.repository.activities(start - margin, end + margin),
         railways = app.railways,
       )
-    return Timeline.build(date, zone, input)
+    return Timeline.build(date, zone, input, nowMs = System.currentTimeMillis())
   }
 
   /** その日の就寝と起床。眠りを日の境目で切らずにまとめるため、前後の日の記録も読む。 */

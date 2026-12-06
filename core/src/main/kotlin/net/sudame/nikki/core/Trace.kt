@@ -89,11 +89,12 @@ object StayDetector {
     points: List<LocationPoint>,
     rules: StayRules = StayRules(),
     activities: List<ActivityEvent> = emptyList(),
+    nowMs: Long = Long.MAX_VALUE,
   ): List<Trace> {
     val usable = points.filter { it.accuracyM <= rules.maxAccuracyM }.sortedBy { it.timeMs }
     if (usable.isEmpty()) return emptyList()
     val stays = mergeNeighbors(findStays(usable, rules), usable, rules)
-    return markEdges(Traces.joinGaps(withMoves(stays, usable, rules, activities.sortedBy { it.timeMs })))
+    return markEdges(Traces.joinGaps(withMoves(stays, usable, rules, activities.sortedBy { it.timeMs })), nowMs - usable.last().timeMs > rules.gapMs)
   }
 
   private fun findStays(
@@ -264,13 +265,17 @@ object StayDetector {
   /**
    * 渡された点の頭と尻の外は、位置が分からない（記録なし）。最初の足どりが移動なら記録なしの後に、最後の足どりが移動なら記録なしの前にあるとする。
    * 記録なしの前の最後の点が、読み込んだ範囲（日の窓の前後）の外にあるかどうかで、記録なしの端の扱いが変わらないようにするためである。
+   * ただし尻は、最後の点から「いま」までが記録なしとみなすほど空いているとき（[lostAtEnd]）だけにする。いま続いている移動の尻は、まだ記録が続いていて分からないのではない。
    * 日の窓の端で切った側の印は `Timeline` が外す。
    */
-  private fun markEdges(traces: List<Trace>): List<Trace> {
+  private fun markEdges(
+    traces: List<Trace>,
+    lostAtEnd: Boolean,
+  ): List<Trace> {
     if (traces.isEmpty()) return traces
     val marked = traces.toMutableList()
-    (marked.first() as? Move)?.let { marked[0] = touchingGap(it.path, afterGap = true, beforeGap = it.beforeGap || marked.size == 1) }
-    (marked.last() as? Move)?.let { marked[marked.lastIndex] = touchingGap(it.path, afterGap = it.afterGap || marked.size == 1, beforeGap = true) }
+    (marked.first() as? Move)?.let { marked[0] = touchingGap(it.path, afterGap = true, beforeGap = it.beforeGap) }
+    if (lostAtEnd) (marked.last() as? Move)?.let { marked[marked.lastIndex] = touchingGap(it.path, afterGap = it.afterGap, beforeGap = true) }
     return marked
   }
 

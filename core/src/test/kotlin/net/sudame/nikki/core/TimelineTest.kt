@@ -417,4 +417,38 @@ class TimelineTest {
     val move = Timeline.build(DAY, TOKYO, input(points = points, activities = activities)).moves.single()
     assertEquals(listOf(MoveMode.VEHICLE, MoveMode.WALK), move.legs.map { it.mode })
   }
+
+  /** 8:00〜9:00 に家にいて、9:00 から [kind] で北へ動き続け、9:18 から最後の 2 分だけ乗り物とぶれた知らせが入った。いまは 9:21。 */
+  private fun ongoing(
+    kind: ActivityKind,
+    perMinuteM: Double,
+  ): List<MoveMode> {
+    val points = still(at(8), at(9)) + walk(at(9), at(9, 21), 0.0, perMinuteM * 21)
+    val activities = listOf(ActivityEvent(at(9), kind), ActivityEvent(at(9, 18), ActivityKind.IN_VEHICLE))
+    return Timeline
+      .build(DAY, TOKYO, input(points = points, activities = activities), nowMs = at(9, 21))
+      .moves
+      .single()
+      .legs
+      .map { it.mode }
+  }
+
+  @Test
+  fun `いま続いている移動の尻は記録なしに接していないので、最後の短いぶれを吸い込む`() {
+    assertEquals(listOf(MoveMode.WALK), ongoing(ActivityKind.WALKING, 70.0))
+    assertEquals(listOf(MoveMode.TRAIN), ongoing(ActivityKind.IN_TRAIN, 600.0))
+  }
+
+  @Test
+  fun `最後の点からいままで記録なしとみなすほど空いていれば、移動の尻は記録なしに接している`() {
+    val points = still(at(8), at(9)) + walk(at(9), at(9, 21), 0.0, 1470.0)
+    val activities = listOf(ActivityEvent(at(9), ActivityKind.WALKING), ActivityEvent(at(9, 18), ActivityKind.IN_VEHICLE))
+    val legs =
+      Timeline
+        .build(DAY, TOKYO, input(points = points, activities = activities), nowMs = at(11))
+        .moves
+        .single()
+        .legs
+    assertEquals(listOf(MoveMode.WALK, MoveMode.VEHICLE), legs.map { it.mode })
+  }
 }

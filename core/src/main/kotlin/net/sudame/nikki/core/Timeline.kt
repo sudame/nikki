@@ -109,17 +109,18 @@ object Timeline {
   /**
    * [date] のタイムラインを組み立てる。
    * 足どりは前後の日の点も使って判定し、その日の窓で切り取る。日をまたぐ滞在を、日の境目で 2 つに分けて判定しないためである。
-   * 点のない窓の始まりと終わりは記録なしで埋める。
+   * 点のない窓の始まりと終わりは記録なしで埋める。[nowMs] はいまの時刻で、最後の点のあとがまだ続いているのか、記録が抜けたのかを見分けるのに使う。
    */
   fun build(
     date: LocalDate,
     zone: ZoneId,
     input: DayInput,
     rules: StayRules = StayRules(),
+    nowMs: Long = Long.MAX_VALUE,
   ): DayTimeline {
     val dayStart = DayClock.startOf(date, zone)
     val dayEnd = DayClock.endOf(date, zone)
-    val detected = StayDetector.traces(input.points, rules, input.activities).mapNotNull { clip(it, dayStart, dayEnd) }
+    val detected = StayDetector.traces(input.points, rules, input.activities, nowMs).mapNotNull { clip(it, dayStart, dayEnd) }
     val traces = Traces.joinGaps(fill(detected, dayStart, dayEnd))
 
     val days =
