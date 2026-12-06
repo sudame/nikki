@@ -41,4 +41,11 @@ class TodayScreenshotTest {
 
   @Test
   fun emptyDay() = capture(FakeDays.emptyDay, "empty_day")
+
+  @Test
+  fun eventsFolded() = capture(FakeDays.eventsDay, "events_folded")
+
+  /** 6 件の滞在と見出しの下を開いたところ。 */
+  @Test
+  fun eventsOpen() = capture(FakeDays.eventsDay.copy(openEvents = setOf(FakeDays.library.startMs, HEADER_EVENTS)), "events_open")
 }

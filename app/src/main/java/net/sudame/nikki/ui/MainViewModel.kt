@@ -94,6 +94,9 @@ data class DayState(
   val openEvents: Set<Long> = emptySet(),
 )
 
+/** 予定の並び [key]（滞在の始まりの時刻か [HEADER_EVENTS]）の「ほか n 件」を開け閉めした状態。 */
+fun DayState.withEventsToggled(key: Long): DayState = copy(openEvents = if (key in openEvents) openEvents - key else openEvents + key)
+
 /** [DayState.openEvents] で、日の見出しの下の予定を表す値。 */
 const val HEADER_EVENTS = Long.MIN_VALUE
 
@@ -224,10 +227,7 @@ class MainViewModel(
 
   /** 予定の並び [key]（滞在の始まりの時刻か [HEADER_EVENTS]）の「ほか n 件」を開け閉めする。 */
   fun toggleEvents(key: Long) {
-    _state.update {
-      val open = it.day.openEvents
-      it.copy(day = it.day.copy(openEvents = if (key in open) open - key else open + key))
-    }
+    _state.update { it.copy(day = it.day.withEventsToggled(key)) }
   }
 
   fun selectDate(date: LocalDate) {
