@@ -65,7 +65,7 @@ Activity Recognition が止まったと知らせたら 10 分おき、動き出�
 名前付きの場所（`place` の表）に当たらない滞在には、Geocoder で地名を付ける。
 地名は緯度経度を 0.001 度に丸めた鍵で保存し、同じ場所では問い合わせない。
 地図は Maps SDK のライトモードで描く。一覧のスクロールを邪魔しないためである。
-API キーは `local.properties` の `maps.apiKey` から読む。キーがなければ地図の代わりに案内を出す。
+API キーは環境変数 `GOOGLE_MAPS_API_KEY` か、`local.properties` の `maps.apiKey` から読む。キーがなければ地図の代わりに案内を出す。
 
 ### 保存
 

@@ -42,7 +42,7 @@ fun DayMap(timeline: DayTimeline?) {
   val shape = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp))
   if (!BuildConfig.HAS_MAPS_KEY) {
     Card {
-      Text("地図を出すには、local.properties に maps.apiKey を書いてビルドし直してください。", fontSize = 13.sp, color = Palette.sub)
+      Text("地図を出すには、GOOGLE_MAPS_API_KEY か local.properties の maps.apiKey に API キーを入れてビルドし直してください。", fontSize = 13.sp, color = Palette.sub)
     }
     return
   }

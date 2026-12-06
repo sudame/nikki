@@ -5,14 +5,19 @@ plugins {
   alias(libs.plugins.compose.compiler)
 }
 
-// 地図の API キーはリポジトリに入れず、local.properties の maps.apiKey から読む。
+// 地図の API キーはリポジトリに入れず、環境変数 GOOGLE_MAPS_API_KEY か local.properties の maps.apiKey から読む。
 // キーがなければ地図の代わりに案内を出す。
 val localProperties =
   Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
   }
-val mapsApiKey = localProperties.getProperty("maps.apiKey").orEmpty()
+val mapsApiKey: String =
+  providers
+    .environmentVariable("GOOGLE_MAPS_API_KEY")
+    .orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: localProperties.getProperty("maps.apiKey").orEmpty()
 
 android {
   namespace = "net.sudame.nikki"

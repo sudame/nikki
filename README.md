@@ -20,7 +20,8 @@ mise install
 mise run build
 ```
 
-地図を出すときは、`local.properties` に API キーを書いてからビルドします。
+地図を出すときは、環境変数 `GOOGLE_MAPS_API_KEY` に API キーを入れてビルドします。
+`local.properties` に書いてもかまいません（環境変数が優先です）。
 
 ```properties
 maps.apiKey=AIza...
