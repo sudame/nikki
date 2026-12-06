@@ -87,6 +87,16 @@ class FirstVisitTest {
   }
 
   @Test
+  fun `4 時の直前に始まって日をまたぐ滞在は、次の日でははじめてにしない`() {
+    // 3:55 からの滞在。次の日のタイムラインでは、始まりが 4:00 に切り詰められる
+    val clipped = stay(from = at(4), to = at(8))
+    val earlier = listOf(point(at(3, 55)), point(at(3, 58)))
+    assertEquals(false, FirstVisit.probe(clipped, null, startedMs, dayStartMs = at(4))?.let { FirstVisit.isFirst(it, earlier) })
+    // 日の途中に始まる滞在は、これまでどおり直前の 10 分を数えない
+    assertEquals(at(10) - FirstVisit.APPROACH_MS, FirstVisit.probe(stay(), null, startedMs, dayStartMs = at(4))!!.beforeMs)
+  }
+
+  @Test
   fun `記録を始めてから 30 日の間は判定しない`() {
     val start = at(10, 0, DAY.minusDays(30))
     assertNotNull(FirstVisit.probe(stay(from = start + FirstVisit.SETTLING_MS), null, start))

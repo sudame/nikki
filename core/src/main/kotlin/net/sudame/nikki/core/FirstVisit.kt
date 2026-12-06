@@ -48,14 +48,18 @@ object FirstVisit {
   /**
    * [stay] がはじめての場所かを確かめる問い。[firstRecordMs] は記録（取り込んだ分を含む）のいちばん古い点の時刻。
    * 記録の最初の [SETTLING_MS] の間の滞在なら、判定しないので null。
+   * [dayStartMs] はタイムラインの日の始まり。日をまたぐ滞在は始まりがここに切り詰められて渡るので、その前の点はすべて同じ滞在か前の訪れとして数える。
+   * 4 時の直前に始まった滞在が、次の日でも「はじめて」にならないためである。
    */
   fun probe(
     stay: Stay,
     place: KnownPlace?,
     firstRecordMs: Long?,
+    dayStartMs: Long? = null,
   ): Probe? {
     if (firstRecordMs == null || stay.startMs < firstRecordMs + SETTLING_MS) return null
-    val beforeMs = stay.startMs - APPROACH_MS
+    val clipped = dayStartMs != null && stay.startMs <= dayStartMs
+    val beforeMs = if (clipped) stay.startMs else stay.startMs - APPROACH_MS
     return if (place != null) {
       Probe(place.latitude, place.longitude, maxOf(place.radiusM, NEAR_M), beforeMs)
     } else {

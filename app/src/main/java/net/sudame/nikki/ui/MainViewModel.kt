@@ -134,11 +134,18 @@ class MainViewModel(
    */
   private val firstVisitCache = ConcurrentHashMap<FirstVisit.Probe, Boolean>()
 
-  /** 1 年前の今日のふり返り。日付で引く。取り込みや場所の編集で消す。 */
-  private val yearsAgoCache = ConcurrentHashMap<LocalDate, List<YearsAgoGlance>>()
+  /** 1 年前の今日のふり返り。日付と写真を読める範囲で引く。許可が変われば別の鍵になる。取り込みや場所の編集で消す。 */
+  private val yearsAgoCache = ConcurrentHashMap<YearsAgoKey, List<YearsAgoGlance>>()
 
   /** 記録のいちばん古い点の時刻。取り込むと変わるので、そのときに消す。 */
   @Volatile private var firstPointMs: Long? = null
+
+  /**
+   * 覚えを消すたびに 1 つ進める。読み始めたときと違っていたら、読んだ結果を覚えない。
+   * 取り込みの途中に読み始めた古い結果を、消したあとの覚えに書き戻さないためである。
+   */
+  @Volatile private var generation = 0
+  private val cacheLock = Any()
 
   /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。 */
   fun refresh() {
@@ -178,14 +185,33 @@ class MainViewModel(
             return@launch
           }
         _state.update { it.copy(day = it.day.copy(timeline = timeline)) }
-        markFirstVisits(date, timeline)
-        val glances = loadYearsAgo(date)
+        // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める
+        launch {
+          markFirstVisits(date, timeline)
+          nameYearsAgo(date, loadYearsAgo(date))
+        }
         nameStays(date, timeline)
-        nameYearsAgo(date, glances)
       }
   }
 
-  private fun firstPointTime(): Long? = firstPointMs ?: app.repository.firstPointTime().also { firstPointMs = it }
+  private fun firstPointTime(gen: Int): Long? = firstPointMs ?: app.repository.firstPointTime().also { keep(gen) { firstPointMs = it } }
+
+  /** 過去の点から確かめた覚えを忘れる。取り込んだあとと、場所を編集したあと（ふり返りだけ）に呼ぶ。 */
+  private fun forgetPast(points: Boolean) =
+    synchronized(cacheLock) {
+      generation++
+      yearsAgoCache.clear()
+      if (points) {
+        firstVisitCache.clear()
+        firstPointMs = null
+      }
+    }
+
+  /** 読み始めてから覚えを消していなければ、[block] で覚える。 */
+  private fun keep(
+    gen: Int,
+    block: () -> Unit,
+  ) = synchronized(cacheLock) { if (gen == generation) block() }
 
   /** はじめて来た場所の滞在に印を付ける。判定は `FirstVisit`、点を読むのは場所の索引で近くだけ。 */
   private suspend fun markFirstVisits(
@@ -194,12 +220,13 @@ class MainViewModel(
   ) {
     val firsts =
       withContext(Dispatchers.IO) {
-        val firstMs = firstPointTime()
+        val gen = generation
+        val firstMs = firstPointTime(gen)
         timeline.entries
           .filterIsInstance<StayEntry>()
           .filter { entry ->
-            val probe = FirstVisit.probe(entry.segment, entry.place, firstMs) ?: return@filter false
-            firstVisitCache.getOrPut(probe) { !app.repository.visitedBefore(probe) }
+            val probe = FirstVisit.probe(entry.segment, entry.place, firstMs, timeline.startMs) ?: return@filter false
+            firstVisitCache[probe] ?: (!app.repository.visitedBefore(probe)).also { keep(gen) { firstVisitCache[probe] = it } }
           }.map { it.startMs }
           .toSet()
       }
@@ -209,11 +236,15 @@ class MainViewModel(
   /** 1 年前・2 年前…の同じ日のふり返りを組み立てる。名前はあとで引く。 */
   private suspend fun loadYearsAgo(date: LocalDate): List<YearsAgoGlance> {
     val glances =
-      yearsAgoCache[date] ?: withContext(Dispatchers.IO) {
-        YearsAgo
-          .dates(date, firstPointTime(), zone)
-          .mapNotNull { (years, past) -> YearsAgo.glance(years, buildPastDay(past)) }
-          .also { yearsAgoCache[date] = it }
+      withContext(Dispatchers.IO) {
+        val key = YearsAgoKey(date, app.photos.granted(), app.photos.fullAccess())
+        yearsAgoCache[key] ?: run {
+          val gen = generation
+          YearsAgo
+            .dates(date, firstPointTime(gen), zone)
+            .mapNotNull { (years, past) -> YearsAgo.glance(years, buildPastDay(past)) }
+            .also { keep(gen) { yearsAgoCache[key] = it } }
+        }
       }
     _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgo = glances)) }
     return glances
@@ -437,9 +468,7 @@ class MainViewModel(
           "取り込めませんでした。Google マップのタイムラインから書き出した JSON か確かめてください。前に取り込んだ分はそのまま残っています。"
         }
       // 取り込むと過去の点が入れ替わるので、点から確かめた結果を忘れる
-      firstVisitCache.clear()
-      yearsAgoCache.clear()
-      firstPointMs = null
+      forgetPast(points = true)
       _state.update { it.copy(importing = ImportState(message = message)) }
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
@@ -460,7 +489,7 @@ class MainViewModel(
     viewModelScope.launch {
       withContext(Dispatchers.IO) { block() }
       // 名前付きの場所が変わると、ふり返りの滞在の名前も変わる
-      yearsAgoCache.clear()
+      forgetPast(points = false)
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
       loadPlaces()
@@ -483,3 +512,10 @@ class MainViewModel(
 }
 
 private const val TAG = "MainViewModel"
+
+/** 1 年前の今日の覚えの鍵。写真を読める範囲が変わったら、組み立て直す。 */
+private data class YearsAgoKey(
+  val date: LocalDate,
+  val photos: Boolean,
+  val allPhotos: Boolean,
+)
