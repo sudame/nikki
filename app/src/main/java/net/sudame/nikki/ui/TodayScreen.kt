@@ -88,7 +88,7 @@ fun TodayScreen(
   val listState = rememberLazyListState()
   val scope = rememberCoroutineScope()
   val isToday = day.date == state.today
-  val showSetup = isToday && !state.setup.complete
+  val showSetup = isToday && !state.setup.essential
   // 時間の棒を押したときに飛ぶ先を数えるため、タイムラインより前に並ぶ行の数を持っておく
   val leading = 3 + (if (showSetup) 1 else 0)
 
@@ -123,7 +123,7 @@ fun TodayScreen(
         item(key = "loose") { LooseCard(timeline.loosePhotos, timeline.looseNotes) }
       }
     }
-    item(key = "dayNote") { DayNoteCard(day.dayNote, actions.onDayNote) }
+    item(key = "dayNote") { DayNoteCard(day.dayNote, day.dayNoteLoaded, actions.onDayNote) }
   }
 }
 
@@ -395,9 +395,10 @@ private fun LooseCard(
 @Composable
 private fun DayNoteCard(
   text: String,
+  loaded: Boolean,
   onClick: () -> Unit,
 ) {
-  Card(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)) {
+  Card(Modifier.clip(RoundedCornerShape(16.dp)).clickable(enabled = loaded, onClick = onClick)) {
     Text("きょうの一言", fontSize = 13.sp, color = Palette.sub)
     Spacer(Modifier.height(6.dp))
     if (text.isBlank()) {

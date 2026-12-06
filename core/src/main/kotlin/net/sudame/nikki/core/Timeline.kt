@@ -138,7 +138,8 @@ object Timeline {
   )
 
   /**
-   * 時刻を含む区間に入れる。区間と区間のすき間に落ちたものは、時刻のいちばん近い区間に入れる。
+   * 時刻を含む区間に入れる。境目ちょうどの時刻は、その時刻に始まる区間に入れる。
+   * 区間と区間のすき間に落ちたものは、時刻のいちばん近い区間に入れる。
    * 区間が 1 つもなければ、どこにも入れない。
    */
   private fun <T> assign(
@@ -150,7 +151,7 @@ object Timeline {
     val placed = List(segments.size) { mutableListOf<T>() }
     for (item in items) {
       val t = timeOf(item)
-      val inside = segments.indexOfFirst { t >= it.startMs && t <= it.endMs }
+      val inside = segments.indexOfLast { t >= it.startMs && t <= it.endMs }
       val index = if (inside >= 0) inside else segments.indices.minBy { gap(segments[it], t) }
       placed[index] += item
     }

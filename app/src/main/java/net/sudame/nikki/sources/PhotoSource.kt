@@ -16,7 +16,11 @@ import net.sudame.nikki.core.Photo
 class PhotoSource(
   private val context: Context,
 ) {
-  fun granted(): Boolean = has(Manifest.permission.READ_MEDIA_IMAGES) || has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+  /** 写真を 1 枚でも読める。選んだ写真だけの許可も含む。 */
+  fun granted(): Boolean = fullAccess() || has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+
+  /** すべての写真を読める。 */
+  fun fullAccess(): Boolean = has(Manifest.permission.READ_MEDIA_IMAGES)
 
   private fun has(permission: String) = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
@@ -31,15 +35,20 @@ class PhotoSource(
     val selection = "${MediaStore.Images.Media.DATE_TAKEN} >= ? AND ${MediaStore.Images.Media.DATE_TAKEN} < ?"
     val args = arrayOf(fromMs.toString(), toMs.toString())
     val photos = mutableListOf<Photo>()
-    context.contentResolver
-      .query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, selection, args, "${MediaStore.Images.Media.DATE_TAKEN} ASC")
-      ?.use { cursor ->
-        while (cursor.moveToNext()) {
-          val id = cursor.getLong(0)
-          val location = if (withLocation) location(id) else null
-          photos += Photo(id, cursor.getLong(1), location?.first, location?.second)
+    try {
+      context.contentResolver
+        .query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, selection, args, "${MediaStore.Images.Media.DATE_TAKEN} ASC")
+        ?.use { cursor ->
+          while (cursor.moveToNext()) {
+            val id = cursor.getLong(0)
+            val location = if (withLocation) location(id) else null
+            photos += Photo(id, cursor.getLong(1), location?.first, location?.second)
+          }
         }
-      }
+    } catch (e: SecurityException) {
+      // 確かめてから読むまでの間に許可を外されたとき
+      return emptyList()
+    }
     return photos
   }
 

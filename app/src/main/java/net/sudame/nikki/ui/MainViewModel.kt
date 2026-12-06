@@ -3,9 +3,11 @@ package net.sudame.nikki.ui
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +26,7 @@ import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.Timeline
 import net.sudame.nikki.nikki
 import net.sudame.nikki.tracking.Tracker
+import java.time.Duration
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -34,11 +37,15 @@ data class Setup(
   val background: Boolean = false,
   val notifications: Boolean = false,
   val activity: Boolean = false,
+  /** すべての写真を読める。 */
   val photos: Boolean = false,
+  /** 選んだ写真だけを読める。選び直す入り口を出す。 */
+  val photosPartial: Boolean = false,
   val stepsAvailable: Boolean = false,
   val steps: Boolean = false,
 ) {
-  val complete: Boolean get() = location && background && notifications && activity && photos && (steps || !stepsAvailable)
+  /** 記録そのものに要る許可。欠けていたら「きょう」の画面で知らせる。ほかの許可は設定の画面で扱う。 */
+  val essential: Boolean get() = location && background && notifications
 }
 
 data class DayState(
@@ -47,6 +54,8 @@ data class DayState(
   /** 名前付きの場所に当たらなかった滞在の地名。滞在の始まりの時刻で引く。 */
   val geocoded: Map<Long, String> = emptyMap(),
   val dayNote: String = "",
+  /** 1 日の一言を読み終えたか。読み終わる前に開くと、空の欄で上書きしてしまう。 */
+  val dayNoteLoaded: Boolean = false,
 )
 
 data class MonthState(
@@ -78,10 +87,11 @@ class MainViewModel(
   fun refresh() {
     val now = DayClock.dateOf(System.currentTimeMillis(), zone)
     _state.update { it.copy(today = now) }
+    // 画面にいるうちに始める。Health Connect の応答を待つと、その間に裏へ回ることがある
+    Tracker.start(app)
     viewModelScope.launch {
       val setup = readSetup()
       _state.update { it.copy(setup = setup) }
-      if (setup.location) Tracker.start(app)
     }
     loadDay(_state.value.day.date)
     loadMonth(_state.value.month.month)
@@ -98,9 +108,19 @@ class MainViewModel(
     _state.update { if (it.day.date == date) it else it.copy(day = DayState(date)) }
     dayJob =
       viewModelScope.launch {
-        val timeline = withContext(Dispatchers.IO) { buildDay(date) }
+        // 1 日の一言は端末の DB だけから読むので、時間のかかるタイムラインより先に出す
         val dayNote = withContext(Dispatchers.IO) { app.repository.dayNote(date) }
-        _state.update { it.copy(day = it.day.copy(date = date, timeline = timeline, dayNote = dayNote)) }
+        _state.update { it.copy(day = it.day.copy(date = date, dayNote = dayNote, dayNoteLoaded = true)) }
+        val timeline =
+          try {
+            withContext(Dispatchers.IO) { buildDay(date) }
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            Log.w(TAG, "タイムラインを組み立てられなかった", e)
+            return@launch
+          }
+        _state.update { it.copy(day = it.day.copy(timeline = timeline)) }
         nameStays(date, timeline)
       }
   }
@@ -140,7 +160,7 @@ class MainViewModel(
       val range = Months.range(month, zone)
       val (days, noted) =
         withContext(Dispatchers.IO) {
-          val steps = app.steps.read(range.first, range.last + 1)
+          val steps = app.steps.read(range.first, range.last + 1, Duration.ofHours(1))
           val photos = app.photos.read(range.first, range.last + 1, withLocation = false)
           Months.summarize(month, zone, steps, photos) to app.repository.dayNoteDates(month.atDay(1), month.atEndOfMonth())
         }
@@ -211,9 +231,12 @@ class MainViewModel(
       background = has(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
       notifications = has(Manifest.permission.POST_NOTIFICATIONS),
       activity = has(Manifest.permission.ACTIVITY_RECOGNITION),
-      photos = app.photos.granted(),
+      photos = app.photos.fullAccess(),
+      photosPartial = app.photos.granted() && !app.photos.fullAccess(),
       stepsAvailable = app.steps.available(),
       steps = app.steps.granted(),
     )
   }
 }
+
+private const val TAG = "MainViewModel"

@@ -60,6 +60,23 @@ class StayDetectorTest {
   }
 
   @Test
+  fun `止まって 10 分おきになっても、1 点だけ外れたなら滞在は切れない`() {
+    val points =
+      still(at(9), at(9, 50), everyMs = 10 * MINUTE) +
+        point(at(10), northM = 300.0, accuracyM = 150f) +
+        still(at(10, 10), at(11), everyMs = 10 * MINUTE)
+    val stay = StayDetector.segments(points).single() as Stay
+    assertEquals(at(9), stay.startMs)
+    assertEquals(at(11), stay.endMs)
+  }
+
+  @Test
+  fun `1 点だけ外れても、戻るまでが長すぎれば滞在は切れる`() {
+    val points = still(at(9), at(9, 30)) + point(at(9, 40), northM = 300.0) + still(at(10, 20), at(10, 40))
+    assertEquals(listOf(Stay::class, Move::class, Stay::class), StayDetector.segments(points).map { it::class })
+  }
+
+  @Test
   fun `外れたまま戻らなければ滞在は切れる`() {
     val points = still(at(9), at(9, 15)) + still(at(9, 16), at(9, 20), northM = 400.0)
     val segments = StayDetector.segments(points)

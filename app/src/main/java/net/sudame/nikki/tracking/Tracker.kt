@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.ActivityRecognition
 import com.google.android.gms.location.ActivityTransition
@@ -38,11 +39,26 @@ object Tracker {
 
   fun canTrackInBackground(context: Context): Boolean = canTrack(context) && granted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
 
+  /**
+   * 記録を始める。裏から呼ばれて foreground service を始められないとき（画面を離れた直後など）は、
+   * 次に画面を開いたときに始め直すので、何もしない。
+   */
   fun start(context: Context) {
     if (!canTrack(context)) return
-    ContextCompat.startForegroundService(context, Intent(context, LocationService::class.java))
+    try {
+      ContextCompat.startForegroundService(context, Intent(context, LocationService::class.java))
+    } catch (e: IllegalStateException) {
+      // ForegroundServiceStartNotAllowedException は IllegalStateException の子
+      Log.w(TAG, "記録を始められなかった", e)
+      return
+    } catch (e: SecurityException) {
+      Log.w(TAG, "記録を始められなかった", e)
+      return
+    }
     watchActivity(context)
   }
+
+  private const val TAG = "Tracker"
 
   fun ensureChannel(context: Context) {
     val channel = NotificationChannel(CHANNEL_ID, "記録中の表示", NotificationManager.IMPORTANCE_MIN)

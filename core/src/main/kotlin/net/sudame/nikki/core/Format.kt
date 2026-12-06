@@ -39,12 +39,14 @@ object Format {
   fun steps(count: Long): String = String.format(Locale.US, "%,d歩", count)
 
   /** 「350m」「1.5km」「12km」。 */
-  fun distance(meters: Double): String =
-    when {
-      meters < 1000 -> "${(meters / 10).roundToLong() * 10}m"
-      meters < 10_000 -> String.format(Locale.US, "%.1fkm", meters / 1000)
-      else -> "${(meters / 1000).roundToLong()}km"
-    }
+  fun distance(meters: Double): String {
+    // 丸めたあとの値で書き方を選ぶ。995m を「1000m」と書かないためである
+    val tens = (meters / 10).roundToLong() * 10
+    if (tens < 1000) return "${tens}m"
+    val tenths = (meters / 100).roundToLong()
+    if (tenths < 100) return String.format(Locale.US, "%.1fkm", tenths / 10.0)
+    return "${(meters / 1000).roundToLong()}km"
+  }
 
   /** 「12月6日（日）」。 */
   fun date(date: LocalDate): String = "${date.monthValue}月${date.dayOfMonth}日（${date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.JAPAN)}）"

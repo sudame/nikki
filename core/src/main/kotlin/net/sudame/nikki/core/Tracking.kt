@@ -2,34 +2,54 @@ package net.sudame.nikki.core
 
 /**
  * 位置を取る間隔。動いている間は細かく、止まっている間は粗く取って電池を抑える。
- * 止まっている間も点を取り続けるのは、滞在がいつまで続いたかを残すためである。
+ * どちらも動かなくても点を取り続ける。止まっている間は滞在がいつまで続いたかを残し、
+ * 動いている間は止まったことに気づいて休むためである。
  */
 enum class TrackingMode(
   val intervalMs: Long,
-  val minDistanceM: Float,
   val highAccuracy: Boolean,
 ) {
-  MOVING(intervalMs = 60_000L, minDistanceM = 15f, highAccuracy = true),
-  RESTING(intervalMs = 10 * 60_000L, minDistanceM = 0f, highAccuracy = false),
+  MOVING(intervalMs = 60_000L, highAccuracy = true),
+  RESTING(intervalMs = 10 * 60_000L, highAccuracy = false),
 }
 
 object Tracking {
-  /** 休んでいる間に、前の点からこれ以上離れたら動き出したとみなす。 */
+  /** 休んでいる間に、前の点からこれ以上（精度の分を引いても）離れたら動き出したとみなす。 */
   private const val WAKE_DISTANCE_M = 100.0
+
+  /** 動いている間に、この時間の点がどれもこの半径に収まっていたら止まったとみなす。 */
+  private const val REST_RADIUS_M = 50.0
+  const val REST_AFTER_MS = 5 * 60_000L
 
   /** Activity Recognition が止まったと知らせたら休み、動き出したと知らせたら細かく取る。 */
   fun modeFor(activity: ActivityKind?): TrackingMode = if (activity == ActivityKind.STILL) TrackingMode.RESTING else TrackingMode.MOVING
 
   /**
-   * 新しい点が届いたときの間隔。
-   * 休んでいる間に大きく動いていたら、Activity Recognition の知らせを待たずに細かく取る。
+   * 新しい点が届いたときの間隔。[recent] は直前の点を時刻順に並べたもので、[REST_AFTER_MS] より前の点も 1 つは含める。
+   * Activity Recognition の知らせが来なくても、点の動きから休んだり動き出したりする。
    */
   fun next(
     current: TrackingMode,
+    recent: List<LocationPoint>,
+    latest: LocationPoint,
+  ): TrackingMode =
+    when (current) {
+      TrackingMode.RESTING -> if (woke(recent.lastOrNull(), latest)) TrackingMode.MOVING else current
+      TrackingMode.MOVING -> if (rested(recent, latest)) TrackingMode.RESTING else current
+    }
+
+  private fun woke(
     previous: LocationPoint?,
     latest: LocationPoint,
-  ): TrackingMode {
-    if (current == TrackingMode.MOVING || previous == null) return current
-    return if (Geo.distanceM(previous, latest) >= WAKE_DISTANCE_M) TrackingMode.MOVING else current
+  ): Boolean = previous != null && Geo.distanceM(previous, latest) - latest.accuracyM >= WAKE_DISTANCE_M
+
+  private fun rested(
+    recent: List<LocationPoint>,
+    latest: LocationPoint,
+  ): Boolean {
+    val since = latest.timeMs - REST_AFTER_MS
+    val anchor = recent.lastOrNull { it.timeMs <= since } ?: return false
+    val window = recent.filter { it.timeMs > since } + anchor
+    return window.all { Geo.distanceM(it, latest) <= REST_RADIUS_M }
   }
 }

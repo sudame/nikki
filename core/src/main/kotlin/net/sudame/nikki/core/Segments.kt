@@ -34,6 +34,11 @@ data class StayRules(
   val maxAccuracyM: Float = 200f,
   /** 半径から外れても、この時間のうちに戻ってくれば外れた点を無視して滞在を続ける。 */
   val outlierToleranceMs: Long = 5 * 60_000L,
+  /**
+   * 外れた点が 1 つだけで、すぐ次の点が戻っていれば、この時間までは外れた点を無視する。
+   * 止まっている間は 10 分おきにしか点を取らないので、[outlierToleranceMs] だけでは足りない。
+   */
+  val loneOutlierToleranceMs: Long = 30 * 60_000L,
 )
 
 object StayDetector {
@@ -85,7 +90,10 @@ object StayDetector {
       val centerLon = lonSum / cluster.size
       val inside = { p: LocationPoint -> Geo.distanceM(centerLat, centerLon, p.latitude, p.longitude) <= rules.radiusM }
       if (!inside(points[k])) {
-        val back = returnIndex(points, k, cluster.last().timeMs + rules.outlierToleranceMs, inside) ?: break
+        val lastIn = cluster.last().timeMs
+        val next = points.getOrNull(k + 1)
+        val loneReturn = next != null && inside(next) && next.timeMs - lastIn <= rules.loneOutlierToleranceMs
+        val back = returnIndex(points, k, lastIn + rules.outlierToleranceMs, inside) ?: if (loneReturn) k + 1 else break
         k = back
       }
       cluster += points[k]

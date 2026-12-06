@@ -27,15 +27,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.sudame.nikki.core.KnownPlace
 
-/** 名前を付けた場所の一覧。押すと名前を変えたり消したりできる。 */
+/** 設定の画面。上に記録の許可（[header]）、下に名前を付けた場所の一覧を出す。場所は押すと名前を変えたり消したりできる。 */
 @Composable
 fun PlacesScreen(
   places: List<KnownPlace>,
   onRename: (KnownPlace, String) -> Unit,
   onDelete: (KnownPlace) -> Unit,
+  header: @Composable () -> Unit,
 ) {
   var editing by remember { mutableStateOf<KnownPlace?>(null) }
   LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    item { header() }
+    item {
+      Text("名前を付けた場所", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Palette.ink, modifier = Modifier.padding(top = 8.dp))
+    }
     item {
       Text(
         "タイムラインの滞在を押すと、その場所に名前を付けられます。名前は、中心から 150m 以内の滞在に使います。",

@@ -45,8 +45,8 @@ fun EntrySheet(
 ) {
   val note = entry.notes.firstOrNull()
   val stay = entry as? StayEntry
-  var placeName by rememberSaveable { mutableStateOf(stay?.place?.name ?: geocoded.orEmpty()) }
-  var text by rememberSaveable { mutableStateOf(note?.text.orEmpty()) }
+  var placeName by rememberSaveable(entry.startMs) { mutableStateOf(stay?.place?.name ?: geocoded.orEmpty()) }
+  var text by rememberSaveable(entry.startMs) { mutableStateOf(note?.text.orEmpty()) }
 
   ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Palette.paper) {
     Column(
@@ -108,7 +108,8 @@ fun DayNoteSheet(
   onDismiss: () -> Unit,
   onSave: (String) -> Unit,
 ) {
-  var text by rememberSaveable { mutableStateOf(current) }
+  // 日付が変われば欄を作り直す。前の日の一言を別の日に保存しないため
+  var text by rememberSaveable(date) { mutableStateOf(current) }
   ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Palette.paper) {
     Column(
       Modifier

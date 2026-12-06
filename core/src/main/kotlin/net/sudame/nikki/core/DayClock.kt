@@ -12,9 +12,11 @@ object DayClock {
     timeMs: Long,
     zone: ZoneId,
   ): LocalDate =
+    // 夏時間の日でも壁時計の 4 時で区切るよう、時刻帯を外してから 4 時間戻す
     Instant
       .ofEpochMilli(timeMs)
       .atZone(zone)
+      .toLocalDateTime()
       .minusHours(BOUNDARY_HOUR.toLong())
       .toLocalDate()
 

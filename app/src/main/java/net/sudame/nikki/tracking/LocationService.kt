@@ -29,7 +29,9 @@ import net.sudame.nikki.nikki
 class LocationService : LifecycleService() {
   private lateinit var client: FusedLocationProviderClient
   private var mode: TrackingMode? = null
-  private var previous: LocationPoint? = null
+
+  /** 止まったかどうかを見るための直近の点。[Tracking.REST_AFTER_MS] より前の点も 1 つ残す。 */
+  private val recent = ArrayDeque<LocationPoint>()
 
   private val callback =
     object : LocationCallback() {
@@ -43,7 +45,7 @@ class LocationService : LifecycleService() {
     startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
     client = LocationServices.getFusedLocationProviderClient(this)
     lifecycleScope.launch {
-      previous = withContext(Dispatchers.IO) { nikki.repository.lastPoint() }
+      withContext(Dispatchers.IO) { nikki.repository.lastPoint() }?.let(recent::addLast)
       Tracker.activity.collect { apply(Tracking.modeFor(it)) }
     }
   }
@@ -65,8 +67,10 @@ class LocationService : LifecycleService() {
   private fun record(location: Location) {
     val point = LocationPoint(location.time, location.latitude, location.longitude, location.accuracy)
     lifecycleScope.launch(Dispatchers.IO) { nikki.repository.addPoint(point) }
-    mode?.let { current -> apply(Tracking.next(current, previous, point)) }
-    previous = point
+    mode?.let { current -> apply(Tracking.next(current, recent.toList(), point)) }
+    recent.addLast(point)
+    // REST_AFTER_MS より前の点は、いちばん新しい 1 つだけ残す
+    while (recent.size >= 2 && recent[1].timeMs <= point.timeMs - Tracking.REST_AFTER_MS) recent.removeFirst()
   }
 
   @SuppressLint("MissingPermission")
@@ -83,7 +87,6 @@ class LocationService : LifecycleService() {
       LocationRequest
         .Builder(priority, next.intervalMs)
         .setMinUpdateIntervalMillis(next.intervalMs / 2)
-        .setMinUpdateDistanceMeters(next.minDistanceM)
         .build()
     client.requestLocationUpdates(request, callback, Looper.getMainLooper())
   }

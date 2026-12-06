@@ -1,7 +1,10 @@
 package net.sudame.nikki
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -39,6 +42,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.edit
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -53,36 +57,46 @@ import net.sudame.nikki.ui.NikkiTheme
 import net.sudame.nikki.ui.Palette
 import net.sudame.nikki.ui.PlacesScreen
 import net.sudame.nikki.ui.SetupActions
+import net.sudame.nikki.ui.SetupCard
 import net.sudame.nikki.ui.TodayActions
 import net.sudame.nikki.ui.TodayScreen
 
-private val TABS = listOf("きょう", "カレンダー", "場所")
+private val TABS = listOf("きょう", "カレンダー", "設定")
 
 class MainActivity : ComponentActivity() {
   private val viewModel: MainViewModel by viewModels()
 
-  private val requestOne = registerForActivityResult(ActivityResultContracts.RequestPermission()) { viewModel.refresh() }
-  private val requestMany = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { viewModel.refresh() }
+  private val request = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { viewModel.refresh() }
   private val requestHealth = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { viewModel.refresh() }
+  private val asked by lazy { getSharedPreferences("permissions", MODE_PRIVATE) }
 
   private val setupActions by lazy {
     SetupActions(
-      location = { requestMany.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
+      location = { ask(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION) },
       // 「常に許可」は、位置の許可を得たあとに別に求める。システムの設定画面が開く
-      background = { requestOne.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) },
-      notifications = { requestOne.launch(Manifest.permission.POST_NOTIFICATIONS) },
-      activity = { requestOne.launch(Manifest.permission.ACTIVITY_RECOGNITION) },
-      photos = {
-        requestMany.launch(
-          arrayOf(
-            Manifest.permission.READ_MEDIA_IMAGES,
-            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
-            Manifest.permission.ACCESS_MEDIA_LOCATION,
-          ),
-        )
-      },
+      background = { ask(Manifest.permission.ACCESS_BACKGROUND_LOCATION) },
+      notifications = { ask(Manifest.permission.POST_NOTIFICATIONS) },
+      activity = { ask(Manifest.permission.ACTIVITY_RECOGNITION) },
+      // 一部だけ許可しているときは、もう一度求めるとシステムが写真を選び直す画面を出す
+      photos = { ask(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.ACCESS_MEDIA_LOCATION) },
       steps = { requestHealth.launch(nikki.steps.permissions) },
     )
+  }
+
+  /**
+   * 許可を求める。2 回断られた許可はシステムがダイアログを出さなくなるので、アプリの設定画面を開く。
+   * 一度求めたかどうかは、初めて求めるときと見分けるために覚えておく。
+   */
+  private fun ask(vararg permissions: String) {
+    val first = permissions.first()
+    val partialPhotos = first == Manifest.permission.READ_MEDIA_IMAGES && nikki.photos.granted()
+    val blocked = asked.getBoolean(first, false) && !shouldShowRequestPermissionRationale(first) && !partialPhotos
+    if (blocked && first != Manifest.permission.ACCESS_BACKGROUND_LOCATION) {
+      startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+      return
+    }
+    asked.edit { putBoolean(first, true) }
+    request.launch(arrayOf(*permissions))
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -132,7 +146,7 @@ private fun App(
         }
 
         else -> {
-          PlacesScreen(state.places, viewModel::renamePlace, viewModel::deletePlace)
+          PlacesScreen(state.places, viewModel::renamePlace, viewModel::deletePlace) { SetupCard(state.setup, setupActions) }
         }
       }
     }

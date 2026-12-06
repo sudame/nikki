@@ -68,6 +68,22 @@ class TimelineTest {
   }
 
   @Test
+  fun `境目ちょうどの写真と一言は、その時刻に始まる区間に入れる`() {
+    val timeline = Timeline.build(DAY, TOKYO, input())
+    val (homeEntry, move, office) = timeline.entries
+    val photos = listOf(Photo(1, move.startMs), Photo(2, office.startMs))
+    val notes = listOf(Note(1, move.startMs, "出発"), Note(2, office.startMs, "到着"))
+    val placed = Timeline.build(DAY, TOKYO, input(photos = photos, notes = notes)).entries
+
+    assertTrue(placed[0].photos.isEmpty() && placed[0].notes.isEmpty())
+    assertEquals(listOf(1L), placed[1].photos.map { it.id })
+    assertEquals(listOf("出発"), placed[1].notes.map { it.text })
+    assertEquals(listOf(2L), placed[2].photos.map { it.id })
+    assertEquals(listOf("到着"), placed[2].notes.map { it.text })
+    assertEquals(homeEntry.endMs, move.startMs)
+  }
+
+  @Test
   fun `区間のすき間の写真は時刻のいちばん近い区間に入れる`() {
     val photos = listOf(Photo(1, at(12, 20)), Photo(2, at(6)))
     val timeline = Timeline.build(DAY, TOKYO, input(photos = photos))

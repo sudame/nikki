@@ -35,6 +35,12 @@ class FormatTest {
   }
 
   @Test
+  fun `丸めて桁が上がったら次の書き方にする`() {
+    assertEquals("1.0km", Format.distance(995.0))
+    assertEquals("10km", Format.distance(9960.0))
+  }
+
+  @Test
   fun `日付は曜日つきで書く`() {
     assertEquals("12月6日（日）", Format.date(DAY))
   }
