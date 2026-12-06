@@ -16,7 +16,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.sudame.nikki.core.CalendarEvents
 import net.sudame.nikki.core.DayClock
+import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayInput
 import net.sudame.nikki.core.DaySummary
 import net.sudame.nikki.core.DayTimeline
@@ -57,6 +59,7 @@ data class Setup(
   val photosPartial: Boolean = false,
   val stepsAvailable: Boolean = false,
   val steps: Boolean = false,
+  val calendar: Boolean = false,
 ) {
   /** 記録そのものに要る許可。欠けていたら「きょう」の画面で知らせる。ほかの許可は設定の画面で扱う。 */
   val essential: Boolean get() = location && background && notifications
@@ -76,6 +79,8 @@ data class DayState(
   val stayWeather: Map<Long, HourWeather> = emptyMap(),
   /** いちばん長くいた滞在の地点での、日の出と日の入り。 */
   val sun: SunTimes? = null,
+  /** 端末のカレンダーの予定。保存せず、開くたびに読む。 */
+  val events: DayEvents = DayEvents(),
 )
 
 data class MonthState(
@@ -162,13 +167,17 @@ class MainViewModel(
             throw e
           } catch (e: Exception) {
             Log.w(TAG, "タイムラインを組み立てられなかった", e)
+            // 前に読んだ予定を残すと、カレンダーで消した予定が出続ける
+            _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = DayEvents())) }
             return@launch
           }
         val stays = timeline.entries.filterIsInstance<StayEntry>().map { it.segment }
         val sun = Weathers.mainStay(stays)?.let { SunTimes.of(date, it.latitude, it.longitude, zone) }
         _state.update { it.copy(day = it.day.copy(timeline = timeline, sun = sun)) }
-        // 天気の問い合わせを、名前を引くのと並べて走らせる。どちらかが遅くても、もう一方を待たせない
+        // 天気の問い合わせを、予定を読んだり名前を引いたりするのと並べて走らせる。どれかが遅くても、ほかを待たせない
         launch { loadWeather(date, stays) }
+        val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
+        _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = events)) }
         nameStays(date, timeline)
       }
   }
@@ -189,6 +198,21 @@ class MainViewModel(
         railways = app.railways,
       )
     return Timeline.build(date, zone, input)
+  }
+
+  /** カレンダーの予定を読み、滞在に添える。読めなくても、タイムラインはそのまま出す。 */
+  private fun readEvents(
+    date: LocalDate,
+    timeline: DayTimeline,
+  ): DayEvents {
+    // 終日の予定は UTC の 0 時で持つので、時刻帯の分だけ範囲の外に落ちないよう、前後に 1 日ずつ広げて読む
+    val margin = 24 * 3_600_000L
+    return try {
+      CalendarEvents.arrange(date, zone, app.calendar.read(timeline.startMs - margin, timeline.endMs + margin), timeline.entries)
+    } catch (e: Exception) {
+      Log.w(TAG, "カレンダーの予定を読めなかった", e)
+      DayEvents()
+    }
   }
 
   private suspend fun nameStays(
@@ -411,6 +435,7 @@ class MainViewModel(
       photosPartial = app.photos.granted() && !app.photos.fullAccess(),
       stepsAvailable = app.steps.available(),
       steps = app.steps.grantedAll(),
+      calendar = app.calendar.granted(),
     )
   }
 }
