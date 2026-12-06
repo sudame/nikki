@@ -112,6 +112,13 @@ object RailGuess {
    */
   private const val HOP_MIN_SPEED = 20_000.0 / 3600
 
+  /**
+   * 乗り物としか分からない短い移動を電車とみなす速さの上限（秒速 27.8m、時速 100km）。
+   * 在来線の最高速度はほとんどが時速 130km 以下で、数駅の間では加速と減速が入るので、駅から駅の平均は時速 100km に届かない。
+   * これを超えるのは、点が飛んだか、時刻のずれた点である。新幹線の短い乗車は認めない。
+   */
+  private const val HOP_MAX_SPEED = 100_000.0 / 3600
+
   /** 乗り物としか分からない短い移動では、線路の道のりが駅と駅の直線のこの倍を超えたら、線路に沿って進んだとみなさない。 */
   private const val HOP_DETOUR_RATIO = 1.5
 
@@ -321,12 +328,13 @@ object RailGuess {
    * - 乗り換えなしで、線路の道のりが駅と駅の直線から大きく外れない
    * - 乗る前に最後に取れた点が、出発の駅の前（[HOP_STATION_M] 以内）にあり、その路線ではその駅がいちばん近い
    * - そのあとに最初に取れた到着の駅の前の点も同じで、その路線ではその駅がいちばん近い
-   * - その 2 点の間（乗り物の区切りの外も含む）の点が、どれも線路の近くか、乗った駅から降りた駅までの駅（途中の駅を含む）の近くにある。
-   *   知らせは遅れて届くので、走り出した直後の点は前の徒歩の区切りに入る。線路から離れた道を走った車を外すため、区切りの外の点も見る。
-   *   精度が粗くて線路の上か分からない点は、それらの駅の近くになければ認めない
-   * - その 2 点の間の時間で線路の道のりを進む速さが、路線バスでは出ない速さ（[HOP_MIN_SPEED]）以上
-   * 並んで走る路線のように同じ条件を満たす路線がほかにもあれば、点数の差がつかず、絞れないとみなされる。
-   * 途中の点が線路に合う候補がほかにあれば、比べる点のないこの候補は使わない（[decide]）。
+   * - その 2 点の間（乗り物の区切りの外も含む）の点が、どれも乗った駅か降りた駅の近くにあるか、精度のよい点なら線路の近くに、
+   *   精度の粗い点なら線路の上の途中の駅の近くにある。
+   *   知らせは遅れて届くので、走り出した直後の点は前の徒歩の区切りに入る。線路から離れた道を走った車を外すため、区切りの外の点も見る
+   * - その 2 点の間の時間で線路の道のりを進む速さが、路線バスでは出ない速さ（[HOP_MIN_SPEED]）以上で、在来線で出る速さ（[HOP_MAX_SPEED]）以下
+   * これを満たしても、路線名を出すのは、出発と到着の駅の候補をつなぐ乗り継ぎ（乗り換えのあるものを含む）が 1 通りしかなく、
+   * 途中の点が線路に合う候補もないときだけである（[decide]）。並ぶ路線の線路が少し長いだけで、速さの下限を片方だけが上回ることがあるので、
+   * 速さで候補を絞ってから比べることはしない。
    */
   private class Hop(
     private val network: RailNetwork,
@@ -345,14 +353,18 @@ object RailGuess {
       val left = points.lastOrNull { it.timeMs in rideStart - LOOKBACK_MS..rideEnd && fronts(it, origin) } ?: return false
       val arrived = points.firstOrNull { it.timeMs > left.timeMs && it.timeMs <= rideEnd + LOOKBACK_MS && fronts(it, destination) } ?: return false
       val between = all.filter { it.timeMs > left.timeMs && it.timeMs < arrived.timeMs }
-      // 地下では精度の粗い点が途中の駅のそばで取れることがあるので、出発と到着の駅だけでなく、線路の上の途中の駅も数える
-      val stations = network.stationsOf(origin.line).filter { distanceToTrack(it.latitude, it.longitude, track) <= VEHICLE_MAX_FIT_M }
+      val near = { p: LocationPoint, stations: List<RailStation> ->
+        stations.any { Geo.distanceM(p.latitude, p.longitude, it.latitude, it.longitude) <= NEAR_STATION_M }
+      }
+      // 地下では精度の粗い点が途中の駅のそばで取れることがあるので、粗い点に限って線路の上の途中の駅のそばも認める
+      val stops = network.stationsOf(origin.line).filter { distanceToTrack(it.latitude, it.longitude, track) <= VEHICLE_MAX_FIT_M }
       val onRoute = { p: LocationPoint ->
-        stations.any { Geo.distanceM(p.latitude, p.longitude, it.latitude, it.longitude) <= NEAR_STATION_M } ||
-          (p.accuracyM <= FIT_ACCURACY_M && distanceToTrack(p.latitude, p.longitude, track) <= VEHICLE_MAX_FIT_M)
+        near(p, listOf(origin, destination)) ||
+          if (p.accuracyM <= FIT_ACCURACY_M) distanceToTrack(p, track) <= VEHICLE_MAX_FIT_M else near(p, stops)
       }
       if (!between.all(onRoute)) return false
-      return track.lengthM / ((arrived.timeMs - left.timeMs) / 1000.0) >= HOP_MIN_SPEED
+      val speed = track.lengthM / ((arrived.timeMs - left.timeMs) / 1000.0)
+      return speed in HOP_MIN_SPEED..HOP_MAX_SPEED
     }
 
     /** [p] が [station] の前にあり、[station] の路線の駅のうち [station] がいちばん近いか。 */
@@ -378,7 +390,9 @@ object RailGuess {
     val destination: RailStation,
     /** 線路と比べる点がないが、駅の前から駅の前への短い移動として認めた（[Hop]）。 */
     val hop: Boolean = false,
-  )
+  ) {
+    fun withoutHop(): Scored = Scored(route, score, fit, jrThrough, origin, destination)
+  }
 
   private class Scorer(
     private val network: RailNetwork,
@@ -443,12 +457,16 @@ object RailGuess {
     allowNoFit: Boolean,
     sure: (Scored) -> Boolean,
   ): Decision {
-    // 同じ路線の並びは、乗り換えた駅が違っても同じ答えなので、いちばんよいものだけを残す
-    // 比べる点のない短い移動の候補（[Hop]）は点数の上では線路にぴったり合うのと同じになるので、点が線路に合う候補があればそちらで決める
+    // 比べる点のない短い移動の候補（[Hop]）は、点数の上では線路にぴったり合うのと同じになる。
+    // そのため、点が線路に合う候補があるか、ほかの乗り継ぎ（速さや点で外れるものも含む）があれば、Hop の印を使わない。
+    // 印を外すと、順位付けも駅の決め方も、短い移動を認めないときと同じになる
     val fitted = scored.any { it.fit != null && it.fit <= maxFit }
+    val onlyRoute = scored.map { it.route.lines }.distinct().size == 1
+    val candidates = if (!fitted && onlyRoute) scored else scored.map { it.withoutHop() }
+    // 同じ路線の並びは、乗り換えた駅が違っても同じ答えなので、いちばんよいものだけを残す
     val ranked =
-      scored
-        .filter { if (it.fit == null) allowNoFit || (it.hop && !fitted) else it.fit <= maxFit }
+      candidates
+        .filter { if (it.fit == null) allowNoFit || it.hop else it.fit <= maxFit }
         .groupBy { it.route.lines }
         .map { (_, same) -> withStations(same.sortedBy { it.score }, sure) }
         .sortedBy { it.score }

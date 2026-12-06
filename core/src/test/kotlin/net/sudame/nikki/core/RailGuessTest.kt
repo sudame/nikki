@@ -62,6 +62,16 @@ class RailGuessTest {
         station("甲B", p, -50000.0, 3000.0)
         station("乙A", q, -49940.0, 0.0)
         station("乙B", q, -49940.0, 3000.0)
+        // 短線と同じ形の路線と、その出発の駅のそばから北へ出て乗り換え、到着の駅のそばへ戻る 2 つの路線
+        val alt = line("別短線", straightLine(-45000.0 to 0.0, -45000.0 to 3000.0))
+        station("別A", alt, -45000.0, 0.0)
+        station("別C", alt, -45000.0, 3000.0)
+        val up = line("上り線", straightLine(-44900.0 to 0.0, -44000.0 to 0.0))
+        station("上A", up, -44900.0, 0.0)
+        station("上B", up, -44000.0, 0.0)
+        val across = line("横線", listOf(-44000.0 to 100.0, -44000.0 to 3000.0, -44900.0 to 3000.0))
+        station("横A", across, -44000.0, 100.0)
+        station("横B", across, -44900.0, 3000.0)
         // 南へ 195m 膨らむ路線と、その 100m 北をまっすぐ走り、駅が少し内側にある別の路線
         val bulge = line("膨線", listOf(60000.0 to 0.0, 59805.0 to 500.0, 60000.0 to 1000.0))
         station("膨A", bulge, 60000.0, 0.0)
@@ -237,6 +247,42 @@ class RailGuessTest {
     val coarse = point(at(9, 2), SHORT_NORTH_M + 50.0, 1500.0, accuracyM = 500f)
     val move = shortHop(0.0, 3000.0, seconds = 240).let { m -> m.copy(path = (m.path + coarse).sortedBy { it.timeMs }) }
     assertEquals(listOf(listOf("短A"), listOf("短C")), route(move, MoveMode.VEHICLE, at(9), at(9, 4))?.stations)
+  }
+
+  @Test
+  fun `乗り換えのある乗り継ぎでも行ける駅の間の短い移動は、点がなければ当てない`() {
+    // 別A から別C へは、上り線から横線へ乗り換えても行ける。点がないので、どちらに乗ったか分からない
+    assertNull(route(shortHop(0.0, 3000.0, seconds = 300, northM = -45000.0), MoveMode.VEHICLE, at(9, 1), at(9, 5)))
+  }
+
+  @Test
+  fun `在来線では出ない速さの短い移動には当てない`() {
+    // 3km を 90 秒（時速 120km）。点が飛んだとみなす
+    assertNull(route(shortHop(0.0, 3000.0, seconds = 90), MoveMode.VEHICLE, at(9), at(9, 1) + 30_000L))
+  }
+
+  @Test
+  fun `途中の点が線路に合えば、短い移動として認める候補があっても、乗った駅と降りた駅の決め方は変わらない`() {
+    // 短A を出て、短B の手前と短B の前で点が取れ、短C まで乗った。短A から短C の候補は手前の点が線路に合う。
+    // 短B から短C の候補は、どちらの点も短B から 300m 以内で比べる点がなく、短い移動の条件を満たす
+    val wait = still(at(8, 55), at(8, 59), SHORT_NORTH_M)
+    val ride = listOf(point(at(8, 59) + 40_000L, SHORT_NORTH_M, 1250.0), point(at(9), SHORT_NORTH_M, 1400.0))
+    val arrived = at(9, 4)
+    val out = (0..3).map { point(arrived + it * MINUTE, SHORT_NORTH_M - it * 80.0, 3000.0) }
+    val path = wait + ride + out
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    // 区切りは 7 分で、途中の時間に点がないので、地下にいたらしいとみなされる
+    val route = route(move, MoveMode.VEHICLE, at(8, 59), at(9, 6))
+    assertEquals(listOf("短線"), route?.lines)
+    assertEquals(listOf(listOf("短A"), listOf("短C")), route?.stations)
+  }
+
+  @Test
+  fun `途中の駅のそばでも、精度のよい点が線路から離れていれば、短い移動には当てない`() {
+    // 短B の 250m 南の道で、精度 10m の点が取れた。乗り物の知らせは遅れて届き、その点は前の区切りに入った
+    val road = point(at(9, 2), SHORT_NORTH_M - 250.0, 1500.0)
+    val move = shortHop(0.0, 3000.0, seconds = 240).let { m -> m.copy(path = (m.path + road).sortedBy { it.timeMs }) }
+    assertNull(route(move, MoveMode.VEHICLE, at(9, 2) + 30_000L, at(9, 4)))
   }
 
   /** 北へ [northM] の路線の東の端 0m で待ち、9:00 に出て、途中の 2 点を取り、9:01:30 に東 1000m の駅に着いて東へ歩いた移動。 */

@@ -157,6 +157,21 @@ class RailDataTest {
   }
 
   @Test
+  fun `並んで走る地下鉄の駅の間の短い乗車には、乗り物としか分からなければ付けない`() {
+    // 市ヶ谷と飯田橋は、南北線と有楽町線のどちらでも行ける
+    val move = shortHop(station("市ヶ谷", "南北線"), station("飯田橋", "南北線"), seconds = 200)
+    assertNull(RailGuess.guess(move, at(9, 1), at(9, 3) + 20_000L, MoveMode.VEHICLE, network))
+  }
+
+  @Test
+  fun `隣の駅のそばに別の路線の駅があれば、短い乗車には乗り物としか分からなければ付けない`() {
+    // 代々木八幡のそばには千代田線の代々木公園があり、代々木上原からはどちらへも行ける。
+    // 169 秒だと、線路の短い小田原線は時速 20km を割り、少し長い千代田線だけが上回る
+    val move = shortHop(station("代々木上原", "小田原線"), station("代々木八幡", "小田原線"), seconds = 169)
+    assertNull(RailGuess.guess(move, at(9, 1), at(9) + 169_000L, MoveMode.VEHICLE, network))
+  }
+
+  @Test
   fun `山手線のように JR の線名の境目をまたぐ乗車には付けない`() {
     // 新橋から秋葉原は、N02 では東海道線と東北線に分かれていて、山手線の駅がない
     val from = station("新橋", "東海道線")
