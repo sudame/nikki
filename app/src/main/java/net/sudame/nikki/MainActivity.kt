@@ -115,6 +115,7 @@ class MainActivity : ComponentActivity() {
       photos = { ask(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.ACCESS_MEDIA_LOCATION) },
       steps = ::askSteps,
       sleep = ::askSleep,
+      calendar = { ask(Manifest.permission.READ_CALENDAR) },
     )
   }
 

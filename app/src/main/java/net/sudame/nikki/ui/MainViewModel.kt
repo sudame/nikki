@@ -16,7 +16,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.sudame.nikki.core.CalendarEvents
 import net.sudame.nikki.core.DayClock
+import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayInput
 import net.sudame.nikki.core.DaySummary
 import net.sudame.nikki.core.DayTimeline
@@ -57,6 +59,7 @@ data class Setup(
   val stepsAvailable: Boolean = false,
   val steps: Boolean = false,
   val sleep: Boolean = false,
+  val calendar: Boolean = false,
 ) {
   /** 記録そのものに要る許可。欠けていたら「きょう」の画面で知らせる。ほかの許可は設定の画面で扱う。 */
   val essential: Boolean get() = location && background && notifications
@@ -72,6 +75,8 @@ data class DayState(
   val dayNoteLoaded: Boolean = false,
   /** その日の就寝と起床の点。時刻の位置のタイムラインの区間に出す。 */
   val sleep: List<SleepMark> = emptyList(),
+  /** 端末のカレンダーの予定。保存せず、開くたびに読む。 */
+  val events: DayEvents = DayEvents(),
 )
 
 data class MonthState(
@@ -159,11 +164,15 @@ class MainViewModel(
             throw e
           } catch (e: Exception) {
             Log.w(TAG, "タイムラインを組み立てられなかった", e)
+            // 前に読んだ予定を残すと、カレンダーで消した予定が出続ける
+            _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = DayEvents())) }
             return@launch
           }
         _state.update { it.copy(day = it.day.copy(timeline = timeline)) }
         val sleep = withContext(Dispatchers.IO) { readSleep(date) }
-        _state.update { it.copy(day = it.day.copy(sleep = sleep)) }
+        _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(sleep = sleep)) }
+        val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
+        _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = events)) }
         nameStays(date, timeline)
       }
   }
@@ -193,6 +202,21 @@ class MainViewModel(
     val health = app.sleep.read(start - Sleep.MARGIN_MS, end + Sleep.MARGIN_MS)
     val device = app.repository.sleepSegments(start - Sleep.MARGIN_MS, end + Sleep.MARGIN_MS)
     return Sleep.marks(health, device, start, end)
+  }
+
+  /** カレンダーの予定を読み、滞在に添える。読めなくても、タイムラインはそのまま出す。 */
+  private fun readEvents(
+    date: LocalDate,
+    timeline: DayTimeline,
+  ): DayEvents {
+    // 終日の予定は UTC の 0 時で持つので、時刻帯の分だけ範囲の外に落ちないよう、前後に 1 日ずつ広げて読む
+    val margin = 24 * 3_600_000L
+    return try {
+      CalendarEvents.arrange(date, zone, app.calendar.read(timeline.startMs - margin, timeline.endMs + margin), timeline.entries)
+    } catch (e: Exception) {
+      Log.w(TAG, "カレンダーの予定を読めなかった", e)
+      DayEvents()
+    }
   }
 
   private suspend fun nameStays(
@@ -392,6 +416,7 @@ class MainViewModel(
       stepsAvailable = app.steps.available(),
       steps = app.steps.grantedAll(),
       sleep = app.sleep.grantedAll(),
+      calendar = app.calendar.granted(),
     )
   }
 }

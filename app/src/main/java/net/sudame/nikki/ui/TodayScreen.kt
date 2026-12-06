@@ -49,11 +49,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.sudame.nikki.core.CalendarEvent
+import net.sudame.nikki.core.CalendarEvents
+import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.Entry
 import net.sudame.nikki.core.Format
@@ -101,7 +105,12 @@ fun TodayScreen(
     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
     verticalArrangement = Arrangement.spacedBy(ROW_GAP),
   ) {
-    item(key = "header") { DayHeader(day.date, isToday, timeline, actions.onPrev, actions.onNext) }
+    item(key = "header") {
+      Column {
+        DayHeader(day.date, isToday, timeline, actions.onPrev, actions.onNext)
+        HeaderEvents(day.events, day.date, state.zone)
+      }
+    }
     item(key = "bars") {
       HourlyBars(timeline?.hourlySteps.orEmpty()) { hour ->
         val t = timeline ?: return@HourlyBars
@@ -121,8 +130,21 @@ fun TodayScreen(
         val ongoing = isToday && entry == timeline.entries.last() && entry is StayEntry && now - entry.endMs < NOW_WINDOW_MS
         val marks = sleep.placed.getOrElse(index) { emptyList() }
         when (entry) {
-          is StayEntry -> StayRow(entry, day.names[entry.startMs], ongoing, marks, day.date, state.zone) { actions.onEntry(entry) }
-          is MoveEntry -> MoveRow(entry, marks, day.date, state.zone) { actions.onEntry(entry) }
+          is StayEntry -> {
+            StayRow(
+              entry,
+              day.names[entry.startMs],
+              day.events.byStay[entry.startMs].orEmpty(),
+              ongoing,
+              marks,
+              day.date,
+              state.zone,
+            ) { actions.onEntry(entry) }
+          }
+
+          is MoveEntry -> {
+            MoveRow(entry, marks, day.date, state.zone) { actions.onEntry(entry) }
+          }
         }
       }
       if (timeline.entries.isEmpty()) item(key = "empty") { EmptyDay(isToday) }
@@ -157,6 +179,38 @@ private fun DayHeader(
     }
     NavButton("›", enabled = !isToday, onNext)
   }
+}
+
+/** 終日の予定と、時刻の重なる滞在がない予定。見出しの下に小さく並べる。 */
+@Composable
+private fun HeaderEvents(
+  events: DayEvents,
+  date: LocalDate,
+  zone: ZoneId,
+) {
+  val shown = events.allDay + events.unmatched
+  if (shown.isEmpty()) return
+  Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    shown.forEach { EventLine(it, date, zone, TextAlign.Center) }
+  }
+}
+
+/** 予定 1 件を「10:00〜11:00 定例会議」のように小さく 1 行で出す。 */
+@Composable
+private fun EventLine(
+  event: CalendarEvent,
+  date: LocalDate,
+  zone: ZoneId,
+  align: TextAlign = TextAlign.Start,
+) {
+  Text(
+    "${CalendarEvents.span(event, date, zone)} ${event.title}",
+    fontSize = 12.sp,
+    color = Palette.sub,
+    textAlign = align,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+  )
 }
 
 @Composable
@@ -268,6 +322,7 @@ private fun Rail(
 private fun StayRow(
   entry: StayEntry,
   autoName: PlaceName?,
+  events: List<CalendarEvent>,
   ongoing: Boolean,
   sleep: List<SleepMark>,
   date: LocalDate,
@@ -289,6 +344,8 @@ private fun StayRow(
       val parts = listOfNotNull("〜$end", Format.duration(entry.endMs - entry.startMs), entry.steps.takeIf { it > 0 }?.let(Format::steps))
       Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(top = 2.dp))
       SleepLine(sleep, date, zone, Modifier.padding(top = 2.dp))
+      // その時刻にあったカレンダーの予定
+      events.forEach { EventLine(it, date, zone) }
       Extras(entry.photos, entry.notes)
     }
   }

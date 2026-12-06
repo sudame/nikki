@@ -7,8 +7,8 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 
 ## 構成
 
-- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、地名の選び方（`PlaceNames`）、就寝と起床の点（`Sleep`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、画面に出す書き方（`Format`）を置く。
-- **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・Geocoder の読み取り、Sleep API の受け取りを受け持ち、判断は `:core` に任せる。
+- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、地名の選び方（`PlaceNames`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、就寝と起床の点（`Sleep`）、カレンダーの予定と滞在の対応づけ（`CalendarEvents`）、画面に出す書き方（`Format`）を置く。
+- **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・カレンダー・Geocoder の読み取り、Sleep API の受け取りを受け持ち、判断は `:core` に任せる。
 
 ## よく使うコマンド
 
@@ -142,6 +142,15 @@ N02 の 2020 年以降のデータは CC BY 4.0（国土数値情報利用規約
 間違った路線名を出すより出さない方を選ぶ。次の乗り継ぎとの差が小さいとき、点が線路から離れているときは null を返す。
 N02 の JR は正式な線名（東京から品川は東海道線）で、会社の境目で切れないよう、変換では JR の会社を分けない。同じ名前の駅で JR の在来線どうしを乗り継ぐ候補が最もよければ、運転系統の境目とみなして null を返す。数値は `RailGuess` の頭にまとめてある。
 `RailDataTest` は同梱したデータで実際の駅を使って確かめる。データを作り直して落ちたら、路線名の寄せ方か推測の数値を見直す。
+
+### カレンダーの予定
+
+`CalendarSource` が `CalendarContract.Instances` から、表示中のカレンダーの予定を読む。読むだけで書き換えず、予定の中身は DB に保存しない（開くたびに読む）。外にも送らない。
+滞在への添え方は `:core` の `CalendarEvents.arrange` が決める。時刻の重なりがいちばん長い滞在に添え、重なる滞在がなければ日の見出しの下に出す。終日の予定も見出しの下に出す。
+終日の予定は、カレンダーの決まりで UTC の 0 時の時刻で入っているので、UTC のまま日付に直す。端末の時刻帯で日付に直すと、日本より西では前の日にずれる。
+読む範囲は、その日の前後 1 日ずつ広げる。終日の予定が時刻帯の分だけ範囲の外に落ちないためである。
+取り消された予定（`STATUS_CANCELED`）と、自分が辞退した予定（`SELF_ATTENDEE_STATUS` が `ATTENDEE_STATUS_DECLINED`）は出さない。
+Google カレンダーの祝日のカレンダー（所有者が `…#holiday@group.v.calendar.google.com`）は読まない。祝日はアプリの中で別に出すので、重ならないようにするためである。
 
 ### 保存
 
