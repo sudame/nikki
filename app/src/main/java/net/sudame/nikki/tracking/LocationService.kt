@@ -65,7 +65,9 @@ class LocationService : LifecycleService() {
     if (promoted) return START_STICKY
     if (!promote()) {
       StoppedNotice.show(this)
-      stopSelf()
+      // 失敗するまでの間に届いた起動（画面を開いたときなど）は止めない。
+      // startForegroundService で届いた起動を、startForeground を呼ばずに止めると落ちるためである
+      stopSelfResult(startId)
       return START_NOT_STICKY
     }
     promoted = true
@@ -79,8 +81,11 @@ class LocationService : LifecycleService() {
     return START_STICKY
   }
 
+  /**
+   * foreground に上げる。位置の許可がないときも、先に上げてから false を返す。
+   * startForegroundService で始めたサービスを、startForeground を呼ばずに止めると落ちるためである。
+   */
   private fun promote(): Boolean {
-    if (!Tracker.canTrack(this)) return false
     try {
       promoter(this, NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
     } catch (e: IllegalStateException) {
@@ -97,7 +102,7 @@ class LocationService : LifecycleService() {
       Log.w(TAG, "記録が foreground にならなかった")
       return false
     }
-    return true
+    return Tracker.canTrack(this)
   }
 
   override fun onDestroy() {
@@ -157,7 +162,7 @@ class LocationService : LifecycleService() {
     /** このプロセスで記録のサービスが foreground で動いているか。プロセスが落ちれば false に戻る。 */
     @Volatile
     var running = false
-      private set
+      @VisibleForTesting internal set
 
     /** foreground に上げる。テストでは、上げられない場面を作るために差し替える。 */
     @VisibleForTesting

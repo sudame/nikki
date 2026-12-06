@@ -5,8 +5,18 @@ import android.app.Application
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ComponentName
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.test.core.app.ApplicationProvider
+import com.google.android.gms.common.internal.safeparcel.SafeParcelableSerializer
+import com.google.android.gms.location.ActivityTransition
+import com.google.android.gms.location.ActivityTransitionEvent
+import com.google.android.gms.location.ActivityTransitionResult
+import com.google.android.gms.location.DetectedActivity
 import net.sudame.nikki.core.StartTrigger
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -30,6 +40,7 @@ class LocationServiceTest {
   @After
   fun restore() {
     LocationService.promoter = ServiceCompat::startForeground
+    LocationService.running = false
   }
 
   private fun grantLocation() = shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -46,7 +57,6 @@ class LocationServiceTest {
 
     assertEquals(Service.START_NOT_STICKY, result)
     assertTrue(shadowOf(controller.get()).isStoppedBySelf)
-    assertFalse(LocationService.running)
     assertTrue(stoppedNoticeShown())
   }
 
@@ -75,15 +85,20 @@ class LocationServiceTest {
   }
 
   @Test
-  fun `位置の許可がなければ foreground に上げずに止める`() {
+  fun `位置の許可がなければ、いったん上げてから止める`() {
+    // startForegroundService で届いた起動は、startForeground を呼ばずに止めると落ちる
     var called = false
-    LocationService.promoter = { _, _, _, _ -> called = true }
+    LocationService.promoter = { service, id, notification, type ->
+      called = true
+      ServiceCompat.startForeground(service, id, notification, type)
+    }
     val controller = Robolectric.buildService(LocationService::class.java).create()
     val result = controller.get().onStartCommand(null, 0, 1)
 
     assertEquals(Service.START_NOT_STICKY, result)
-    assertFalse(called)
+    assertTrue(called)
     assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+    assertFalse(LocationService.running)
   }
 
   @Test
@@ -142,5 +157,52 @@ class LocationServiceTest {
     StoppedNotice.show(app)
 
     assertFalse(stoppedNoticeShown())
+  }
+
+  /** startForegroundService が裏からの開始の制限で拒まれる Context。 */
+  private val refusing =
+    object : ContextWrapper(app) {
+      override fun startForegroundService(service: Intent): ComponentName = throw ForegroundServiceStartNotAllowedException("裏からは始められない")
+
+      override fun getApplicationContext(): Context = this
+    }
+
+  @Test
+  fun `裏の契機で始められなければ、止まっていると知らせる`() {
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    Tracker.start(refusing, StartTrigger.ACTIVITY)
+
+    assertTrue(stoppedNoticeShown())
+  }
+
+  @Test
+  fun `画面を開いて始められなかったときは知らせない`() {
+    grantLocation()
+    Tracker.start(refusing, StartTrigger.APP_OPENED)
+
+    assertFalse(stoppedNoticeShown())
+  }
+
+  @Test
+  fun `動きの知らせを受けたら、止まっていた記録を始め直す`() {
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    val event = ActivityTransitionEvent(DetectedActivity.WALKING, ActivityTransition.ACTIVITY_TRANSITION_ENTER, SystemClock.elapsedRealtimeNanos())
+    val intent = Intent(app, ActivityReceiver::class.java)
+    SafeParcelableSerializer.serializeToIntentExtra(ActivityTransitionResult(listOf(event)), intent, EXTRA_RESULT)
+    ActivityReceiver().onReceive(app, intent)
+
+    assertEquals(LocationService::class.java.name, shadowOf(app).nextStartedService?.component?.className)
+  }
+
+  @Test
+  fun `動きの知らせでなければ何もしない`() {
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    ActivityReceiver().onReceive(app, Intent(app, ActivityReceiver::class.java))
+
+    assertNull(shadowOf(app).nextStartedService)
+  }
+
+  private companion object {
+    const val EXTRA_RESULT = "com.google.android.location.internal.EXTRA_ACTIVITY_TRANSITION_RESULT"
   }
 }
