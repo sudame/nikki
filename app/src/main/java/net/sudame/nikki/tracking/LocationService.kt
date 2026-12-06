@@ -67,7 +67,7 @@ class LocationService : LifecycleService() {
   private fun record(location: Location) {
     val point = LocationPoint(location.time, location.latitude, location.longitude, location.accuracy)
     lifecycleScope.launch(Dispatchers.IO) { nikki.repository.addPoint(point) }
-    mode?.let { current -> apply(Tracking.next(current, recent.toList(), point)) }
+    mode?.let { current -> apply(Tracking.next(current, recent.toList(), point, Tracker.activity.value)) }
     recent.addLast(point)
     // REST_AFTER_MS より前の点は、いちばん新しい 1 つだけ残す
     while (recent.size >= 2 && recent[1].timeMs <= point.timeMs - Tracking.REST_AFTER_MS) recent.removeFirst()

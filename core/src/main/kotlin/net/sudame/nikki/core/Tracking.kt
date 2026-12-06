@@ -26,16 +26,26 @@ object Tracking {
 
   /**
    * 新しい点が届いたときの間隔。[recent] は直前の点を時刻順に並べたもので、[REST_AFTER_MS] より前の点も 1 つは含める。
-   * Activity Recognition の知らせが来なくても、点の動きから休んだり動き出したりする。
+   * [activity] は Activity Recognition が最後に知らせた動き（知らせがなければ null）。
+   *
+   * 点の動きから休むのは、知らせがないときか、止まっていると知らされているときだけにする。
+   * 動いていると知らされている間（渋滞で止まった車の中など）に休むと、動き出しても知らせが来ず、粗い記録のままになるためである。
    */
   fun next(
     current: TrackingMode,
     recent: List<LocationPoint>,
     latest: LocationPoint,
+    activity: ActivityKind?,
   ): TrackingMode =
     when (current) {
-      TrackingMode.RESTING -> if (woke(recent.lastOrNull(), latest)) TrackingMode.MOVING else current
-      TrackingMode.MOVING -> if (rested(recent, latest)) TrackingMode.RESTING else current
+      TrackingMode.RESTING -> {
+        if (woke(recent.lastOrNull(), latest)) TrackingMode.MOVING else current
+      }
+
+      TrackingMode.MOVING -> {
+        val mayRest = activity == null || activity == ActivityKind.STILL
+        if (mayRest && rested(recent, latest)) TrackingMode.RESTING else current
+      }
     }
 
   private fun woke(

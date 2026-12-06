@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
+import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -66,9 +67,31 @@ private val TABS = listOf("きょう", "カレンダー", "設定")
 class MainActivity : ComponentActivity() {
   private val viewModel: MainViewModel by viewModels()
 
-  private val request = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { viewModel.refresh() }
-  private val requestHealth = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { viewModel.refresh() }
-  private val asked by lazy { getSharedPreferences("permissions", MODE_PRIVATE) }
+  private val blocked by lazy { getSharedPreferences("permissions", MODE_PRIVATE) }
+
+  /** いま求めている許可と、求める前にシステムが「理由を説明すべき」と言っていたか。 */
+  private var pending: Pair<String, Boolean>? = null
+
+  private val request =
+    registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+      pending?.let { (permission, rationaleBefore) ->
+        val denied = result[permission] == false
+        // 1 回断られると「理由を説明すべき」になり、2 回目に断られると戻る。ダイアログを閉じただけなら変わらない
+        if (denied && rationaleBefore && !shouldShowRequestPermissionRationale(permission)) {
+          blocked.edit { putBoolean(permission, true) }
+        }
+        if (result[permission] == true) blocked.edit { remove(permission) }
+      }
+      pending = null
+      viewModel.refresh()
+    }
+
+  private val requestHealth =
+    registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
+      val count = if (granted.containsAll(nikki.steps.permissions)) 0 else blocked.getInt(HEALTH_DENIALS, 0) + 1
+      blocked.edit { putInt(HEALTH_DENIALS, count) }
+      viewModel.refresh()
+    }
 
   private val setupActions by lazy {
     SetupActions(
@@ -79,24 +102,39 @@ class MainActivity : ComponentActivity() {
       activity = { ask(Manifest.permission.ACTIVITY_RECOGNITION) },
       // 一部だけ許可しているときは、もう一度求めるとシステムが写真を選び直す画面を出す
       photos = { ask(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.ACCESS_MEDIA_LOCATION) },
-      steps = { requestHealth.launch(nikki.steps.permissions) },
+      steps = ::askSteps,
     )
   }
 
   /**
    * 許可を求める。2 回断られた許可はシステムがダイアログを出さなくなるので、アプリの設定画面を開く。
-   * 一度求めたかどうかは、初めて求めるときと見分けるために覚えておく。
+   * 2 回断られたかどうかは、求める前後の「理由を説明すべきか」の変わり方で見分ける（[request]）。
    */
   private fun ask(vararg permissions: String) {
     val first = permissions.first()
+    // 写真を一部だけ許可しているときは、求め直すとシステムが選び直す画面を出す
     val partialPhotos = first == Manifest.permission.READ_MEDIA_IMAGES && nikki.photos.granted()
-    val blocked = asked.getBoolean(first, false) && !shouldShowRequestPermissionRationale(first) && !partialPhotos
-    if (blocked && first != Manifest.permission.ACCESS_BACKGROUND_LOCATION) {
+    // 「常に許可」は、求めるとシステムの設定画面が開く
+    val viaSettings = first == Manifest.permission.ACCESS_BACKGROUND_LOCATION
+    if (blocked.getBoolean(first, false) && !partialPhotos && !viaSettings) {
       startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
       return
     }
-    asked.edit { putBoolean(first, true) }
+    pending = first to shouldShowRequestPermissionRationale(first)
     request.launch(arrayOf(*permissions))
+  }
+
+  /** Health Connect は 2 回続けて断られると画面を出さなくなるので、その後は Health Connect の設定を開く。 */
+  private fun askSteps() {
+    if (blocked.getInt(HEALTH_DENIALS, 0) >= 2) {
+      runCatching { startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)) }
+      return
+    }
+    requestHealth.launch(nikki.steps.permissions)
+  }
+
+  private companion object {
+    const val HEALTH_DENIALS = "health_denials"
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
