@@ -84,8 +84,8 @@ data class DayState(
   val yearsAgo: List<YearsAgoGlance> = emptyList(),
   /** [yearsAgo] の滞在に自動で付けた名前。滞在の始まりの時刻で引く。 */
   val yearsAgoNames: Map<Long, PlaceName> = emptyMap(),
-  /** 名前を引き終えたふり返りの日付。引き終えるまでは、名前の代わりに控えめな「…」を出す。 */
-  val yearsAgoNamed: Set<LocalDate> = emptySet(),
+  /** 名前を引き終えたふり返り。引き終えるまでは、名前の代わりに控えめな「…」を出す。取り込みで組み直したふり返りは別のものとして扱う。 */
+  val yearsAgoNamed: Set<YearsAgoGlance> = emptySet(),
   /** 端末のカレンダーの予定。保存せず、開くたびに読む。 */
   val events: DayEvents = DayEvents(),
 )
@@ -162,7 +162,7 @@ class MainViewModel(
   private val naming = Mutex()
 
   /** 名前を引いている 1 年前の今日。見ている日と、ふり返りの日の組で持つ。別の日へ移ったら止める。 */
-  private val yearsAgoJobs = ConcurrentHashMap<Pair<LocalDate, LocalDate>, Job>()
+  private val yearsAgoJobs = ConcurrentHashMap<Pair<LocalDate, YearsAgoGlance>, Job>()
 
   /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。 */
   fun refresh() {
@@ -317,7 +317,8 @@ class MainViewModel(
    */
   fun nameYearsAgo(glance: YearsAgoGlance) {
     val date = _state.value.day.date
-    val key = date to glance.date
+    // 取り込みなどでふり返りが組み直されたら、別の鍵として引き直す
+    val key = date to glance
     if (yearsAgoJobs.containsKey(key) || date != _state.value.day.date) return
     yearsAgoJobs[key] =
       viewModelScope.launch(start = CoroutineStart.LAZY) {
@@ -339,7 +340,7 @@ class MainViewModel(
         } finally {
           // 引き終えたら、名前の引けなかった滞在の「…」を消す。もう一度画面に出たら引き直せるよう、問い合わせ中の印を外す
           yearsAgoJobs.remove(key, coroutineContext.job)
-          _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNamed = it.day.yearsAgoNamed + glance.date)) }
+          _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNamed = it.day.yearsAgoNamed + glance)) }
         }
       }
     yearsAgoJobs[key]?.start()

@@ -158,7 +158,7 @@ fun TodayScreen(
     items(day.yearsAgo, key = { "yearsAgo-${it.date}" }) { glance ->
       // 名前は、この行が画面に出たときに初めて引く
       LaunchedEffect(glance) { actions.onYearsAgoShown(glance) }
-      YearsAgoRow(glance, yearsAgoLabels(glance, day.yearsAgoNames, glance.date in day.yearsAgoNamed), day.yearsAgoNames) {
+      YearsAgoRow(glance, yearsAgoLabels(glance, day.yearsAgoNames, glance in day.yearsAgoNamed), day.yearsAgoNames) {
         scope.launch { listState.scrollToItem(0) }
         actions.onDate(glance.date)
       }
