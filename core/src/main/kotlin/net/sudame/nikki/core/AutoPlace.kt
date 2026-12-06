@@ -44,7 +44,22 @@ data class Bounds(
   val maxLatitude: Double,
   val minLongitude: Double,
   val maxLongitude: Double,
-)
+) {
+  companion object {
+    private const val METERS_PER_DEGREE = 111_320.0
+
+    /** 中心から [radiusM] の円を囲む範囲。 */
+    fun around(
+      latitude: Double,
+      longitude: Double,
+      radiusM: Double,
+    ): Bounds {
+      val dLat = radiusM / METERS_PER_DEGREE
+      val dLon = radiusM / (METERS_PER_DEGREE * cos(Math.toRadians(latitude)))
+      return Bounds(latitude - dLat, latitude + dLat, longitude - dLon, longitude + dLon)
+    }
+  }
+}
 
 /** 同じ場所に過去に滞在した日数と、時間帯ごとの日数。 */
 data class PastStays(
@@ -61,19 +76,13 @@ data class PastStays(
     /** その日に同じ場所の点がこの長さ以上にわたっていれば、滞在した日と数える。前を通っただけの日を数えないためで、滞在の判定（10 分）に合わせる。 */
     const val MIN_SPAN_MS = 10 * 60_000L
 
-    private const val METERS_PER_DEGREE = 111_320.0
-
     val NONE = PastStays(0, emptyMap())
 
     /** [RADIUS_M] の円を囲む範囲。 */
     fun bounds(
       latitude: Double,
       longitude: Double,
-    ): Bounds {
-      val dLat = RADIUS_M / METERS_PER_DEGREE
-      val dLon = RADIUS_M / (METERS_PER_DEGREE * cos(Math.toRadians(latitude)))
-      return Bounds(latitude - dLat, latitude + dLat, longitude - dLon, longitude + dLon)
-    }
+    ): Bounds = Bounds.around(latitude, longitude, RADIUS_M)
 
     /** 滞在より前の [points] から、同じ場所に滞在した日を数える。日は 4 時で区切る。 */
     fun of(
