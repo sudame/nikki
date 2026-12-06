@@ -72,6 +72,16 @@ class RailGuessTest {
         val across = line("横線", listOf(-44000.0 to 100.0, -44000.0 to 3000.0, -44900.0 to 3000.0))
         station("横A", across, -44000.0, 100.0)
         station("横B", across, -44900.0, 3000.0)
+        // 本線と、その出発の駅のそばにある別の会社の駅から、乗り換えて到着の駅のそばへ大回りで着く 2 つの路線
+        val main = line("本線", straightLine(-55000.0 to 0.0, -55000.0 to 3000.0))
+        station("本A", main, -55000.0, 0.0)
+        station("本C", main, -55000.0, 3000.0)
+        val other = line("他社線", straightLine(-54850.0 to 0.0, -52850.0 to 0.0))
+        station("他A", other, -54850.0, 0.0)
+        station("他B", other, -52850.0, 0.0)
+        val third = line("第三線", listOf(-52850.0 to 100.0, -52850.0 to 3000.0, -54850.0 to 3000.0))
+        station("三B", third, -52850.0, 100.0)
+        station("三C", third, -54850.0, 3000.0)
         // 南へ 195m 膨らむ路線と、その 100m 北をまっすぐ走り、駅が少し内側にある別の路線
         val bulge = line("膨線", listOf(60000.0 to 0.0, 59805.0 to 500.0, 60000.0 to 1000.0))
         station("膨A", bulge, 60000.0, 0.0)
@@ -253,6 +263,14 @@ class RailGuessTest {
   fun `乗り換えのある乗り継ぎでも行ける駅の間の短い移動は、点がなければ当てない`() {
     // 別A から別C へは、上り線から横線へ乗り換えても行ける。点がないので、どちらに乗ったか分からない
     assertNull(route(shortHop(0.0, 3000.0, seconds = 300, northM = -45000.0), MoveMode.VEHICLE, at(9, 1), at(9, 5)))
+  }
+
+  @Test
+  fun `乗り換えのある乗り継ぎでも、その時間では乗り切れなければ、比べる相手にしない`() {
+    // 本A から本C まで 3km を 4 分。他社線から第三線へ乗り換えても行けるが、線路は 7km あり、乗り換えも入るので 4 分では着かない
+    val ride = route(shortHop(0.0, 3000.0, seconds = 240, northM = -55000.0), MoveMode.VEHICLE, at(9, 1), at(9, 4))
+    assertEquals(listOf("本線"), ride?.lines)
+    assertEquals(listOf(listOf("本A"), listOf("本C")), ride?.stations)
   }
 
   @Test
