@@ -286,6 +286,56 @@ class RailDataTest {
     assertNull(hopBetween(shifted(from, from, 0.0), shifted(to, to, 0.0), seconds = 75))
   }
 
+  /** [s] の駅の上の点を作る。 */
+  private fun on(s: RailStation): (Long) -> LocationPoint = shifted(s, s, 0.0)
+
+  /**
+   * 乗る前と降りた後に、同じ時刻の点が [boarded] と [alighted] の数だけ重なった移動を推測する。点は (位置, 精度) の組で渡す。
+   * 9:00 まで 5 分待って出て、[seconds] 秒後に着く。
+   */
+  private fun twinHop(
+    boarded: List<Pair<(Long) -> LocationPoint, Float>>,
+    alighted: List<Pair<(Long) -> LocationPoint, Float>>,
+    seconds: Int,
+  ): RailRoute? {
+    val arrived = at(9) + seconds * 1000L
+    val wait = (55..59).flatMap { m -> boarded.map { (p, acc) -> p(at(8, m)).copy(accuracyM = acc) } }
+    val left = boarded.map { (p, acc) -> p(at(9)).copy(accuracyM = acc) }
+    val out = (0..3).flatMap { i -> alighted.map { (p, acc) -> p(arrived + i * MINUTE).copy(accuracyM = acc) } }
+    val path = wait + left + out
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    return RailGuess.guess(move, at(9), arrived, MoveMode.VEHICLE, network)
+  }
+
+  @Test
+  fun `着いた時刻に新加美と加美の上の点が重なれば、精度の値によらず付けない`() {
+    // おおさか東線の新加美と関西線の加美は 134m 離れている。久宝寺はどちらの路線も同じ所
+    val from = on(station("久宝寺", "おおさか東線"))
+    val shinkami = on(station("新加美", "おおさか東線"))
+    val kami = on(station("加美", "関西線"))
+    assertNull(twinHop(listOf(from to 10f), listOf(shinkami to 10f, kami to 20f), seconds = 150))
+    assertNull(twinHop(listOf(from to 10f), listOf(shinkami to 20f, kami to 10f), seconds = 150))
+  }
+
+  @Test
+  fun `福島と大阪で大阪環状線と阪神本線の駅の上の点が重なれば、精度の値によらず付けない`() {
+    val kanjo = on(station("福島", "大阪環状線")) to on(station("大阪", "大阪環状線"))
+    val hanshin = on(station("福島", "阪神本線")) to on(station("大阪梅田", "阪神本線"))
+    assertNull(twinHop(listOf(kanjo.first to 10f, hanshin.first to 20f), listOf(kanjo.second to 10f, hanshin.second to 20f), seconds = 120))
+    assertNull(twinHop(listOf(kanjo.first to 20f, hanshin.first to 10f), listOf(kanjo.second to 20f, hanshin.second to 10f), seconds = 120))
+  }
+
+  @Test
+  fun `霞ヶ関で丸ノ内線の駅のそばの点が重なれば、精度の値によらず付けない`() {
+    // 日比谷線の霞ヶ関の上の点と、丸ノ内線の霞ヶ関から 2.7m の点。降りた点は日比谷線の銀座から 30m、丸ノ内線の銀座から 160m ほど
+    val hibiya = station("霞ヶ関", "日比谷線")
+    val marunouchi = station("霞ヶ関", "丸ノ内線")
+    val nearMarunouchi = shifted(marunouchi, hibiya, 2.7)
+    val alighted = shifted(station("銀座", "日比谷線"), station("銀座", "丸ノ内線"), -30.0)
+    assertNull(twinHop(listOf(on(hibiya) to 10f, nearMarunouchi to 20f), listOf(alighted to 10f), seconds = 90))
+    assertNull(twinHop(listOf(on(hibiya) to 20f, nearMarunouchi to 10f), listOf(alighted to 10f), seconds = 90))
+  }
+
   @Test
   fun `山手線のように JR の線名の境目をまたぐ乗車には付けない`() {
     // 新橋から秋葉原は、N02 では東海道線と東北線に分かれていて、山手線の駅がない

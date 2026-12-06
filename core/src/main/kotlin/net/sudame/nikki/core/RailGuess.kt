@@ -153,9 +153,6 @@ object RailGuess {
   /** 短い乗車で比べる相手にする駅の、乗り降りした点からの距離の上限。 */
   private const val RIVAL_MAX_M = 300.0
 
-  /** 同じ時刻の点が重なっていれば精度のよい方を先にする。保存した順で「最初の点」が変わらないようにする。 */
-  private val SAME_TIME_ORDER = compareBy<LocationPoint>({ it.timeMs }, { it.accuracyM })
-
   private const val SHINKANSEN = "新幹線"
 
   /** 乗り換え 2 回の候補を調べる上限。これを超えたら絞れないとみなす。 */
@@ -196,7 +193,7 @@ object RailGuess {
     val allowNoFit = knownTrain || (rideEnd - rideStart >= UNDERGROUND_MS && middle.isEmpty())
     // 短い移動でも、駅の前から同じ路線の駅の前へ電車らしい速さで着いていれば、比べる点がなくても認める。
     // 比べる点がない候補をもともと認める場面（電車と分かっているか、地下にいたらしい）では使わず、これまでと同じ決め方にする
-    val hop = if (allowNoFit) null else Hop(network, anchors.sortedWith(SAME_TIME_ORDER), move.path, rideStart, rideEnd)
+    val hop = if (allowNoFit) null else Hop(network, anchors, move.path, rideStart, rideEnd)
     val scorer = Scorer(network, ridePoints, hop)
     val sure = { c: Scored -> c.hop || (nearest(network, boardedAt, c.origin) && nearest(network, leftAt, c.destination)) }
     // 出発の駅から乗れる路線に途中で乗り換える乗り継ぎや、到着の駅を通る路線から乗り換える乗り継ぎは、遠回りなので外す
@@ -394,13 +391,11 @@ object RailGuess {
       track: Track,
     ): HopSpan? {
       if (origin.line != destination.line || track.lengthM > HOP_DETOUR_RATIO * distance(origin, destination)) return null
-      // 同じ時刻の点がどちらも駅の前にあれば、精度のよい方を乗る前の点にする
-      val left =
-        points
-          .filter { it.timeMs in rideStart - LOOKBACK_MS..rideEnd && fronts(it, origin) }
-          .maxWithOrNull(compareBy<LocationPoint> { it.timeMs }.thenByDescending { it.accuracyM }) ?: return null
-      // 降りた後に最初に取れた点が駅の前でなければ認めない。駅の前の点を探して先へ進むと、降りてから隣の駅の前まで歩いた点を拾う
-      val arrived = points.firstOrNull { it.timeMs > left.timeMs }?.takeIf { it.timeMs <= rideEnd + LOOKBACK_MS && fronts(it, destination) } ?: return null
+      // 同じ時刻の点が重なっていても、精度の値ではどれかを選ばない。比べる相手は、端と同じころのすべての点から見る（[HopSpan.rivals]）
+      val left = points.lastOrNull { it.timeMs in rideStart - LOOKBACK_MS..rideEnd && fronts(it, origin) } ?: return null
+      // 降りた後に最初に取れた時刻の点が駅の前でなければ認めない。駅の前の点を探して先へ進むと、降りてから隣の駅の前まで歩いた点を拾う
+      val arrivedMs = points.firstOrNull { it.timeMs > left.timeMs }?.timeMs?.takeIf { it <= rideEnd + LOOKBACK_MS } ?: return null
+      val arrived = points.firstOrNull { it.timeMs == arrivedMs && fronts(it, destination) } ?: return null
       // 端と同じころに、ほかの駅の前の点か、選んだ駅から大きく離れた点があれば、どちらにいたのか分からない
       val conflicting = { end: LocationPoint, station: RailStation ->
         points.any { p ->
@@ -429,7 +424,11 @@ object RailGuess {
           if (p.accuracyM <= FIT_ACCURACY_M) distanceToTrack(p, track) <= VEHICLE_MAX_FIT_M else near(p, stops)
       }
       if (!between.all(onRoute)) return null
-      return HopSpan(left, arrived, origin, destination).takeIf { track.lengthM / (it.ms / 1000.0) in HOP_MIN_SPEED..HOP_MAX_SPEED }
+      val around = { end: LocationPoint -> points.filter { abs(it.timeMs - end.timeMs) <= CONFLICT_MS } }
+      return HopSpan(left, arrived, origin, destination, around(left), around(arrived)).takeIf {
+        track.lengthM / (it.ms / 1000.0) in
+          HOP_MIN_SPEED..HOP_MAX_SPEED
+      }
     }
 
     /** [p] が [station] の前にあり、[station] の路線の駅のうち [station] がいちばん近いか。 */
@@ -444,12 +443,17 @@ object RailGuess {
         ?.id == station.id
   }
 
-  /** 短い乗車として認めた候補の、乗る前に最後に取れた点 [left] と、降りた後に最初に取れた点 [arrived]。 */
+  /**
+   * 短い乗車として認めた候補の、乗る前に最後に取れた点 [left] と、降りた後に最初に取れた点 [arrived]。
+   * [lefts] と [arriveds] は、それぞれの点と同じころ（[CONFLICT_MS] のうち）に取れたすべての点で、自分を含む。
+   */
   private class HopSpan(
     val left: LocationPoint,
     val arrived: LocationPoint,
     private val origin: RailStation,
     private val destination: RailStation,
+    private val lefts: List<LocationPoint>,
+    private val arriveds: List<LocationPoint>,
   ) {
     val ms: Long get() = arrived.timeMs - left.timeMs
 
@@ -458,9 +462,16 @@ object RailGuess {
      * 勝っているとは、どちらの端でも相手の駅の方が [RIVAL_SLACK_M] を超えて近くはなく、少なくとも一方の端で本物の駅の方が [RIVAL_SLACK_M] を超えて近いことである。
      * 点が 2 つの駅の中ほどにあるときや、乗る側と降りる側で近い駅が逆になるときは、相手にする。
      * ただし、相手の駅が乗り降りした点から [RIVAL_MAX_M] より遠いか、線路を在来線の上限の速さで走り、乗り換えに最低の時間をかけても、
-     * この時間のうちに乗り切れない乗り継ぎは相手にしない。速さの下限や線路との合い方では絞らない
+     * この時間のうちに乗り切れない乗り継ぎは相手にしない。速さの下限や線路との合い方では絞らない。
+     * 端と同じころに点がいくつもあれば、どの組み合わせから見ても本物の候補が勝っているときだけ相手にしない。精度の値ではどれかを選ばない
      */
-    fun rivals(c: Rival): Boolean {
+    fun rivals(c: Rival): Boolean = lefts.any { l -> arriveds.any { a -> rivalsFrom(l, a, c) } }
+
+    private fun rivalsFrom(
+      left: LocationPoint,
+      arrived: LocationPoint,
+      c: Rival,
+    ): Boolean {
       val ends = listOf(distance(left, origin) to distance(left, c.origin), distance(arrived, destination) to distance(arrived, c.destination))
       if (ends.any { (_, rival) -> rival > RIVAL_MAX_M }) return false
       if (c.lengthM / HOP_MAX_SPEED * 1000 + TRANSFER_MIN_MS * c.transfers > ms) return false

@@ -377,11 +377,11 @@ class RailGuessTest {
   }
 
   @Test
-  fun `同じ時刻の点がどちらも乗る駅の前にあれば、精度のよい方を乗る前の点にする`() {
-    // 9:00 に、実A の上の精度 10m の点と、実A から 145m・相A から 5m の精度 120m の点が入っていた
+  fun `同じ時刻の点の片方から見て相手の駅がはっきり近ければ、精度の値によらず当てない`() {
+    // 9:00 に、実A の上の精度 10m の点と、実A から 145m・相A から 5m の精度 120m の点が入っていた。どちらにいたのか分からない
     val coarse = point(at(9), -105000.0 + 145.0, 0.0, accuracyM = 120f)
-    val move = realHop(0.0, 10.0, seconds = 280).let { m -> m.copy(path = (m.path + coarse).sortedWith(compareBy({ it.timeMs }, { it.accuracyM }))) }
-    assertEquals(listOf(listOf("実A"), listOf("実C")), route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L)?.stations)
+    val move = realHop(0.0, 10.0, seconds = 280).let { m -> m.copy(path = (m.path + coarse).sortedBy { it.timeMs }) }
+    assertNull(route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L))
   }
 
   @Test
