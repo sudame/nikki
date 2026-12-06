@@ -11,11 +11,12 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.sudame.nikki.core.CalendarEvents
 import net.sudame.nikki.core.DayClock
@@ -81,6 +82,8 @@ data class DayState(
   val yearsAgo: List<YearsAgoGlance> = emptyList(),
   /** [yearsAgo] の滞在に自動で付けた名前。滞在の始まりの時刻で引く。 */
   val yearsAgoNames: Map<Long, PlaceName> = emptyMap(),
+  /** 名前を引き終えたふり返りの日付。引き終えるまでは、名前の代わりに控えめな「…」を出す。 */
+  val yearsAgoNamed: Set<LocalDate> = emptySet(),
   /** 端末のカレンダーの予定。保存せず、開くたびに読む。 */
   val events: DayEvents = DayEvents(),
 )
@@ -153,6 +156,12 @@ class MainViewModel(
   @Volatile private var generation = 0
   private val cacheLock = Any()
 
+  /** 滞在の名前を引くのは 1 つずつ。 */
+  private val naming = Mutex()
+
+  /** 名前を引いている 1 年前の今日。見ている日と、ふり返りの日の組で持つ。 */
+  private val yearsAgoNaming: MutableSet<Pair<LocalDate, LocalDate>> = ConcurrentHashMap.newKeySet()
+
   /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。 */
   fun refresh() {
     val now = DayClock.dateOf(System.currentTimeMillis(), zone)
@@ -195,16 +204,27 @@ class MainViewModel(
         _state.update { it.copy(day = it.day.copy(timeline = timeline)) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
         _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = events)) }
-        // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める
-        // 名前を引くのは 1 本で順に行う。同じ場所の施設を並行して選ぶと、place_ref の保存が競合するためである
-        val years =
-          async {
-            markFirstVisits(date, timeline)
-            loadYearsAgo(date)
-          }
+        // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める。
+        // 判定やふり返りが失敗しても、印やふり返りを出さないだけにし、タイムラインはそのまま出す
+        launch {
+          extra("はじめて来た場所を確かめられなかった") { markFirstVisits(date, timeline) }
+          extra("1 年前の今日を組み立てられなかった") { loadYearsAgo(date) }
+        }
         nameStays(date, timeline)
-        nameYearsAgo(date, years.await())
       }
+  }
+
+  private suspend fun extra(
+    message: String,
+    block: suspend () -> Unit,
+  ) {
+    try {
+      block()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, message, e)
+    }
   }
 
   private fun firstPointTime(gen: Int): Long? = firstPointMs ?: app.repository.firstPointTime().also { keep(gen) { firstPointMs = it } }
@@ -284,20 +304,33 @@ class MainViewModel(
     return Timeline.build(date, zone, input)
   }
 
-  private suspend fun nameYearsAgo(
-    date: LocalDate,
-    glances: List<YearsAgoGlance>,
-  ) {
-    for (glance in glances) {
-      val visits =
-        withContext(Dispatchers.IO) {
-          app.repository.importedVisits(DayClock.startOf(glance.date, zone), DayClock.endOf(glance.date, zone))
+  /**
+   * 1 年前の今日の滞在に名前を付ける。その行が画面に出たときだけ呼ぶ。
+   * 画面に出ないふり返りのために、Places API や Jev へ問い合わせないためである。
+   */
+  fun nameYearsAgo(glance: YearsAgoGlance) {
+    val date = _state.value.day.date
+    if (!yearsAgoNaming.add(date to glance.date)) return
+    viewModelScope.launch {
+      try {
+        val visits =
+          withContext(Dispatchers.IO) {
+            app.repository.importedVisits(DayClock.startOf(glance.date, zone), DayClock.endOf(glance.date, zone))
+          }
+        for (entry in glance.stays) {
+          val name = withContext(Dispatchers.IO) { autoName(entry, visits) } ?: continue
+          _state.update {
+            if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNames = it.day.yearsAgoNames + (entry.startMs to name)))
+          }
         }
-      for (entry in glance.stays) {
-        val name = withContext(Dispatchers.IO) { autoName(entry, visits) } ?: continue
-        _state.update {
-          if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNames = it.day.yearsAgoNames + (entry.startMs to name)))
-        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(TAG, "1 年前の今日の名前を引けなかった", e)
+      } finally {
+        // 引き終えたら、名前の引けなかった滞在の「…」を消す。もう一度画面に出たら引き直せるよう、問い合わせ中の印を外す
+        yearsAgoNaming.remove(date to glance.date)
+        _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNamed = it.day.yearsAgoNamed + glance.date)) }
       }
     }
   }
@@ -349,8 +382,16 @@ class MainViewModel(
     }
   }
 
-  /** 本人が付けた名前のない滞在に、自動で付ける名前。本人が付けた名前があれば null（画面は place.name を出す）。 */
+  /**
+   * 本人が付けた名前のない滞在に、自動で付ける名前。本人が付けた名前があれば null（画面は place.name を出す）。
+   * 見ている日と 1 年前の今日から同時に呼ばれるので、1 つずつ順に引く。同じ場所の施設を並行して選ぶと、place_ref の保存が競合するためである。
+   */
   private suspend fun autoName(
+    entry: StayEntry,
+    visits: List<ImportedVisit>,
+  ): PlaceName? = naming.withLock { autoNameNow(entry, visits) }
+
+  private suspend fun autoNameNow(
     entry: StayEntry,
     visits: List<ImportedVisit>,
   ): PlaceName? {

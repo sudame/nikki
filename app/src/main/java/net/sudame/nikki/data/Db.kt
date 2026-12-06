@@ -119,6 +119,15 @@ class Db(
     db.execSQL("CREATE INDEX imported_visit_start ON imported_visit(start_ms)")
   }
 
+  /**
+   * 場所の索引は、開くたびにあることを確かめる。`Repository.visitedBefore` は `INDEXED BY` でこの索引を指すので、ないと問い合わせが失敗する。
+   * 別の変更と版の番号がぶつかって移行が飛んだ DB でも、ここで作り直す。
+   */
+  override fun onOpen(db: SQLiteDatabase) {
+    super.onOpen(db)
+    if (!db.isReadOnly) createPointSpot(db)
+  }
+
   override fun onUpgrade(
     db: SQLiteDatabase,
     oldVersion: Int,

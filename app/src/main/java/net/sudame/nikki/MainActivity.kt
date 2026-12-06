@@ -178,6 +178,7 @@ private fun App(
               onEntry = { openEntry = it },
               onDayNote = { editingDayNote = true },
               onDate = { viewModel.selectDate(it) },
+              onYearsAgoShown = { viewModel.nameYearsAgo(it) },
               setup = setupActions,
             ),
           )

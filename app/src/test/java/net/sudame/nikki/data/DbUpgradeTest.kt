@@ -65,6 +65,20 @@ class DbUpgradeTest {
   }
 
   @Test
+  fun `版が最新のまま場所の索引がなくても、開くときに作り直す`() {
+    val name = "missing-spot.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("DROP INDEX point_spot")
+      db.execSQL("INSERT INTO point (time_ms, latitude, longitude, accuracy) VALUES (100, 35.0, 139.0, 10.0)")
+    }
+
+    val repository = Repository(Db(context, name))
+    assertTrue(repository.visitedBefore(FirstVisit.Probe(35.0, 139.0, FirstVisit.NEAR_M, beforeMs = 1000)))
+  }
+
+  @Test
   fun `版 3 から上げると、保存していた施設の名前を消し、町名は残す`() {
     val name = "upgrade3.db"
     context.deleteDatabase(name)
