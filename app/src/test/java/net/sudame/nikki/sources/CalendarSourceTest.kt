@@ -9,6 +9,7 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Attendees
+import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Instances
 import androidx.test.core.app.ApplicationProvider
@@ -83,6 +84,7 @@ class CalendarSourceTest {
     status: Int? = null,
     self: Int? = null,
     owner: String? = "someone@example.com",
+    calendar: Long = 1,
   ): Map<String, Any?> =
     mapOf(
       Instances.TITLE to title,
@@ -92,15 +94,40 @@ class CalendarSourceTest {
       Instances.STATUS to status,
       Instances.SELF_ATTENDEE_STATUS to self,
       Instances.OWNER_ACCOUNT to owner,
+      Instances.CALENDAR_ID to calendar,
     )
 
-  private fun read(vararg rows: Map<String, Any?>): List<CalendarEvent> {
+  private fun read(
+    vararg rows: Map<String, Any?>,
+    chosen: Set<Long>? = null,
+  ): List<CalendarEvent> {
     // 射影の並びは読む側が決めるので、1 度読んで列の並びを知ってから行を作る
     FakeCalendar.rows = emptyList()
     source.read(0, 1)
     val columns = FakeCalendar.lastProjection!!
     FakeCalendar.rows = rows.map { r -> Array(columns.size) { r[columns[it]] } }
-    return source.read(1_000, 2_000)
+    return source.read(1_000, 2_000, chosen)
+  }
+
+  private fun calendarRow(
+    id: Long,
+    name: String?,
+    account: String?,
+    owner: String? = account,
+  ): Map<String, Any?> =
+    mapOf(
+      Calendars._ID to id,
+      Calendars.CALENDAR_DISPLAY_NAME to name,
+      Calendars.ACCOUNT_NAME to account,
+      Calendars.OWNER_ACCOUNT to owner,
+    )
+
+  private fun calendars(vararg rows: Map<String, Any?>): List<DeviceCalendar> {
+    FakeCalendar.rows = emptyList()
+    source.calendars()
+    val columns = FakeCalendar.lastProjection!!
+    FakeCalendar.rows = rows.map { r -> Array(columns.size) { r[columns[it]] } }
+    return source.calendars()
   }
 
   @Before
@@ -159,5 +186,43 @@ class CalendarSourceTest {
         row("散歩", 1_100, 1_200, owner = null),
       )
     assertEquals(listOf("散歩"), events.map { it.title })
+  }
+
+  @Test
+  fun `選んだカレンダーの予定だけを読む`() {
+    val rows =
+      arrayOf(
+        row("散歩", 1_100, 1_200, calendar = 1),
+        row("定例会議", 1_100, 1_200, calendar = 2),
+        row("祝日の名前", 1_000, 2_000, allDay = 1, owner = "ja.japanese#holiday@group.v.calendar.google.com", calendar = 3),
+      )
+    assertEquals(listOf("散歩", "定例会議"), read(*rows).map { it.title })
+    assertEquals(listOf("散歩"), read(*rows, chosen = setOf(1)).map { it.title })
+    assertEquals(emptyList<String>(), read(*rows, chosen = setOf(3)).map { it.title })
+  }
+
+  @Test
+  fun `表示中のカレンダーの一覧をアカウントと名前の順に読み、祝日のカレンダーは除く`() {
+    val list =
+      calendars(
+        calendarRow(3, "仕事", "b@example.com"),
+        calendarRow(1, "家族", "a@example.com"),
+        calendarRow(2, "日本の祝日", "a@example.com", owner = "ja.japanese#holiday@group.v.calendar.google.com"),
+        calendarRow(4, null, null),
+      )
+    assertEquals(
+      listOf(DeviceCalendar(4, "", ""), DeviceCalendar(1, "家族", "a@example.com"), DeviceCalendar(3, "仕事", "b@example.com")),
+      list,
+    )
+    assertEquals(Calendars.CONTENT_URI, FakeCalendar.lastUri)
+    assertEquals("${Calendars.VISIBLE} = 1", FakeCalendar.lastSelection)
+  }
+
+  @Test
+  fun `許可がなければカレンダーの一覧を問い合わせない`() {
+    shadowOf(app).denyPermissions(Manifest.permission.READ_CALENDAR)
+    FakeCalendar.lastUri = null
+    assertTrue(source.calendars().isEmpty())
+    assertEquals(null, FakeCalendar.lastUri)
   }
 }

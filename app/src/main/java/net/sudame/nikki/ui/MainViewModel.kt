@@ -35,6 +35,7 @@ import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.Timeline
 import net.sudame.nikki.nikki
+import net.sudame.nikki.sources.DeviceCalendar
 import net.sudame.nikki.sources.ImportResult
 import net.sudame.nikki.sources.PlaceName
 import net.sudame.nikki.tracking.Tracker
@@ -107,6 +108,10 @@ data class UiState(
   val setup: Setup = Setup(),
   val importing: ImportState = ImportState(),
   val candidates: CandidatesState = CandidatesState(),
+  /** 端末の表示中のカレンダー。設定の画面で、予定を出すものを選ぶ。 */
+  val calendars: List<DeviceCalendar> = emptyList(),
+  /** 予定を出すカレンダーとして選んだ ID。まだ一度も選んでいなければ null（すべて出す）。 */
+  val chosenCalendars: Set<Long>? = null,
 )
 
 class MainViewModel(
@@ -135,6 +140,27 @@ class MainViewModel(
     loadDay(_state.value.day.date)
     loadMonth(_state.value.month.month)
     loadPlaces()
+    loadCalendars()
+  }
+
+  private fun loadCalendars() {
+    viewModelScope.launch {
+      val (calendars, chosen) = withContext(Dispatchers.IO) { app.calendar.calendars() to app.calendarChoices.chosen() }
+      _state.update { it.copy(calendars = calendars, chosenCalendars = chosen) }
+    }
+  }
+
+  /** カレンダー [id] の予定を出すかどうかを選ぶ。選んだら保存して、いま見ている日を読み直す。 */
+  fun showCalendar(
+    id: Long,
+    shown: Boolean,
+  ) {
+    val state = _state.value
+    val chosen = CalendarEvents.choose(state.chosenCalendars, state.calendars.map { it.id }, id, shown)
+    _state.update { it.copy(chosenCalendars = chosen) }
+    // 続けて押したときに書く順が入れ替わらないよう、ここで書く。apply で書くので待たない
+    app.calendarChoices.save(chosen)
+    loadDay(_state.value.day.date)
   }
 
   fun selectDate(date: LocalDate) {
@@ -194,7 +220,8 @@ class MainViewModel(
     // 終日の予定は UTC の 0 時で持つので、時刻帯の分だけ範囲の外に落ちないよう、前後に 1 日ずつ広げて読む
     val margin = 24 * 3_600_000L
     return try {
-      CalendarEvents.arrange(date, zone, app.calendar.read(timeline.startMs - margin, timeline.endMs + margin), timeline.entries)
+      val events = app.calendar.read(timeline.startMs - margin, timeline.endMs + margin, app.calendarChoices.chosen())
+      CalendarEvents.arrange(date, zone, events, timeline.entries)
     } catch (e: Exception) {
       Log.w(TAG, "カレンダーの予定を読めなかった", e)
       DayEvents()

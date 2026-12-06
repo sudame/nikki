@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.sudame.nikki.core.Entry
 import net.sudame.nikki.core.StayEntry
+import net.sudame.nikki.ui.CalendarChoiceCard
 import net.sudame.nikki.ui.CalendarScreen
 import net.sudame.nikki.ui.DayNoteSheet
 import net.sudame.nikki.ui.EntrySheet
@@ -194,6 +195,7 @@ private fun App(
             Column {
               SetupCard(state.setup, setupActions)
               ImportCard(state.importing, onPickTimeline)
+              if (state.setup.calendar) CalendarChoiceCard(state.calendars, state.chosenCalendars, viewModel::showCalendar)
             }
           }
         }

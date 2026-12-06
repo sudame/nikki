@@ -198,9 +198,59 @@ class CalendarEventsTest {
   }
 
   @Test
-  fun `名前のない予定には仮の名前を付け、前後の空白は落とす`() {
-    val result = arrange(listOf(event("  ", at(10), at(11)), event(" 散歩 ", at(12), at(13))))
-    assertEquals(listOf("名前のない予定", "散歩"), result.unmatched.map { it.title })
+  fun `名前のない予定は出さず、前後の空白は落とす`() {
+    val result =
+      arrange(
+        listOf(event("  ", at(10), at(11)), event("", at(10), at(11)), event(" 散歩 ", at(12), at(13)), allDay("", DAY)),
+        listOf(stay(at(9), at(11))),
+      )
+    assertTrue(result.byStay.isEmpty())
+    assertTrue(result.allDay.isEmpty())
+    assertEquals(listOf("散歩"), result.unmatched.map { it.title })
+  }
+
+  @Test
+  fun `上限までは畳まずに出す`() {
+    val events = (1..3).map { event("会議$it", at(9 + it), at(10 + it)) }
+    assertEquals(FoldedEvents(events, hidden = 0), CalendarEvents.fold(events))
+    assertEquals(FoldedEvents(emptyList(), hidden = 0), CalendarEvents.fold(emptyList()))
+  }
+
+  @Test
+  fun `上限を超えた予定は先頭の 3 件だけ出し、残りの数を返す`() {
+    val events = (1..30).map { event("会議$it", at(4) + it * 60_000L, at(5) + it * 60_000L) }
+    val folded = CalendarEvents.fold(events)
+    assertEquals(3, CalendarEvents.MAX_SHOWN)
+    assertEquals(events.take(3), folded.shown)
+    assertEquals(27, folded.hidden)
+  }
+
+  @Test
+  fun `選んだカレンダーだけを読み、選んでいなければすべて読む`() {
+    assertTrue(CalendarEvents.reads(1, "someone@example.com", chosen = null))
+    assertTrue(CalendarEvents.reads(1, "someone@example.com", chosen = setOf(1, 2)))
+    assertFalse(CalendarEvents.reads(3, "someone@example.com", chosen = setOf(1, 2)))
+    assertFalse(CalendarEvents.reads(1, "someone@example.com", chosen = emptySet()))
+  }
+
+  @Test
+  fun `祝日のカレンダーは選んでいても読まない`() {
+    val holiday = "ja.japanese#holiday@group.v.calendar.google.com"
+    assertFalse(CalendarEvents.reads(5, holiday, chosen = null))
+    assertFalse(CalendarEvents.reads(5, holiday, chosen = setOf(5)))
+  }
+
+  @Test
+  fun `はじめてチェックを外すと、ほかの表示中のカレンダーを選んだことになる`() {
+    assertEquals(setOf(1L, 3L), CalendarEvents.choose(chosen = null, all = listOf(1, 2, 3), id = 2, shown = false))
+    assertEquals(null, CalendarEvents.choose(chosen = null, all = listOf(1, 2, 3), id = 2, shown = true))
+  }
+
+  @Test
+  fun `選んだあとはチェックのとおりに足し引きする`() {
+    assertEquals(setOf(1L, 2L), CalendarEvents.choose(chosen = setOf(1), all = listOf(1, 2, 3), id = 2, shown = true))
+    assertEquals(emptySet<Long>(), CalendarEvents.choose(chosen = setOf(1), all = listOf(1, 2, 3), id = 1, shown = false))
+    assertEquals(setOf(1L), CalendarEvents.choose(chosen = setOf(1), all = listOf(1, 2, 3), id = 3, shown = false))
   }
 
   @Test

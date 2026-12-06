@@ -34,8 +34,15 @@ data class DayEvents(
   val isEmpty: Boolean get() = allDay.isEmpty() && byStay.isEmpty() && unmatched.isEmpty()
 }
 
+/** 並べる予定のうち、出すもの（[shown]）と、畳んで「ほか n 件」とだけ出す数（[hidden]）。 */
+data class FoldedEvents(
+  val shown: List<CalendarEvent>,
+  val hidden: Int,
+)
+
 object CalendarEvents {
-  const val UNTITLED = "名前のない予定"
+  /** 1 つの滞在や日の見出しに、畳まずに出す予定の数。 */
+  const val MAX_SHOWN = 3
 
   /** Google カレンダーの祝日のカレンダーは、所有者がこの形の ID になる（例「ja.japanese#holiday@…」）。 */
   private const val HOLIDAY_SUFFIX = "#holiday@group.v.calendar.google.com"
@@ -44,7 +51,8 @@ object CalendarEvents {
    * [date]（4 時区切り）に出す予定を、終日の予定・滞在に添える予定・滞在のない予定に分ける。
    * 時刻のある予定は、時刻の重なりがいちばん長い滞在に添える。同じ長さなら早い滞在に添える。
    * 長さのない予定は、その時刻を含む滞在に添える。
-   * 取り消した予定と辞退した予定は出さない。同じ名前・同じ時刻の予定は 1 つにまとめる。
+   * 取り消した予定、辞退した予定、名前のない予定は出さない。同じ名前・同じ時刻の予定は 1 つにまとめる。
+   * 名前のない予定は、共有されたカレンダーの「予定あり」の枠のように中身の分からないものが多く、並べても日記の手がかりにならない。
    */
   fun arrange(
     date: LocalDate,
@@ -57,7 +65,8 @@ object CalendarEvents {
     val shown =
       events
         .filter { !it.canceled && !it.declined && it.endMs >= it.startMs }
-        .map { it.copy(title = it.title.trim().ifEmpty { UNTITLED }) }
+        .map { it.copy(title = it.title.trim()) }
+        .filter { it.title.isNotEmpty() }
         .distinctBy { listOf(it.title, it.startMs, it.endMs, it.allDay) }
 
     val allDay =
@@ -143,4 +152,33 @@ object CalendarEvents {
    * 祝日はアプリの中で別に出すので、このカレンダーの予定は読まない。
    */
   fun isHolidayCalendar(ownerAccount: String?): Boolean = ownerAccount?.endsWith(HOLIDAY_SUFFIX, ignoreCase = true) == true
+
+  /** 並べた予定を、先頭の [MAX_SHOWN] 件と、残りの数に分ける。 */
+  fun fold(events: List<CalendarEvent>): FoldedEvents = FoldedEvents(events.take(MAX_SHOWN), (events.size - MAX_SHOWN).coerceAtLeast(0))
+
+  /**
+   * そのカレンダーの予定を読むか。[chosen] は本人が選んだカレンダーの ID で、まだ一度も選んでいなければ null（すべて読む）。
+   * 祝日のカレンダーは、選んでいても読まない。
+   */
+  fun reads(
+    calendarId: Long,
+    ownerAccount: String?,
+    chosen: Set<Long>?,
+  ): Boolean = !isHolidayCalendar(ownerAccount) && (chosen == null || calendarId in chosen)
+
+  /**
+   * カレンダー [id] のチェックを [shown] にしたあとの、選んだカレンダーの ID。
+   * まだ一度も選んでいなければ（[chosen] が null）、表示中のカレンダー [all] をすべて選んでいたものとして扱う。
+   * すべて出していてチェックを付けただけなら、選んでいないまま（null）にする。
+   */
+  fun choose(
+    chosen: Set<Long>?,
+    all: List<Long>,
+    id: Long,
+    shown: Boolean,
+  ): Set<Long>? {
+    if (chosen == null && shown) return null
+    val base = chosen ?: all.toSet()
+    return if (shown) base + id else base - id
+  }
 }

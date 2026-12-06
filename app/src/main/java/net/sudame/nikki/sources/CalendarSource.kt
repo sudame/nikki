@@ -5,11 +5,19 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CalendarContract.Attendees
+import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Instances
 import androidx.core.content.ContextCompat
 import net.sudame.nikki.core.CalendarEvent
 import net.sudame.nikki.core.CalendarEvents
+
+/** 端末の表示中のカレンダー 1 つ。設定の画面で、予定を出すかどうかを選ぶ。 */
+data class DeviceCalendar(
+  val id: Long,
+  val name: String,
+  val account: String,
+)
 
 /**
  * 端末のカレンダーの予定を読む。読むだけで書き換えず、DB にも保存しない。
@@ -20,13 +28,35 @@ class CalendarSource(
 ) {
   fun granted(): Boolean = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
+  /** 表示中のカレンダーの一覧。祝日のカレンダーは選んでも読まないので、一覧にも出さない。 */
+  fun calendars(): List<DeviceCalendar> {
+    if (!granted()) return emptyList()
+    val projection = arrayOf(Calendars._ID, Calendars.CALENDAR_DISPLAY_NAME, Calendars.ACCOUNT_NAME, Calendars.OWNER_ACCOUNT)
+    val calendars = mutableListOf<DeviceCalendar>()
+    try {
+      context.contentResolver
+        .query(Calendars.CONTENT_URI, projection, "${Calendars.VISIBLE} = 1", null, null)
+        ?.use { cursor ->
+          while (cursor.moveToNext()) {
+            if (CalendarEvents.isHolidayCalendar(cursor.getString(3))) continue
+            calendars += DeviceCalendar(cursor.getLong(0), cursor.getString(1).orEmpty(), cursor.getString(2).orEmpty())
+          }
+        }
+    } catch (e: SecurityException) {
+      return emptyList()
+    }
+    return calendars.sortedWith(compareBy({ it.account }, { it.name }, { it.id }))
+  }
+
   /**
    * [fromMs] から [toMs] までにかかる予定。繰り返しの予定は 1 回ずつに分けて返す。
+   * [chosen] は本人が選んだカレンダーの ID で、null ならすべての表示中のカレンダーを読む。
    * 終日の予定は UTC の 0 時で持つので、端末の時刻帯によっては範囲の外に落ちる。呼ぶ側で前後に 1 日ずつ広げて読む。
    */
   fun read(
     fromMs: Long,
     toMs: Long,
+    chosen: Set<Long>? = null,
   ): List<CalendarEvent> {
     if (!granted()) return emptyList()
     val uri =
@@ -45,6 +75,7 @@ class CalendarSource(
         Instances.STATUS,
         Instances.SELF_ATTENDEE_STATUS,
         Instances.OWNER_ACCOUNT,
+        Instances.CALENDAR_ID,
       )
     val events = mutableListOf<CalendarEvent>()
     try {
@@ -52,7 +83,7 @@ class CalendarSource(
         .query(uri, projection, "${Instances.VISIBLE} = 1", null, "${Instances.BEGIN} ASC")
         ?.use { cursor ->
           while (cursor.moveToNext()) {
-            if (CalendarEvents.isHolidayCalendar(cursor.getString(6))) continue
+            if (!CalendarEvents.reads(cursor.getLong(7), cursor.getString(6), chosen)) continue
             events +=
               CalendarEvent(
                 title = cursor.getString(0).orEmpty(),

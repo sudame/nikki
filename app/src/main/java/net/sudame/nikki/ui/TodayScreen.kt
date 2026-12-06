@@ -30,8 +30,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -184,8 +187,36 @@ private fun HeaderEvents(
   val shown = events.allDay + events.unmatched
   if (shown.isEmpty()) return
   Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-    shown.forEach { EventLine(it, date, zone, TextAlign.Center) }
+    EventLines(shown, date, zone, TextAlign.Center)
   }
+}
+
+/**
+ * 予定を [CalendarEvents.MAX_SHOWN] 件まで並べ、残りは「ほか n 件」と畳む。押すと残りも出し、もう一度押すと畳む。
+ * 開いたかどうかは日と予定の並びで覚え、別の日や読み直した予定では畳んだ形に戻す。
+ */
+@Composable
+private fun EventLines(
+  events: List<CalendarEvent>,
+  date: LocalDate,
+  zone: ZoneId,
+  align: TextAlign = TextAlign.Start,
+) {
+  var open by remember(date, events) { mutableStateOf(false) }
+  val folded = CalendarEvents.fold(events)
+  (if (open) events else folded.shown).forEach { EventLine(it, date, zone, align) }
+  if (folded.hidden == 0) return
+  Text(
+    if (open) "たたむ" else "ほか ${folded.hidden} 件",
+    fontSize = 12.sp,
+    color = Palette.faint,
+    textAlign = align,
+    modifier =
+      Modifier
+        .clip(RoundedCornerShape(4.dp))
+        .clickable { open = !open }
+        .padding(vertical = 2.dp),
+  )
 }
 
 /** 予定 1 件を「10:00〜11:00 定例会議」のように小さく 1 行で出す。 */
@@ -336,7 +367,7 @@ private fun StayRow(
       val parts = listOfNotNull("〜$end", Format.duration(entry.endMs - entry.startMs), entry.steps.takeIf { it > 0 }?.let(Format::steps))
       Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(top = 2.dp))
       // その時刻にあったカレンダーの予定
-      events.forEach { EventLine(it, date, zone) }
+      EventLines(events, date, zone)
       Extras(entry.photos, entry.notes)
     }
   }
