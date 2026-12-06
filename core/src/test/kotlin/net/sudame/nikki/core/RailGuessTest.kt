@@ -385,12 +385,28 @@ class RailGuessTest {
   }
 
   @Test
-  fun `同じ時刻の点が重なっていれば、精度のよい方を先に見る`() {
-    // 着いた時刻に、駅から 250m 離れた精度 120m の点が先に入っていた
+  fun `降りた後の点と同じ時刻に、降りた駅の前にない点があれば、精度の値によらず当てない`() {
+    // 着いた時刻に、実C の上の精度 10m の点と、実C から 250m 離れた精度 120m の点が入っていた
     val arrived = at(9) + 280_000L
     val coarse = point(arrived, -105000.0 - 250.0, 2800.0, accuracyM = 120f)
-    val move = realHop(0.0, 0.0, seconds = 280).let { m -> m.copy(path = listOf(coarse) + m.path).let { it.copy(path = it.path.sortedBy { p -> p.timeMs }) } }
-    assertEquals(listOf(listOf("実A"), listOf("実C")), route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L)?.stations)
+    val move = realHop(0.0, 0.0, seconds = 280).let { m -> m.copy(path = (listOf(coarse) + m.path).sortedBy { it.timeMs }) }
+    assertNull(route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L))
+  }
+
+  @Test
+  fun `乗る前の点と同じ時刻に、乗る駅の前にない点があれば、精度の値によらず当てない`() {
+    // 9:00 に、実A の上の精度 10m の点と、実A から 150m・相A の上の精度 15m の点が入っていた
+    val other = point(at(9), -105000.0 + 150.0, 0.0, accuracyM = 15f)
+    val move = realHop(0.0, 10.0, seconds = 280).let { m -> m.copy(path = (m.path + other).sortedBy { it.timeMs }) }
+    assertNull(route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L))
+  }
+
+  @Test
+  fun `乗る前の点の 5 秒前に、乗る駅の前にない点があれば当てない`() {
+    // 9:00 に実A の上で点が取れ、その 4 秒前に実A から 300m 西で点が取れていた
+    val before = point(at(9) - 4_000L, -105000.0, -300.0)
+    val move = realHop(0.0, 10.0, seconds = 280).let { m -> m.copy(path = (m.path + before).sortedBy { it.timeMs }) }
+    assertNull(route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L))
   }
 
   @Test

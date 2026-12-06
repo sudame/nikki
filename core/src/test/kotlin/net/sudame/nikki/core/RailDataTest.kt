@@ -263,6 +263,30 @@ class RailDataTest {
   }
 
   @Test
+  fun `乗る前の点と同じ時刻に別の路線の霞ヶ関の上の点があれば、精度の値によらず付けない`() {
+    // 9:00 に、日比谷線の霞ヶ関の上の精度 10m の点と、丸ノ内線の霞ヶ関の上の精度 15m の点が入っていた。
+    // 降りた点は日比谷線の銀座から 30m、丸ノ内線の銀座から 160m ほど
+    val hibiya = station("霞ヶ関", "日比谷線")
+    val marunouchi = station("霞ヶ関", "丸ノ内線")
+    val alighted = shifted(station("銀座", "日比谷線"), station("銀座", "丸ノ内線"), -30.0)
+    val arrived = at(9) + 90_000L
+    val path =
+      (55..59).map { at(hibiya, at(8, it)) } + at(hibiya, at(9)).copy(accuracyM = 10f) +
+        LocationPoint(at(9), marunouchi.latitude, marunouchi.longitude, 15f) +
+        (0..3).map { alighted(arrived + it * MINUTE) }
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    assertNull(RailGuess.guess(move, at(9), arrived, MoveMode.VEHICLE, network))
+  }
+
+  @Test
+  fun `駅の間が 500m に満たない市電の 1 駅の乗車に、そばの地下鉄の路線名を付けない`() {
+    // 札幌の市電で西4丁目からすすきのへ 1 駅乗った。南北線の大通とすすきのがそばにある
+    val from = station("西4丁目", "都心線")
+    val to = station("すすきの", "都心線")
+    assertNull(hopBetween(shifted(from, from, 0.0), shifted(to, to, 0.0), seconds = 75))
+  }
+
+  @Test
   fun `山手線のように JR の線名の境目をまたぐ乗車には付けない`() {
     // 新橋から秋葉原は、N02 では東海道線と東北線に分かれていて、山手線の駅がない
     val from = station("新橋", "東海道線")
