@@ -61,6 +61,8 @@ import net.sudame.nikki.core.MoveEntry
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
 import net.sudame.nikki.core.StayEntry
+import net.sudame.nikki.core.YearsAgo
+import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.nikki
 import net.sudame.nikki.sources.PhotoSource
 import net.sudame.nikki.sources.PlaceName
@@ -77,6 +79,8 @@ data class TodayActions(
   val onNext: () -> Unit,
   val onEntry: (Entry) -> Unit,
   val onDayNote: () -> Unit,
+  /** 1 年前の今日から、その日へ移る。 */
+  val onDate: (LocalDate) -> Unit,
   val setup: SetupActions,
 )
 
@@ -116,8 +120,13 @@ fun TodayScreen(
       items(timeline.entries, key = { "${it::class.simpleName}-${it.startMs}" }) { entry ->
         val ongoing = isToday && entry == timeline.entries.last() && entry is StayEntry && now - entry.endMs < NOW_WINDOW_MS
         when (entry) {
-          is StayEntry -> StayRow(entry, day.names[entry.startMs], ongoing, day.date, state.zone) { actions.onEntry(entry) }
-          is MoveEntry -> MoveRow(entry, day.date, state.zone) { actions.onEntry(entry) }
+          is StayEntry -> {
+            StayRow(entry, day.names[entry.startMs], entry.startMs in day.firstVisits, ongoing, day.date, state.zone) { actions.onEntry(entry) }
+          }
+
+          is MoveEntry -> {
+            MoveRow(entry, day.date, state.zone) { actions.onEntry(entry) }
+          }
         }
       }
       if (timeline.entries.isEmpty()) item(key = "empty") { EmptyDay(isToday) }
@@ -126,6 +135,12 @@ fun TodayScreen(
       }
     }
     item(key = "dayNote") { DayNoteCard(day.dayNote, day.dayNoteLoaded, actions.onDayNote) }
+    items(day.yearsAgo, key = { "yearsAgo-${it.date}" }) { glance ->
+      YearsAgoRow(glance, day.yearsAgoNames) {
+        scope.launch { listState.scrollToItem(0) }
+        actions.onDate(glance.date)
+      }
+    }
   }
 }
 
@@ -262,6 +277,7 @@ private fun Rail(
 private fun StayRow(
   entry: StayEntry,
   autoName: PlaceName?,
+  first: Boolean,
   ongoing: Boolean,
   date: LocalDate,
   zone: ZoneId,
@@ -274,7 +290,10 @@ private fun StayRow(
   Rail(Format.clock(entry.startMs, date, zone), Palette.stay, dashed = false, onClick = onClick) {
     Card {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink, modifier = Modifier.weight(1f))
+        Text(name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink, modifier = Modifier.weight(1f, fill = false))
+        // はじめて来た場所には、名前の横に小さく添えるだけにする
+        if (first) Text("はじめて", fontSize = 11.sp, color = Palette.sub, modifier = Modifier.padding(start = 6.dp))
+        Spacer(Modifier.weight(1f))
         if (ongoing) Text("いまここ", fontSize = 11.sp, color = Palette.accent, fontWeight = FontWeight.Bold)
       }
       // Places API から引いた名前には、規約どおり帰属を添える
@@ -381,6 +400,34 @@ private fun Thumbnail(
   }
   Box(modifier.clip(RoundedCornerShape(10.dp)).background(Palette.line)) {
     bitmap?.let { Image(it, contentDescription = "写真", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().fillMaxHeight()) }
+  }
+}
+
+/** 1 年前の今日。見出しと主な滞在の名前、小さな写真を控えめに並べる。押すとその日へ移る。 */
+@Composable
+private fun YearsAgoRow(
+  glance: YearsAgoGlance,
+  names: Map<Long, PlaceName>,
+  onClick: () -> Unit,
+) {
+  val labels = glance.stays.mapNotNull { entry -> entry.place?.name?.ifBlank { null } ?: names[entry.startMs]?.text }
+  Column(
+    Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(16.dp))
+      .clickable(onClick = onClick)
+      .padding(horizontal = 4.dp, vertical = 6.dp),
+  ) {
+    Text("${YearsAgo.label(glance.years)}　${glance.date.year}年${Format.date(glance.date)}", fontSize = 12.sp, color = Palette.sub)
+    if (labels.isNotEmpty()) Text(labels.joinToString("、"), fontSize = 14.sp, color = Palette.ink, modifier = Modifier.padding(top = 2.dp))
+    // Places API から引いた名前があれば、規約どおり帰属を添える
+    val fromGoogle = glance.stays.any { entry -> entry.place?.name.isNullOrBlank() && names[entry.startMs]?.fromGoogle == true }
+    if (fromGoogle) GoogleMapsAttribution()
+    if (glance.photos.isNotEmpty()) {
+      Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        glance.photos.forEach { Thumbnail(it.id, Modifier.size(40.dp)) }
+      }
+    }
   }
 }
 

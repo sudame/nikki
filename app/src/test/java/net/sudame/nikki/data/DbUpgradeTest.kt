@@ -3,8 +3,10 @@ package net.sudame.nikki.data
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
+import net.sudame.nikki.core.FirstVisit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -39,6 +41,27 @@ class DbUpgradeTest {
     // 版 3 と 4 で足した表も使える
     assertEquals(0, repository.importedVisits(0, 1000).size)
     assertNull(repository.placeRef("x"))
+  }
+
+  @Test
+  fun `版 7 から上げると、場所で点を引く索引が足され、点はそのまま残る`() {
+    val name = "upgrade7.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("DROP INDEX point_spot")
+      db.execSQL("INSERT INTO point (time_ms, latitude, longitude, accuracy) VALUES (100, 35.0, 139.0, 10.0)")
+      db.version = 7
+    }
+
+    val db = Db(context, name)
+    val indexes =
+      db.readableDatabase.rawQuery("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'point'", null).use { c ->
+        buildList { while (c.moveToNext()) add(c.getString(0)) }
+      }
+    assertTrue("point_spot" in indexes)
+    val repository = Repository(db)
+    assertTrue(repository.visitedBefore(FirstVisit.Probe(35.0, 139.0, FirstVisit.NEAR_M, beforeMs = 1000)))
   }
 
   @Test

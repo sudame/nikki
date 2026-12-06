@@ -3,9 +3,12 @@ package net.sudame.nikki.data
 import androidx.test.core.app.ApplicationProvider
 import net.sudame.nikki.core.ActivityEvent
 import net.sudame.nikki.core.ActivityKind
+import net.sudame.nikki.core.FirstVisit
 import net.sudame.nikki.core.LocationPoint
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -79,6 +82,34 @@ class RepositoryTest {
 
     repository.saveDayNote(date, "")
     assertEquals("", repository.dayNote(date))
+  }
+
+  @Test
+  fun `いちばん古い点は取り込んだ分も含める`() {
+    assertNull(repository.firstPointTime())
+    repository.addPoint(LocationPoint(500, 35.0, 139.0, 10f))
+    repository.replaceImported { it.points(listOf(LocationPoint(200, 35.0, 139.0, 10f))) }
+    assertEquals(200L, repository.firstPointTime())
+    assertEquals(500L, repository.firstRecordedTime())
+  }
+
+  @Test
+  fun `前に近くの点があれば来たことがある`() {
+    // 架空の地点から北へ 30m と 80m
+    repository.addPoint(LocationPoint(100, 35.00027, 139.0, 10f))
+    repository.addPoint(LocationPoint(100, 35.00072, 139.0, 10f))
+    val probe = FirstVisit.Probe(35.0, 139.0, FirstVisit.NEAR_M, beforeMs = 1000)
+    assertTrue(repository.visitedBefore(probe))
+    // その点より前までしか見なければ、来たことはない
+    assertFalse(repository.visitedBefore(probe.copy(beforeMs = 100)))
+    // 遠い点だけなら、来たことはない
+    assertFalse(repository.visitedBefore(probe.copy(latitude = 35.0012)))
+  }
+
+  @Test
+  fun `精度の悪い点では来たことにしない`() {
+    repository.addPoint(LocationPoint(100, 35.0, 139.0, 150f))
+    assertFalse(repository.visitedBefore(FirstVisit.Probe(35.0, 139.0, FirstVisit.NEAR_M, beforeMs = 1000)))
   }
 
   @Test

@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class Db(
   context: Context,
   name: String? = "nikki.db",
-) : SQLiteOpenHelper(context, name, null, 7) {
+) : SQLiteOpenHelper(context, name, null, 8) {
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -26,6 +26,7 @@ class Db(
       """,
     )
     db.execSQL("CREATE INDEX point_time ON point(time_ms)")
+    createPointSpot(db)
     db.execSQL(
       """
       CREATE TABLE activity (
@@ -94,6 +95,14 @@ class Db(
     )
   }
 
+  /**
+   * 場所で点を引く索引。はじめて来た場所かを確かめるとき、近くの点だけを読むのに使う（`Repository.visitedBefore`）。
+   * 時刻の索引だけでは、過去の点をすべて読むことになる。時刻と精度も含め、表を読まずに索引だけで絞れるようにする。
+   */
+  private fun createPointSpot(db: SQLiteDatabase) {
+    db.execSQL("CREATE INDEX IF NOT EXISTS point_spot ON point(latitude, longitude, time_ms, accuracy)")
+  }
+
   /** 取り込んだ Google のタイムラインの滞在。施設の名前を引くために、場所 ID を残す。 */
   private fun createImportedVisit(db: SQLiteDatabase) {
     db.execSQL(
@@ -137,6 +146,8 @@ class Db(
     if (oldVersion < 7) {
       db.execSQL("DELETE FROM place_ref")
     }
+    // 版 8：はじめて来た場所かを確かめるため、場所で点を引く索引を足す
+    if (oldVersion < 8) createPointSpot(db)
   }
 }
 

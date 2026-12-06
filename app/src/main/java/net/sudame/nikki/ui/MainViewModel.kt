@@ -20,7 +20,9 @@ import net.sudame.nikki.core.DayClock
 import net.sudame.nikki.core.DayInput
 import net.sudame.nikki.core.DaySummary
 import net.sudame.nikki.core.DayTimeline
+import net.sudame.nikki.core.FirstVisit
 import net.sudame.nikki.core.Format
+import net.sudame.nikki.core.ImportedVisit
 import net.sudame.nikki.core.ImportedVisits
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.Months
@@ -32,6 +34,8 @@ import net.sudame.nikki.core.RankedCandidate
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.Timeline
+import net.sudame.nikki.core.YearsAgo
+import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.nikki
 import net.sudame.nikki.sources.ImportResult
 import net.sudame.nikki.sources.PlaceName
@@ -40,6 +44,7 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.util.concurrent.ConcurrentHashMap
 
 /** 記録に要る許可がそろっているか。 */
 data class Setup(
@@ -66,6 +71,12 @@ data class DayState(
   val dayNote: String = "",
   /** 1 日の一言を読み終えたか。読み終わる前に開くと、空の欄で上書きしてしまう。 */
   val dayNoteLoaded: Boolean = false,
+  /** はじめて来た場所の滞在。滞在の始まりの時刻で引く。 */
+  val firstVisits: Set<Long> = emptySet(),
+  /** 1 年前・2 年前…の同じ日のふり返り。新しい順。 */
+  val yearsAgo: List<YearsAgoGlance> = emptyList(),
+  /** [yearsAgo] の滞在に自動で付けた名前。滞在の始まりの時刻で引く。 */
+  val yearsAgoNames: Map<Long, PlaceName> = emptyMap(),
 )
 
 data class MonthState(
@@ -117,6 +128,18 @@ class MainViewModel(
   /** シートで出した候補。同じ場所でシートを開き直したときに、問い合わせ直さない。 */
   private val candidateCache = mutableMapOf<String, List<PlaceCandidate>>()
 
+  /**
+   * はじめて来た場所かを確かめた結果。過去の点は記録を続けても増えないので、アプリを開いている間は覚える。取り込むと消す。
+   * 日を行き来するたびに過去の点を読み直さないためである。
+   */
+  private val firstVisitCache = ConcurrentHashMap<FirstVisit.Probe, Boolean>()
+
+  /** 1 年前の今日のふり返り。日付で引く。取り込みや場所の編集で消す。 */
+  private val yearsAgoCache = ConcurrentHashMap<LocalDate, List<YearsAgoGlance>>()
+
+  /** 記録のいちばん古い点の時刻。取り込むと変わるので、そのときに消す。 */
+  @Volatile private var firstPointMs: Long? = null
+
   /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。 */
   fun refresh() {
     val now = DayClock.dateOf(System.currentTimeMillis(), zone)
@@ -155,8 +178,80 @@ class MainViewModel(
             return@launch
           }
         _state.update { it.copy(day = it.day.copy(timeline = timeline)) }
+        markFirstVisits(date, timeline)
+        val glances = loadYearsAgo(date)
         nameStays(date, timeline)
+        nameYearsAgo(date, glances)
       }
+  }
+
+  private fun firstPointTime(): Long? = firstPointMs ?: app.repository.firstPointTime().also { firstPointMs = it }
+
+  /** はじめて来た場所の滞在に印を付ける。判定は `FirstVisit`、点を読むのは場所の索引で近くだけ。 */
+  private suspend fun markFirstVisits(
+    date: LocalDate,
+    timeline: DayTimeline,
+  ) {
+    val firsts =
+      withContext(Dispatchers.IO) {
+        val firstMs = firstPointTime()
+        timeline.entries
+          .filterIsInstance<StayEntry>()
+          .filter { entry ->
+            val probe = FirstVisit.probe(entry.segment, entry.place, firstMs) ?: return@filter false
+            firstVisitCache.getOrPut(probe) { !app.repository.visitedBefore(probe) }
+          }.map { it.startMs }
+          .toSet()
+      }
+    _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(firstVisits = firsts)) }
+  }
+
+  /** 1 年前・2 年前…の同じ日のふり返りを組み立てる。名前はあとで引く。 */
+  private suspend fun loadYearsAgo(date: LocalDate): List<YearsAgoGlance> {
+    val glances =
+      yearsAgoCache[date] ?: withContext(Dispatchers.IO) {
+        YearsAgo
+          .dates(date, firstPointTime(), zone)
+          .mapNotNull { (years, past) -> YearsAgo.glance(years, buildPastDay(past)) }
+          .also { yearsAgoCache[date] = it }
+      }
+    _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgo = glances)) }
+    return glances
+  }
+
+  /** ふり返りに使うだけの、過去の日のタイムライン。歩数・一言・移動の手段は使わないので読まない。写真の位置も読まない。 */
+  private fun buildPastDay(date: LocalDate): DayTimeline {
+    val start = DayClock.startOf(date, zone)
+    val end = DayClock.endOf(date, zone)
+    val margin = 12 * 3_600_000L
+    val input =
+      DayInput(
+        points = app.repository.points(start - margin, end + margin),
+        steps = emptyList(),
+        photos = app.photos.read(start, end, withLocation = false),
+        notes = emptyList(),
+        places = app.repository.places(),
+        activities = emptyList(),
+      )
+    return Timeline.build(date, zone, input)
+  }
+
+  private suspend fun nameYearsAgo(
+    date: LocalDate,
+    glances: List<YearsAgoGlance>,
+  ) {
+    for (glance in glances) {
+      val visits =
+        withContext(Dispatchers.IO) {
+          app.repository.importedVisits(DayClock.startOf(glance.date, zone), DayClock.endOf(glance.date, zone))
+        }
+      for (entry in glance.stays) {
+        val name = withContext(Dispatchers.IO) { autoName(entry, visits) } ?: continue
+        _state.update {
+          if (it.day.date != date) it else it.copy(day = it.day.copy(yearsAgoNames = it.day.yearsAgoNames + (entry.startMs to name)))
+        }
+      }
+    }
   }
 
   private suspend fun buildDay(date: LocalDate): DayTimeline {
@@ -184,29 +279,33 @@ class MainViewModel(
     // 取り込んだ日なら、Google の滞在の場所 ID から施設の名前を引ける
     val visits = withContext(Dispatchers.IO) { app.repository.importedVisits(timeline.startMs, timeline.endMs) }
     timeline.entries.filterIsInstance<StayEntry>().forEach { entry ->
-      val stay = entry.segment
-      val place = entry.place
-      val name =
-        withContext(Dispatchers.IO) {
-          when {
-            // 本人が付けた名前があれば、それを使う（画面は place.name を出す）
-            place != null && place.name.isNotBlank() -> {
-              null
-            }
-
-            // 候補から選んだだけの場所は、覚えた場所 ID から名前を引く。引けなければ（施設が消えた、キーがないなど）、近くの施設や町名で補う。本人が選んだ場所なので、Jev には問わない（滞在を渡さない）
-            place?.placeId != null -> {
-              app.placeNamer.nameOf(place.placeId!!)?.let { PlaceName(it, fromGoogle = true) }
-                ?: app.placeNamer.name(stay.latitude, stay.longitude)
-            }
-
-            else -> {
-              app.placeNamer.name(stay.latitude, stay.longitude, ImportedVisits.placeIdFor(stay, visits), stay)
-            }
-          }
-        } ?: return@forEach
+      val name = withContext(Dispatchers.IO) { autoName(entry, visits) } ?: return@forEach
       _state.update {
         if (it.day.date != date) it else it.copy(day = it.day.copy(names = it.day.names + (entry.startMs to name)))
+      }
+    }
+  }
+
+  /** 本人が付けた名前のない滞在に、自動で付ける名前。本人が付けた名前があれば null（画面は place.name を出す）。 */
+  private suspend fun autoName(
+    entry: StayEntry,
+    visits: List<ImportedVisit>,
+  ): PlaceName? {
+    val stay = entry.segment
+    val place = entry.place
+    return when {
+      place != null && place.name.isNotBlank() -> {
+        null
+      }
+
+      // 候補から選んだだけの場所は、覚えた場所 ID から名前を引く。引けなければ（施設が消えた、キーがないなど）、近くの施設や町名で補う。本人が選んだ場所なので、Jev には問わない（滞在を渡さない）
+      place?.placeId != null -> {
+        app.placeNamer.nameOf(place.placeId!!)?.let { PlaceName(it, fromGoogle = true) }
+          ?: app.placeNamer.name(stay.latitude, stay.longitude)
+      }
+
+      else -> {
+        app.placeNamer.name(stay.latitude, stay.longitude, ImportedVisits.placeIdFor(stay, visits), stay)
       }
     }
   }
@@ -337,6 +436,10 @@ class MainViewModel(
           Log.w(TAG, "タイムラインを取り込めなかった", e)
           "取り込めませんでした。Google マップのタイムラインから書き出した JSON か確かめてください。前に取り込んだ分はそのまま残っています。"
         }
+      // 取り込むと過去の点が入れ替わるので、点から確かめた結果を忘れる
+      firstVisitCache.clear()
+      yearsAgoCache.clear()
+      firstPointMs = null
       _state.update { it.copy(importing = ImportState(message = message)) }
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
@@ -356,6 +459,8 @@ class MainViewModel(
   private fun write(block: () -> Unit) {
     viewModelScope.launch {
       withContext(Dispatchers.IO) { block() }
+      // 名前付きの場所が変わると、ふり返りの滞在の名前も変わる
+      yearsAgoCache.clear()
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
       loadPlaces()
