@@ -135,6 +135,12 @@ object RailGuess {
    */
   private const val RIVAL_SLACK_M = 100.0
 
+  /** 短い乗車で比べる相手にする駅の、乗り降りした点からの距離の上限。 */
+  private const val RIVAL_MAX_M = 300.0
+
+  /** 同じ時刻の点が重なっていれば精度のよい方を先にする。保存した順で「最初の点」が変わらないようにする。 */
+  private val SAME_TIME_ORDER = compareBy<LocationPoint>({ it.timeMs }, { it.accuracyM })
+
   private const val SHINKANSEN = "新幹線"
 
   /** 乗り換え 2 回の候補を調べる上限。これを超えたら絞れないとみなす。 */
@@ -175,7 +181,7 @@ object RailGuess {
     val allowNoFit = knownTrain || (rideEnd - rideStart >= UNDERGROUND_MS && middle.isEmpty())
     // 短い移動でも、駅の前から同じ路線の駅の前へ電車らしい速さで着いていれば、比べる点がなくても認める。
     // 比べる点がない候補をもともと認める場面（電車と分かっているか、地下にいたらしい）では使わず、これまでと同じ決め方にする
-    val hop = if (allowNoFit) null else Hop(network, anchors, move.path, rideStart, rideEnd)
+    val hop = if (allowNoFit) null else Hop(network, anchors.sortedWith(SAME_TIME_ORDER), move.path, rideStart, rideEnd)
     val scorer = Scorer(network, ridePoints, hop)
     val sure = { c: Scored -> c.hop || (nearest(network, boardedAt, c.origin) && nearest(network, leftAt, c.destination)) }
     // 出発の駅から乗れる路線に途中で乗り換える乗り継ぎや、到着の駅を通る路線から乗り換える乗り継ぎは、遠回りなので外す
@@ -410,8 +416,8 @@ object RailGuess {
      * 速さの下限や線路との合い方では絞らない
      */
     fun rivals(c: Scored): Boolean =
-      distance(left, c.origin) <= distance(left, origin) + RIVAL_SLACK_M &&
-        distance(arrived, c.destination) <= distance(arrived, destination) + RIVAL_SLACK_M &&
+      distance(left, c.origin) <= min(distance(left, origin) + RIVAL_SLACK_M, RIVAL_MAX_M) &&
+        distance(arrived, c.destination) <= min(distance(arrived, destination) + RIVAL_SLACK_M, RIVAL_MAX_M) &&
         c.lengthM / HOP_MAX_SPEED * 1000 + TRANSFER_MIN_MS * c.transfers <= ms
 
     private fun distance(

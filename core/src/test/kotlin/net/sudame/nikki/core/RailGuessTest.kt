@@ -104,6 +104,16 @@ class RailGuessTest {
         val far = line("偽線", straightLine(-94680.0 to 0.0, -94680.0 to 2000.0))
         station("偽A", far, -94680.0, 0.0)
         station("偽C", far, -94680.0, 2000.0)
+        // 実線と、その乗る駅の 150m 横の駅から乗り換えて、降りる駅の 155m 横の駅へ着く 2 つの路線
+        val real = line("実線", straightLine(-105000.0 to 0.0, -105000.0 to 2800.0))
+        station("実A", real, -105000.0, 0.0)
+        station("実C", real, -105000.0, 2800.0)
+        val rival1 = line("相線", straightLine(-104850.0 to 0.0, -104000.0 to 0.0))
+        station("相A", rival1, -104850.0, 0.0)
+        station("相B", rival1, -104000.0, 0.0)
+        val rival2 = line("相二線", listOf(-104000.0 to 100.0, -104000.0 to 2800.0, -104845.0 to 2800.0))
+        station("相二B", rival2, -104000.0, 100.0)
+        station("相二C", rival2, -104845.0, 2800.0)
         // 降りた駅の 300m 先に隣の駅がある路線
         val single = line("単線", straightLine(-65000.0 to 0.0, -65000.0 to 4000.0))
         station("単A", single, -65000.0, 0.0)
@@ -334,6 +344,35 @@ class RailGuessTest {
   fun `乗り降りした点が 2 つの路線の駅の中ほどにあれば、短い移動には当てない`() {
     // 点は真線の駅から 149m、偽線の駅から 171m。駅を探す 150m の境目で片方だけが残るが、どちらとも決められない
     assertNull(route(shortHop(0.0, 2000.0, seconds = 150, northM = -95000.0 + 149.0), MoveMode.VEHICLE, at(9, 1), at(9, 2) + 30_000L))
+  }
+
+  /** 北へ -105000m + [fromNorthM] の所で待ち 9:00 に出て、[seconds] 秒後に -105000m + [toNorthM]、東 2800m の所で点が取れた移動。 */
+  private fun realHop(
+    fromNorthM: Double,
+    toNorthM: Double,
+    seconds: Int,
+    extra: List<LocationPoint> = emptyList(),
+  ): Move {
+    val arrived = at(9) + seconds * 1000L
+    val path = still(at(8, 55), at(9), -105000.0 + fromNorthM) + extra + (0..3).map { point(arrived + it * MINUTE, -105000.0 + toNorthM, 2800.0) }
+    return Move(path.first().timeMs, path.last().timeMs, path)
+  }
+
+  @Test
+  fun `降りた点から本物の駅の方がはっきり近ければ、乗る側で競る乗り継ぎがあっても当てる`() {
+    // 乗る前の点から実A は 50m、相A は 100m で競る。降りた後の点から実C は 10m、相二C は 145m で、実C に決まる
+    val ride = route(realHop(50.0, 10.0, seconds = 280), MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L)
+    assertEquals(listOf("実線"), ride?.lines)
+    assertEquals(listOf(listOf("実A"), listOf("実C")), ride?.stations)
+  }
+
+  @Test
+  fun `同じ時刻の点が重なっていれば、精度のよい方を先に見る`() {
+    // 着いた時刻に、駅から 250m 離れた精度 120m の点が先に入っていた
+    val arrived = at(9) + 280_000L
+    val coarse = point(arrived, -105000.0 - 250.0, 2800.0, accuracyM = 120f)
+    val move = realHop(0.0, 0.0, seconds = 280).let { m -> m.copy(path = listOf(coarse) + m.path).let { it.copy(path = it.path.sortedBy { p -> p.timeMs }) } }
+    assertEquals(listOf(listOf("実A"), listOf("実C")), route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L)?.stations)
   }
 
   @Test
