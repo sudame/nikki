@@ -162,6 +162,58 @@ class RailDataTest {
     assertEquals(listOf(listOf("学芸大学"), listOf("自由が丘")), route?.stations)
   }
 
+  /**
+   * [from] の駅から [toward] の駅の方へ線路をたどり、[from] から [m] だけ離れた線路の上の所。
+   * 線路の網の端は駅から数十 m ずれていることがあるので、線路の始まりからではなく、線路の上で駅にいちばん近い所からたどって測る。
+   */
+  private fun onTrack(
+    from: RailStation,
+    toward: RailStation,
+    m: Double,
+  ): (Long) -> LocationPoint {
+    val track = network.track(from, toward)!!
+    val samples =
+      (0 until track.latitudes.size - 1).flatMap { i ->
+        (0 until 100).map { k ->
+          val r = k / 100.0
+          track.latitudes[i] + (track.latitudes[i + 1] - track.latitudes[i]) * r to
+            track.longitudes[i] + (track.longitudes[i + 1] - track.longitudes[i]) * r
+        }
+      }
+    val distances = samples.map { (lat, lon) -> Geo.distanceM(lat, lon, from.latitude, from.longitude) }
+    val closest = distances.indices.minBy { distances[it] }
+    val (lat, lon) = samples[(closest until samples.size).first { distances[it] >= m }]
+    return { t -> LocationPoint(t, lat, lon, 15f) }
+  }
+
+  @Test
+  fun `地下にいたらしい長い乗車で、降りた駅を通り過ぎて記録が途切れたら、駅の名前を出さない`() {
+    // 学芸大学から乗り、途中の点はなく、自由が丘に止まって点が取れ、そのまま田園調布の方へ 170m 進んだ線路の上で記録が途切れた
+    val from = station("学芸大学", "東横線")
+    val passed = station("自由が丘", "東横線")
+    val next = station("田園調布", "東横線")
+    val wait = (55..59).map { at(from, at(8, it)) } + at(from, at(9))
+    val path = wait + at(passed, at(9, 7)) + onTrack(passed, next, 170.0)(at(9, 7) + 40_000L)
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    val route = RailGuess.guess(move, at(9), at(9, 8), MoveMode.VEHICLE, network)
+    assertEquals(listOf("東横線"), route?.lines)
+    assertEquals(emptyList<List<String>>(), route?.stations)
+  }
+
+  @Test
+  fun `電車と分かっている乗車で、降りた駅を通り過ぎて記録が途切れたら、駅の名前を出さない`() {
+    val from = station("青砥", "京成本線")
+    val passed = station("京成船橋", "京成本線")
+    val next = station("大神宮下", "京成本線")
+    val path =
+      listOf(at(from, at(9))) + along(from, passed, at(9), at(9, 20)) + at(passed, at(9, 20)) + at(passed, at(9, 20) + 30_000L) +
+        onTrack(passed, next, 170.0)(at(9, 21) + 10_000L)
+    val move = Move(at(9), path.last().timeMs, path)
+    val route = RailGuess.guess(move, move.startMs, move.endMs, MoveMode.TRAIN, network)
+    assertEquals(listOf("京成本線"), route?.lines)
+    assertEquals(emptyList<List<String>>(), route?.stations)
+  }
+
   @Test
   fun `駅前から隣の駅前へバスほどの速さで着いた乗り物には付けない`() {
     val from = station("学芸大学", "東横線")

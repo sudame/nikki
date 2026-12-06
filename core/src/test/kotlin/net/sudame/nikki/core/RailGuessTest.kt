@@ -704,6 +704,97 @@ class RailGuessTest {
   }
 
   @Test
+  fun `地下にいたらしい長い乗車で、駅に止まってから線路の上を先へ進んで記録が途切れたら、降りた駅を出さず路線名だけを出す`() {
+    // 短A から乗り、途中の点はなく、9:07 に短C に止まって点が取れ、そのまま先へ走り出して、短C から 170m 先の線路の上で記録が途切れた
+    val wait = still(at(8, 55), at(9), SHORT_NORTH_M)
+    val out = listOf(point(at(9, 7), SHORT_NORTH_M, 3000.0), point(at(9, 7) + 40_000L, SHORT_NORTH_M, 3170.0))
+    val path = wait + out
+    val ride = route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.VEHICLE, at(9), at(9, 8))
+    assertEquals(listOf("短線"), ride?.lines)
+    assertEquals(emptyList<List<String>>(), ride?.stations)
+  }
+
+  @Test
+  fun `駅を通り過ぎた先の点と同じ時刻に駅の上の点があっても、並び順によらず降りた駅を出さない`() {
+    // 短C に止まったあと、短C から 210m 先の線路の上の点と、短C の上の点が同じ時刻で入っていた。210m 先の点は駅を探す範囲の外にある
+    val wait = still(at(8, 55), at(9), SHORT_NORTH_M)
+    val stop = point(at(9, 7), SHORT_NORTH_M, 3000.0)
+    val beyond = point(at(9, 7) + 40_000L, SHORT_NORTH_M, 3210.0)
+    val onStation = point(at(9, 7) + 40_000L, SHORT_NORTH_M, 3000.0)
+    val answers =
+      listOf(listOf(beyond, onStation), listOf(onStation, beyond)).map { twins ->
+        val path = wait + stop + twins
+        route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.VEHICLE, at(9), at(9, 8))?.let { it.lines to it.stations }
+      }
+    assertEquals(listOf(listOf("短線") to emptyList<List<String>>(), listOf("短線") to emptyList()), answers)
+  }
+
+  @Test
+  fun `電車と分かっている乗車で、駅に止まってから線路の上を先へ進んで記録が途切れたら、降りた駅を出さず路線名だけを出す`() {
+    // 東A から東B まで点が取れ、東B に止まったあと、東B から 170m 先の線路の上で記録が途切れた
+    val train = ride(0.0 to 0.0, 0.0 to 5000.0).path
+    val stop = point(train.last().timeMs + 30_000L, 0.0, 5000.0)
+    val beyond = point(stop.timeMs + 40_000L, 0.0, 5170.0)
+    val path = train + stop + beyond
+    val ride = route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.TRAIN)
+    assertEquals(listOf("東西線"), ride?.lines)
+    assertEquals(emptyList<List<String>>(), ride?.stations)
+  }
+
+  @Test
+  fun `駅に止まってから線路を離れて歩き出したなら、170m 離れても降りた駅を出す`() {
+    // 東B に止まって降り、線路から 170m 北の出口の方へ歩いて記録が途切れた
+    val train = ride(0.0 to 0.0, 0.0 to 5000.0).path
+    val stop = point(train.last().timeMs + 30_000L, 0.0, 5000.0)
+    val out = point(stop.timeMs + 40_000L, -170.0, 5000.0)
+    val path = train + stop + out
+    assertEquals(listOf(listOf("東A"), listOf("東B")), route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.TRAIN)?.stations)
+  }
+
+  @Test
+  fun `駅の 170m 先の線路の上で着いても、そこで止まってから線路を離れて歩いたなら、降りた駅を出す`() {
+    // 東B を 170m 過ぎたホームの端で止まり、30 秒後もそこにいて、2 分後に線路から 150m 南へ歩いていた
+    val train = ride(0.0 to 0.0, 0.0 to 5170.0).path
+    val end = train.last().timeMs
+    val out = listOf(point(end + 30_000L, 0.0, 5170.0), point(end + 150_000L, -150.0, 5170.0))
+    val path = train + out
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    assertEquals(listOf(listOf("東A"), listOf("東B")), route(move, MoveMode.TRAIN, toMs = end)?.stations)
+  }
+
+  @Test
+  fun `駅の手前の線路の上で着いた点が取れても、そのあと駅で止まっていれば降りた駅を出す`() {
+    // 東B の 170m 手前で速さが落ち、90 秒後から東B で止まっていた
+    val train = ride(0.0 to 0.0, 0.0 to 4830.0).path
+    val stop = (0..2).map { point(train.last().timeMs + 90_000L + it * MINUTE, 0.0, 5000.0) }
+    val path = train + stop
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    assertEquals(listOf(listOf("東A"), listOf("東B")), route(move, MoveMode.TRAIN, toMs = train.last().timeMs)?.stations)
+  }
+
+  @Test
+  fun `駅の 170m 手前の線路の上で待ってから乗ったなら、乗った駅を出す`() {
+    // 東B から 170m 西のホームの端で 5 分待ち、東C まで乗った
+    val wait = still(at(8, 55), at(9), 0.0, 4830.0)
+    val train = ride(0.0 to 5000.0, 0.0 to 10000.0).path.drop(1)
+    val path = wait + train
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    assertEquals(listOf(listOf("東B"), listOf("東C")), route(move, MoveMode.TRAIN, fromMs = at(9))?.stations)
+  }
+
+  @Test
+  fun `走っている電車の中で記録が始まり、駅の手前の線路の上の点が最初なら、その駅を乗った駅にしない`() {
+    // 東B の 170m 手前の線路の上で記録が始まり、東B に止まったあと東C まで乗った
+    val first = point(at(9), 0.0, 4830.0)
+    val stop = point(at(9) + 40_000L, 0.0, 5000.0)
+    val train = ride(0.0 to 5000.0, 0.0 to 10000.0).path.map { it.copy(timeMs = it.timeMs + MINUTE) }
+    val path = listOf(first, stop) + train
+    val ride = route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.TRAIN)
+    assertEquals(listOf("東西線"), ride?.lines)
+    assertEquals(emptyList<List<String>>(), ride?.stations)
+  }
+
+  @Test
   fun `乗った駅、乗り換えた駅、降りた駅の名前を返す`() {
     assertEquals(listOf(listOf("東A"), listOf("東B")), route(ride(0.0 to 0.0, 0.0 to 5000.0))?.stations)
     // 名前の違う駅で乗り換えたら、両方の名前を出す
