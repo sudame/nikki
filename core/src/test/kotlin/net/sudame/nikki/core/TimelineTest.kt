@@ -170,6 +170,9 @@ class TimelineTest {
         .last()
         .timeMs,
     )
+    // 道のりは、日の中の分（滞在の端を除いた 3:32 から 4:00、1 分に 50m）だけを数える
+    assertEquals(1400.0, move.distanceM, 30.0)
+    assertTrue(move.segment.distanceM > move.distanceM)
   }
 
   @Test

@@ -160,8 +160,49 @@ class MoveLegsTest {
   @Test
   fun `区切りの名前は手段と路線をつなぐ`() {
     val walk = Leg(at(8), at(8, 10), MoveMode.WALK, emptyList(), 0)
-    val train = Leg(at(8, 10), at(8, 30), MoveMode.TRAIN, emptyList(), 0, RailRoute(listOf("見本線"), listOf("南の駅", "北の駅")))
+    val train = Leg(at(8, 10), at(8, 30), MoveMode.TRAIN, emptyList(), 0, RailRoute(listOf("見本線"), listOf(listOf("南の駅"), listOf("北の駅"))))
     assertEquals("徒歩", walk.label)
     assertEquals("電車（見本線）", train.label)
+  }
+
+  @Test
+  fun `地下鉄で点が取れない間の道のりは、徒歩ではなく電車の区切りに入れる`() {
+    // 駅まで歩き（最後の点は 8:09）、4 分待って 28 分乗り、地上に出た 8:41 にやっと点が取れる
+    val walkIn = (0..9).map { point(at(8, it), northM = it * 70.0) }
+    val walkOut = (41..50).map { point(at(8, it), northM = 12_630.0 + (it - 41) * 70.0) }
+    val move = Move(at(8), at(8, 50), walkIn + walkOut)
+    val events =
+      listOf(
+        event(0, ActivityKind.WALKING),
+        event(9, ActivityKind.STILL),
+        event(13, ActivityKind.IN_TRAIN),
+        event(41, ActivityKind.WALKING),
+      )
+    val legs = split(move, events)
+
+    assertEquals(listOf(MoveMode.WALK, MoveMode.TRAIN, MoveMode.WALK), legs.map { it.mode })
+    assertEquals(at(8, 11), legs[0].endMs)
+    assertEquals(630.0, legs[0].distanceM, 2.0)
+    assertEquals(12_000.0, legs[1].distanceM, 30.0)
+    assertEquals(move.distanceM, legs.sumOf { it.distanceM }, 1.0)
+  }
+
+  @Test
+  fun `地上に出る前から歩いていても、乗り物から徒歩への境目は地上の点に寄せる`() {
+    val walkIn = (0..9).map { point(at(8, it), northM = it * 70.0) }
+    val walkOut = (41..50).map { point(at(8, it), northM = 12_630.0 + (it - 41) * 70.0) }
+    val move = Move(at(8), at(8, 50), walkIn + walkOut)
+    val events = listOf(event(0, ActivityKind.WALKING), event(9, ActivityKind.IN_VEHICLE), event(38, ActivityKind.WALKING))
+    val legs = split(move, events)
+
+    assertEquals(listOf(MoveMode.WALK, MoveMode.VEHICLE, MoveMode.WALK), legs.map { it.mode })
+    assertEquals(630.0, legs[2].distanceM, 2.0)
+  }
+
+  @Test
+  fun `点のない移動は 1 つの区切りにする`() {
+    val legs = split(Move(at(8), at(8, 20), emptyList()), listOf(event(0, ActivityKind.WALKING)), listOf(StepSample(at(8), at(8, 20), 1500)))
+    assertEquals(listOf(MoveMode.WALK), legs.map { it.mode })
+    assertEquals(1500L, legs.single().steps)
   }
 }

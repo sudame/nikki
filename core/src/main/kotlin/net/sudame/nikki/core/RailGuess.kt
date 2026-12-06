@@ -7,12 +7,13 @@ import kotlin.math.min
 
 /**
  * 推測した電車の乗り継ぎ。[lines] は乗った順の路線名。
- * [stations] は乗った駅、乗り換えた駅、降りた駅の名前を順に並べたもので、[lines] より 1 つ多い。
- * 名前の違う駅で乗り換えたときは「降りた駅・乗った駅」とする。
+ * [stations] は乗った駅、乗り換えた駅、降りた駅を順に並べたもので、[lines] より 1 つ多い。
+ * 1 つの駅は名前 1 つで、名前の違う駅で乗り換えたときは、降りた駅と乗った駅の 2 つの名前を持つ。
+ * 駅の名前は「元町・中華街」のように「・」を含むことがあるので、乗り換えの 2 つの名前は文字でつながず分けて持つ。
  */
 data class RailRoute(
   val lines: List<String>,
-  val stations: List<String> = emptyList(),
+  val stations: List<List<String>> = emptyList(),
 ) {
   /** 「千代田線 → 京成本線」。 */
   val label: String get() = lines.joinToString(" → ")
@@ -30,7 +31,7 @@ data class RailRoute(
       }.joinToString(" ")
     }
 
-  private fun station(name: String): String = name.split("・").joinToString("・") { if (it.endsWith("駅")) it else "${it}駅" }
+  private fun station(names: List<String>): String = names.joinToString("・") { if (it.endsWith("駅")) it else "${it}駅" }
 }
 
 /**
@@ -120,6 +121,10 @@ object RailGuess {
     val middle = move.path.filter { it.accuracyM <= FIT_ACCURACY_M && it.timeMs > rideStart + AFTER_RIDE_MS && it.timeMs < rideEnd - AFTER_RIDE_MS }
     val allowNoFit = knownTrain || (rideEnd - rideStart >= UNDERGROUND_MS && middle.isEmpty())
     val scorer = Scorer(network, ridePoints)
+    // 乗った駅と降りた駅は、乗る直前の点と降りた直後の点にいちばん近い駅とする
+    val boardedAt = anchors.lastOrNull { it.timeMs in rideStart - LOOKBACK_MS..rideStart }
+    val leftAt = anchors.firstOrNull { it.timeMs in rideEnd..rideEnd + LOOKBACK_MS }
+    val sure = { c: Scored -> nearest(network, boardedAt, c.origin) && nearest(network, leftAt, c.destination) }
     // 出発の駅から乗れる路線に途中で乗り換える乗り継ぎや、到着の駅を通る路線から乗り換える乗り継ぎは、遠回りなので外す
     val originLines = origins.map { it.line }.toSet()
     val destinationLines = destinations.map { it.line }.toSet()
@@ -134,7 +139,7 @@ object RailGuess {
         few += oneTransfer(network, o, d)
       }
     }
-    when (val decision = decide(few.filter(sensible).mapNotNull(scorer::score), maxFit, allowNoFit)) {
+    when (val decision = decide(few.filter(sensible).mapNotNull(scorer::score), maxFit, allowNoFit, sure)) {
       is Decision.Accept -> return decision.route
       Decision.Ambiguous -> return null
       Decision.None -> Unit
@@ -148,7 +153,18 @@ object RailGuess {
         if (more.size > MAX_CANDIDATES) return null
       }
     }
-    return (decide(more.filter(sensible).mapNotNull(scorer::score), maxFit, allowNoFit) as? Decision.Accept)?.route
+    return (decide(more.filter(sensible).mapNotNull(scorer::score), maxFit, allowNoFit, sure) as? Decision.Accept)?.route
+  }
+
+  /** [station] が、[point] からいちばん近い同じ路線の駅か。 */
+  private fun nearest(
+    network: RailNetwork,
+    point: LocationPoint?,
+    station: RailStation,
+  ): Boolean {
+    if (point == null) return false
+    val near = network.stationsNear(point.latitude, point.longitude, STATION_M).filter { it.line == station.line }
+    return near.minByOrNull { Geo.distanceM(point.latitude, point.longitude, it.latitude, it.longitude) }?.id == station.id
   }
 
   /** 乗る前後の点。直前の点も足す。駅で待つ間は点がまばらになるので。 */
@@ -238,8 +254,8 @@ object RailGuess {
     val fit: Double?,
     /** 同じ名前の駅で JR の在来線どうしを乗り継いでいる。正式な線名の境目で、乗り換えていないことが多い。 */
     val jrThrough: Boolean,
-    /** 乗った線路の道のり。 */
-    val lengthM: Double,
+    val origin: RailStation,
+    val destination: RailStation,
   )
 
   private class Scorer(
@@ -262,9 +278,9 @@ object RailGuess {
       val fit = if (counted.isEmpty()) null else counted.map { p -> min(FIT_CAP_M, tracks.minOf { distanceToTrack(p, it) }) }.average()
       val score = (fit ?: 0.0) + TRANSFER_PENALTY_M * (candidate.legs.size - 1) + DETOUR_WEIGHT * (length - straight)
       val jrThrough = candidate.legs.zipWithNext().any { (a, b) -> isJrThrough(a.second, b.first) }
-      val transfers = candidate.legs.zipWithNext { a, b -> if (a.second.name == b.first.name) a.second.name else "${a.second.name}・${b.first.name}" }
-      val stations = listOf(o.name) + transfers + d.name
-      return Scored(RailRoute(candidate.legs.map { network.lines[it.first.line].name }, stations), score, fit, jrThrough, length)
+      val transfers = candidate.legs.zipWithNext { a, b -> listOf(a.second.name, b.first.name).distinct() }
+      val stations = listOf(listOf(o.name)) + transfers + listOf(listOf(d.name))
+      return Scored(RailRoute(candidate.legs.map { network.lines[it.first.line].name }, stations), score, fit, jrThrough, o, d)
     }
 
     /**
@@ -301,13 +317,14 @@ object RailGuess {
     scored: List<Scored>,
     maxFit: Double,
     allowNoFit: Boolean,
+    sure: (Scored) -> Boolean,
   ): Decision {
     // 同じ路線の並びは、乗り換えた駅が違っても同じ答えなので、いちばんよいものだけを残す
     val ranked =
       scored
         .filter { if (it.fit == null) allowNoFit else it.fit <= maxFit }
         .groupBy { it.route.lines }
-        .map { (_, same) -> withStations(same.sortedBy { it.score }) }
+        .map { (_, same) -> withStations(same.sortedBy { it.score }, sure) }
         .sortedBy { it.score }
     val best = ranked.firstOrNull() ?: return Decision.None
     if (best.jrThrough) return Decision.Ambiguous
@@ -317,19 +334,25 @@ object RailGuess {
   }
 
   /**
-   * 同じ路線の並びの候補をまとめ、乗った駅と降りた駅を決める。[same] は点数のよい順に並んでいる。
-   * 乗る前後の点には、電車が出てから次の駅のそばで取った点も入るので、同じ路線の隣の駅も候補に残る。
-   * そこで、差の小さい候補のうち、いちばん長く乗ったもの（いちばん手前で乗り、いちばん先で降りたもの）の駅を出す。
-   * 乗った駅と降りた駅が同じで乗り換えた駅だけが違う候補があれば、乗り換えた駅は絞れないので駅の名前を出さない。
+   * 同じ路線の並びの候補をまとめ、駅の名前を決める。[same] は点数のよい順に並んでいる。
+   * 乗る前後の点には、電車が出てから次の駅のそばで取った点や、降りてから次の駅の方へ歩いた点も入るので、
+   * 同じ路線の隣の駅も候補に残り、点数ではほとんど差がつかない。
+   * そこで、点数の差が小さい候補のうち、乗った駅と降りた駅が乗る直前と降りた直後の点にいちばん近い駅であるものを選ぶ。
+   * それが 1 通りに決まらなければ（乗り換えた駅だけが違う候補が残ったときを含む）、駅の名前を出さない。
    */
-  private fun withStations(same: List<Scored>): Scored {
+  private fun withStations(
+    same: List<Scored>,
+    sure: (Scored) -> Boolean,
+  ): Scored {
     val best = same.first()
-    val near = same.filter { it.score - best.score < MARGIN_M }
-    val pick = near.maxBy { it.lengthM }
-    val ends = { s: Scored -> s.route.stations.first() to s.route.stations.last() }
-    val unsure = near.any { ends(it) == ends(pick) && it.route.stations != pick.route.stations }
-    val route = if (unsure) pick.route.copy(stations = emptyList()) else pick.route
-    return Scored(route, best.score, best.fit, best.jrThrough, pick.lengthM)
+    val stations =
+      same
+        .filter { it.score - best.score < MARGIN_M && sure(it) }
+        .map { it.route.stations }
+        .distinct()
+        .singleOrNull()
+        .orEmpty()
+    return Scored(best.route.copy(stations = stations), best.score, best.fit, best.jrThrough, best.origin, best.destination)
   }
 
   /** 点から線路までの距離（メートル）。点のまわりを平面に写して測る。 */

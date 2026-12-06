@@ -351,7 +351,7 @@ private fun MoveRow(
   zone: ZoneId,
   onClick: () -> Unit,
 ) {
-  val total = moveParts(entry.endMs - entry.startMs, entry.segment.distanceM, entry.steps)
+  val total = moveParts(entry.endMs - entry.startMs, entry.distanceM, entry.steps)
   Rail(Format.clock(entry.startMs, date, zone), entry.mode.color(), dashed = true, onClick = onClick) {
     Column(Modifier.padding(start = 4.dp, top = 10.dp, bottom = 10.dp)) {
       val single = entry.legs.singleOrNull()

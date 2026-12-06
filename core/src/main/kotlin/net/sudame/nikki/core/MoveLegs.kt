@@ -44,22 +44,60 @@ object MoveLegs {
     events: List<ActivityEvent>,
     steps: List<StepSample>,
   ): List<Leg> {
+    if (move.path.isEmpty()) {
+      val count = Steps.between(steps, move.startMs, move.endMs)
+      return listOf(Leg(move.startMs, move.endMs, MoveModes.fromSpeed(0.0, move.endMs - move.startMs, count), emptyList(), count))
+    }
     val runs = absorbShort(runs(move, events))
-    if (runs.isEmpty()) return listOf(leg(move, move.startMs, move.endMs, null, steps))
+    val ends = listOf(positionAt(move.path, move.startMs), positionAt(move.path, move.endMs))
+    if (runs.isEmpty()) return listOf(leg(move, ends[0], ends[1], null, steps))
     val bounds =
-      listOf(move.startMs) +
-        runs.zipWithNext { a, b -> (a.endMs + b.startMs) / 2 } +
-        move.endMs
+      listOf(ends[0]) +
+        runs.zipWithNext { a, b -> boundary(move.path, (a.endMs + b.startMs) / 2, a.kind, b.kind) } +
+        ends[1]
     val legs = runs.mapIndexed { i, run -> leg(move, bounds[i], bounds[i + 1], run.kind, steps) }
     // 速さで手段を直した結果、隣と同じ手段になった区切りはまとめる
     return legs.fold(mutableListOf()) { merged, leg ->
       val last = merged.lastOrNull()
       if (last != null && last.mode == leg.mode) {
-        merged[merged.lastIndex] = withSpan(move, last.startMs, leg.endMs, leg.mode, steps)
+        merged[merged.lastIndex] = withSpan(move, last.path.first(), leg.path.last(), leg.mode, steps)
       } else {
         merged += leg
       }
       merged
+    }
+  }
+
+  /**
+   * 点と点の間がこれより空いていたら、その間を同じ速さで進んだとはみなさない。
+   * 動いている間は 1 分おきに点を取るが、地下鉄に乗っている間や駅で待つ間は点が取れない。
+   */
+  private const val GAP_MS = 2 * 60_000L
+
+  /** 歩きか走りの動き。知らせのない時間もこちらに数える。 */
+  private fun onFoot(kind: ActivityKind?): Boolean = kind == null || kind == ActivityKind.WALKING || kind == ActivityKind.RUNNING
+
+  /**
+   * [before] の動きから [after] の動きへ変わる時刻 [timeMs] の位置。
+   * 点の空いた間に境目があれば、その間に進んだ分は乗り物の方で進んだとみなし、境目を乗り物の側の端に寄せる。
+   * 地下鉄の駅へ歩いて入り、地上に出てから点が取れたとき、徒歩の区切りに電車で進んだ道のりを入れないためである。
+   */
+  private fun boundary(
+    path: List<LocationPoint>,
+    timeMs: Long,
+    before: ActivityKind,
+    after: ActivityKind,
+  ): LocationPoint {
+    val at = positionAt(path, timeMs)
+    val next = path.indexOfFirst { it.timeMs >= timeMs }
+    if (next <= 0 || path[next].timeMs == timeMs) return at
+    val a = path[next - 1]
+    val b = path[next]
+    if (b.timeMs - a.timeMs <= GAP_MS) return at
+    return when {
+      onFoot(before) && !onFoot(after) -> a.copy(timeMs = timeMs)
+      !onFoot(before) && onFoot(after) -> b.copy(timeMs = timeMs)
+      else -> at
     }
   }
 
@@ -116,37 +154,34 @@ object MoveLegs {
     return list
   }
 
+  /** [from] の位置から [to] の位置までの区切り。手段は [kind] と速さから決める。 */
   private fun leg(
     move: Move,
-    from: Long,
-    to: Long,
+    from: LocationPoint,
+    to: LocationPoint,
     kind: ActivityKind?,
     steps: List<StepSample>,
   ): Leg {
     val path = pathBetween(move.path, from, to)
-    val count = Steps.between(steps, from, to)
-    val mode = MoveModes.of(kind, Geo.pathLengthM(path), to - from, typicalSpeed(path), count)
-    return Leg(from, to, mode, path, count)
+    val count = Steps.between(steps, from.timeMs, to.timeMs)
+    val mode = MoveModes.of(kind, Geo.pathLengthM(path), to.timeMs - from.timeMs, typicalSpeed(path), count)
+    return Leg(from.timeMs, to.timeMs, mode, path, count)
   }
 
   private fun withSpan(
     move: Move,
-    from: Long,
-    to: Long,
+    from: LocationPoint,
+    to: LocationPoint,
     mode: MoveMode,
     steps: List<StepSample>,
-  ): Leg = Leg(from, to, mode, pathBetween(move.path, from, to), Steps.between(steps, from, to))
+  ): Leg = Leg(from.timeMs, to.timeMs, mode, pathBetween(move.path, from, to), Steps.between(steps, from.timeMs, to.timeMs))
 
-  /** [from] から [to] までの点。両端には、その時刻の位置を前後の点から補って置く。 */
+  /** 両端の位置 [from] と [to] の間に、その間の時刻の点を並べる。 */
   private fun pathBetween(
     path: List<LocationPoint>,
-    from: Long,
-    to: Long,
-  ): List<LocationPoint> {
-    if (path.isEmpty()) return emptyList()
-    val inside = path.filter { it.timeMs > from && it.timeMs < to }
-    return listOf(positionAt(path, from)) + inside + positionAt(path, to)
-  }
+    from: LocationPoint,
+    to: LocationPoint,
+  ): List<LocationPoint> = listOf(from) + path.filter { it.timeMs > from.timeMs && it.timeMs < to.timeMs } + to
 
   /** [timeMs] の位置。前後の点の間をまっすぐ進んだとみなす。経路の外の時刻なら端の点の位置を使う。 */
   private fun positionAt(

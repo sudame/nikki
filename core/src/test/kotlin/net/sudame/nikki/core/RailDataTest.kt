@@ -53,7 +53,7 @@ class RailDataTest {
     val move = Move(at(9), at(9, 20), path)
     val route = RailGuess.guess(move, move.startMs, move.endMs, MoveMode.TRAIN, network)
     assertEquals(listOf("京成本線"), route?.lines)
-    assertEquals(listOf("青砥", "京成船橋"), route?.stations)
+    assertEquals(listOf(listOf("青砥"), listOf("京成船橋")), route?.stations)
   }
 
   @Test

@@ -205,9 +205,28 @@ class RailGuessTest {
 
   @Test
   fun `乗った駅、乗り換えた駅、降りた駅の名前を返す`() {
-    assertEquals(listOf("東A", "東B"), route(ride(0.0 to 0.0, 0.0 to 5000.0))?.stations)
+    assertEquals(listOf(listOf("東A"), listOf("東B")), route(ride(0.0 to 0.0, 0.0 to 5000.0))?.stations)
     // 名前の違う駅で乗り換えたら、両方の名前を出す
-    assertEquals(listOf("東A", "東C・南A", "南B"), route(hop(0.0 to 0.0, 8000.0 to 10250.0, minutes = 40))?.stations)
+    assertEquals(listOf(listOf("東A"), listOf("東C", "南A"), listOf("南B")), route(hop(0.0 to 0.0, 8000.0 to 10250.0, minutes = 40))?.stations)
+  }
+
+  @Test
+  fun `降りてから次の駅の方へ歩いても、降りた駅の名前を出す`() {
+    // 東B から西へ乗って東中で降り、さらに西の東近のそばまで歩いた
+    val train = ride(0.0 to 5000.0, 0.0 to 550.0).path
+    val walkOn = (1..4).map { point(train.last().timeMs + it * MINUTE, eastM = 550.0 - it * 80.0) }
+    val move = Move(at(9), walkOn.last().timeMs, train + walkOn)
+    assertEquals(listOf(listOf("東B"), listOf("東中")), route(move, toMs = train.last().timeMs)?.stations)
+  }
+
+  @Test
+  fun `乗る直前の点のそばに駅がなければ、路線名だけを出す`() {
+    val move = ride(0.0 to 0.0, 0.0 to 5000.0)
+    // 知らせが遅れ、乗った区切りが駅と駅の間を走っている 9:02 から始まった
+    val late = route(move, fromMs = at(9, 2))
+    assertEquals(listOf("東西線"), late?.lines)
+    assertEquals(emptyList<List<String>>(), late?.stations)
+    assertEquals("東西線", late?.detail)
   }
 
   @Test
@@ -217,9 +236,11 @@ class RailGuessTest {
 
   @Test
   fun `駅と路線を乗った順に並べる`() {
-    assertEquals("東A駅 東西線 東C駅・南A駅 南北線 南B駅", RailRoute(listOf("東西線", "南北線"), listOf("東A", "東C・南A", "南B")).detail)
+    assertEquals("東A駅 東西線 東C駅・南A駅 南北線 南B駅", RailRoute(listOf("東西線", "南北線"), listOf(listOf("東A"), listOf("東C", "南A"), listOf("南B"))).detail)
     // 名前が駅で終わっていれば駅を足さない。駅の名前がなければ路線だけを出す
-    assertEquals("南の駅 見本線 北の駅", RailRoute(listOf("見本線"), listOf("南の駅", "北の駅")).detail)
+    assertEquals("南の駅 見本線 北の駅", RailRoute(listOf("見本線"), listOf(listOf("南の駅"), listOf("北の駅"))).detail)
+    // 名前に「・」を含む駅は、1 つの駅として駅を 1 つだけ足す
+    assertEquals("見本・東口駅 見本線 北駅", RailRoute(listOf("見本線"), listOf(listOf("見本・東口"), listOf("北"))).detail)
     assertEquals("見本線", RailRoute(listOf("見本線")).detail)
   }
 }

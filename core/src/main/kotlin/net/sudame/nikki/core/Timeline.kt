@@ -32,6 +32,12 @@ data class MoveEntry(
   override val photos: List<Photo>,
   override val notes: List<Note>,
 ) : Entry {
+  /**
+   * 道のり。区切りの道のりの和で、日の境目で切った移動では日の中の分だけを数える。
+   * [Move.distanceM] は、経路が途切れないよう残した日の外の点までを測る。
+   */
+  val distanceM: Double get() = legs.sumOf { it.distanceM }
+
   /** 主な手段。いちばん長い道のりを進んだ区切りの手段とする。 */
   val mode: MoveMode get() = legs.maxByOrNull { it.distanceM }?.mode ?: MoveMode.UNKNOWN
 
