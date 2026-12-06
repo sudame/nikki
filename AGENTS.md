@@ -13,7 +13,8 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 ## よく使うコマンド
 
 ```bash
-mise run test      # 単体テスト
+mise run test      # 単体テストと、画面のスクリーンショットの比較
+mise run screenshot:record # 画面のスクリーンショットの基準の画像を作り直す
 mise run coverage  # core の網羅率（下限 90%）
 mise run lint      # Android lint、ktlint、ワークフローの検査
 mise run format    # ktlint で書式を直す
@@ -21,18 +22,42 @@ mise run build     # デバッグ版とリリース版の APK
 mise run rail-data # 鉄道データを落として app/src/main/assets/rail.bin を作り直す
 ```
 
-変更を終えたら、この 5 つ（format を除く）が通ることを確かめる。
+変更を終えたら、test・coverage・lint・build が通ることを確かめる。
 Android lint は警告もエラーとして扱う。Kotlin のコンパイラの警告もエラーにしている。
 
 ## CI と依存の更新
 
 CI（`.github/workflows/ci.yml`）は、test・coverage・android-lint・ktlint・actionlint・build を別々のジョブで走らせる。
+スクリーンショットの比較は test のジョブの中で走る。
 main の ruleset では、この 6 つのジョブを必須のチェックにしている。
 PR は CI が通ったら自動でマージしてよい。
 
 依存の更新は Renovate が PR にする（`renovate.json`）。
 メジャー以外は人が見ずにマージされるので、壊れたら CI のどれかが落ちるようにテストを保つ。
 `:core` の振る舞いを変えるときは、先にテストを書いて落ちることを確かめてから実装する。
+
+## 画面のテスト
+
+画面は、エミュレーターを使わずに Robolectric の上でテストする。UI テストは `ui-test-junit4`、スクリーンショットは Roborazzi で撮る。
+画面に関わる変更には、UI テストとスクリーンショットを付ける。
+
+- **置き場所**：テストは `app/src/test/java/net/sudame/nikki/ui/` に置く（例 `TodayScreenTest`・`TodayScreenshotTest`）。基準の画像は `app/src/test/screenshots/` に置き、リポジトリに入れる。
+- **クラスの頭**：`@RunWith(RobolectricTestRunner::class)`、`@GraphicsMode(GraphicsMode.Mode.NATIVE)`、`@Config(sdk = [35], application = Application::class, qualifiers = SCREEN_QUALIFIERS)` を付ける。ルールは `androidx.compose.ui.test.junit4.v2.createComposeRule()` を使う（v1 は非推奨で、警告がエラーになる）。
+- **偽の状態**：ViewModel や DB は通さず、`UiState` や `DayState` を組み立てて composable に渡す。見本は `FakeDays` にある。場所・時刻・予定名は架空にする。表示する日を `today` と別の日にすると、「いまここ」の判定が実際の時計に左右されない（`FakeDays.state`）。見出しの歩数の合計は、区間の歩数ではなく `hourlySteps` の和から出る。区間に歩数を書いたら、`FakeDays.timeline` に渡す `hourly` にも同じだけ入れて合計をそろえる。
+- **描き方**：`compose.setScreen { … }`（`ScreenTest.kt`）で描く。アプリと同じテーマと地の色を付け、地図を灰色の枠に差し替える。
+- **撮り方**：`compose.onRoot().captureRoboImage("today/today_normal_day.png")` のように、`app/src/test/screenshots/` からの相対パスで名前を付ける。ファイル名は画面名で始める（`today/today_…`、`calendar/calendar_…`）。違ったときの画像はサブディレクトリを外したファイル名だけで出るので、画面名がないと別の画面の画像と上書きし合い、どの画面のものかも分からなくなる。シートやダイアログは別の窓に出るので、`captureScreenRoboImage(…)` で画面全体を撮る。
+- **縦に長い画面**：縦を伸ばすときは、テストのメソッドに `@Config(qualifiers = "w360dp-h2000dp-xhdpi")` のように付ける。ただし縦に長い画像は Read で開くと縮んで文字が読みにくいので、縦は 1320dp（`SCREEN_QUALIFIERS`）くらいまでにする。それより長い日は、`compose.onNode(hasScrollAction()).performScrollToNode(hasText("…"))` でスクロールして、2 枚に分けて撮る。
+- **基準の作り直し**：見た目を変えたとき、新しく撮るときは `mise run screenshot:record` で作り直す。1 つのテストだけ撮り直すときは `./gradlew :app:recordRoborazziDebug --tests 'net.sudame.nikki.ui.TodayScreenshotTest.busyDay'` のように絞る。`mise run test` は基準と比べ、違えば落ちる。違ったときの画像（`*_actual.png` と、並べて差分に色を付けた `*_compare.png`）は `app/build/outputs/roborazzi/` に出て、CI では成果物 `screenshot-diffs` に残る。
+- **基準の画像の競合**：2 つの PR が同じ基準の画像を変えたら、画像は手で混ぜられない。main を取り込んでコードの競合を直したあと、`mise run screenshot:record` で撮り直し、画像を Read で開いて両方の変更が入っているか確かめる。
+- **版を上げたとき**：Robolectric や Roborazzi の版を上げたあとに CI だけ落ちたら、成果物の差分の画像を開いて、見た目の変化ではなく描画のずれ（文字の縁などのわずかな差）かを確かめる。描画のずれなら撮り直す。
+- **自分の目で見る**：撮った PNG は Read で開いて、真っ白でないか、文字が出ているか、崩れていないかを確かめる。テストが通っただけでは、基準ごと崩れていても気づけない。
+- **PR**：基準の画像を足したり変えたりしたら、PR に含める。GitHub の差分で前後の画像を並べて見られるので、本文でどの画像がなぜ変わったかを書く。
+
+描けないもの：
+
+- **地図**：Maps SDK は Robolectric の上で描けない。テストでは `LocalMapStandIn` で灰色の枠に差し替わる。地図の中身はテストできない。
+- **写真**：サムネイルは `NikkiApp` を通して MediaStore から読むので、偽の状態に写真を入れても描けない。
+- 端末の大きさは `SCREEN_QUALIFIERS`（幅 360dp、縦長）に固定している。`LazyColumn` は画面に入る分しか描かないので、行が多いときは縦を伸ばすか、スクロールしてから撮る。
 
 ## 決まりごと
 
