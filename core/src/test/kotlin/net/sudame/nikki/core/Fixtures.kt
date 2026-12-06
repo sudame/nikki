@@ -1,0 +1,61 @@
+package net.sudame.nikki.core
+
+import java.time.LocalDate
+import java.time.ZoneId
+
+val TOKYO: ZoneId = ZoneId.of("Asia/Tokyo")
+val DAY: LocalDate = LocalDate.of(2026, 12, 6)
+const val MINUTE = 60_000L
+
+/** [DAY] の [hour] 時 [minute] 分（東京）の Unix 時刻。 */
+fun at(
+  hour: Int,
+  minute: Int = 0,
+  date: LocalDate = DAY,
+): Long =
+  date
+    .atTime(hour, minute)
+    .atZone(TOKYO)
+    .toInstant()
+    .toEpochMilli()
+
+private const val BASE_LAT = 35.68
+private const val BASE_LON = 139.76
+private const val METERS_PER_DEGREE = 111_320.0
+
+/** 基準の地点から、北へ [northM]、東へ [eastM] だけ離れた点。 */
+fun point(
+  timeMs: Long,
+  northM: Double = 0.0,
+  eastM: Double = 0.0,
+  accuracyM: Float = 10f,
+): LocationPoint =
+  LocationPoint(
+    timeMs = timeMs,
+    latitude = BASE_LAT + northM / METERS_PER_DEGREE,
+    longitude = BASE_LON + eastM / (METERS_PER_DEGREE * Math.cos(Math.toRadians(BASE_LAT))),
+    accuracyM = accuracyM,
+  )
+
+/** [fromMs] から [toMs] まで、[everyMs] ごとに同じ場所の点を打つ。 */
+fun still(
+  fromMs: Long,
+  toMs: Long,
+  northM: Double = 0.0,
+  eastM: Double = 0.0,
+  everyMs: Long = MINUTE,
+): List<LocationPoint> = (fromMs..toMs step everyMs).map { point(it, northM, eastM) }
+
+/** [fromMs] から [toMs] まで、1 分ごとに北から北へまっすぐ進む点を打つ。両端は含めない。 */
+fun walk(
+  fromMs: Long,
+  toMs: Long,
+  fromNorthM: Double,
+  toNorthM: Double,
+): List<LocationPoint> {
+  val steps = ((toMs - fromMs) / MINUTE).toInt()
+  return (1 until steps).map { i ->
+    val ratio = i.toDouble() / steps
+    point(fromMs + i * MINUTE, northM = fromNorthM + (toNorthM - fromNorthM) * ratio)
+  }
+}
