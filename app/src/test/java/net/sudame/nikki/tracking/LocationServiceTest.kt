@@ -51,11 +51,14 @@ class LocationServiceTest {
 
   private fun stoppedNoticeShown() = stoppedNotice() != null
 
-  /** 出ている止まった知らせの題と、押したときに許可の一覧を開くか。 */
+  /** 出ている止まった知らせの本文と、押したときに許可の一覧を開くか。題はどの理由でも同じことも確かめる。 */
   private fun stoppedNoticeContent(): Pair<String?, Boolean> {
     val notice = checkNotNull(stoppedNotice())
+    assertEquals("記録が止まっています", notice.extras.getString(Notification.EXTRA_TITLE))
+    // 広げたときにも本文が全部出る
+    assertEquals(notice.extras.getString(Notification.EXTRA_TEXT), notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString())
     val opened = shadowOf(notice.contentIntent).savedIntent
-    return notice.extras.getString(Notification.EXTRA_TITLE) to opened.getBooleanExtra(StoppedNotice.EXTRA_OPEN_SETUP, false)
+    return notice.extras.getString(Notification.EXTRA_TEXT) to opened.getBooleanExtra(StoppedNotice.EXTRA_OPEN_SETUP, false)
   }
 
   @Test
@@ -69,7 +72,7 @@ class LocationServiceTest {
     assertEquals(Service.START_NOT_STICKY, result)
     assertTrue(shadowOf(controller.get()).isStoppedBySelf)
     // 開けば再開するので、許可の一覧ではなくアプリを開く
-    assertEquals(StoppedNotice.Reason.NOT_ALLOWED.title to false, stoppedNoticeContent())
+    assertEquals("アプリを開くと記録を再開します" to false, stoppedNoticeContent())
   }
 
   @Test
@@ -112,7 +115,7 @@ class LocationServiceTest {
     assertTrue(shadowOf(controller.get()).isStoppedBySelf)
     assertFalse(LocationService.running)
     // 開いても許可がなければ再開しないので、許可がないと書き、許可の一覧を開く
-    assertEquals(StoppedNotice.Reason.NO_PERMISSION.title to true, stoppedNoticeContent())
+    assertEquals("位置の許可がありません。押すと許可の一覧を開きます" to true, stoppedNoticeContent())
   }
 
   @Test
@@ -122,7 +125,7 @@ class LocationServiceTest {
     val controller = Robolectric.buildService(LocationService::class.java).create()
     controller.get().onStartCommand(null, 0, 1)
 
-    assertEquals(StoppedNotice.Reason.NO_PERMISSION.title to true, stoppedNoticeContent())
+    assertEquals("位置の許可がありません。押すと許可の一覧を開きます" to true, stoppedNoticeContent())
   }
 
   @Test
@@ -133,7 +136,7 @@ class LocationServiceTest {
 
     assertEquals(Service.START_NOT_STICKY, result)
     assertTrue(shadowOf(controller.get()).isStoppedBySelf)
-    assertEquals(StoppedNotice.Reason.NO_PERMISSION.title to true, stoppedNoticeContent())
+    assertEquals("位置の許可がありません。押すと許可の一覧を開きます" to true, stoppedNoticeContent())
   }
 
   @Test

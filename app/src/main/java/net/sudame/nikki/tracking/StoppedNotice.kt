@@ -22,16 +22,18 @@ object StoppedNotice {
   /** これが付いた起動では、許可の一覧（設定のタブ）を開く。 */
   const val EXTRA_OPEN_SETUP = "net.sudame.nikki.OPEN_SETUP"
 
-  /** 止まった理由。理由によって、通知の文言と押したときに開く画面を変える。 */
+  /** 題はどの理由でも同じにする。折り畳んだ表示で切れても「止まっています」が読めるように短く保つ。 */
+  const val TITLE = "記録が止まっています"
+
+  /** 止まった理由。理由によって、通知の本文と押したときに開く画面を変える。 */
   enum class Reason(
-    val title: String,
     val text: String,
   ) {
     /** 裏から foreground service を始めてよい場面でなかった。アプリを開けば再開する。 */
-    NOT_ALLOWED("記録が止まっています", "アプリを開くと記録を再開します"),
+    NOT_ALLOWED("アプリを開くと記録を再開します"),
 
     /** 位置の許可がない、または「おおよそ」に下げられた。許可し直すまで再開しない。 */
-    NO_PERMISSION("位置の許可がないため記録が止まっています", "押すと許可の一覧を開きます"),
+    NO_PERMISSION("位置の許可がありません。押すと許可の一覧を開きます"),
   }
 
   fun ensureChannel(context: Context) {
@@ -58,8 +60,10 @@ object StoppedNotice {
       Notification
         .Builder(context, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_notification)
-        .setContentTitle(reason.title)
+        .setContentTitle(TITLE)
         .setContentText(reason.text)
+        // 本文が 1 行に収まらなくても、広げれば全部読めるようにする
+        .setStyle(Notification.BigTextStyle().bigText(reason.text))
         .setContentIntent(open)
         .setAutoCancel(true)
         .setOnlyAlertOnce(true)
