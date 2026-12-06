@@ -132,8 +132,9 @@ N02 の JR は正式な線名（東京から品川は東海道線）で、会社
 取り消された予定（`STATUS_CANCELED`）と、自分が辞退した予定（`SELF_ATTENDEE_STATUS` が `ATTENDEE_STATUS_DECLINED`）は出さない。
 Google カレンダーの祝日のカレンダー（所有者が `…#holiday@group.v.calendar.google.com`）は読まない。祝日はアプリの中で別に出すので、重ならないようにするためである。
 名前のない予定（空白だけのものを含む）は `arrange` で落とす。
-1 つの滞在に添える予定と見出しの下の予定は、`CalendarEvents.fold` で `MAX_SHOWN`（3 件）までにし、残りは画面で「ほか n 件」と畳む。
-予定を出すカレンダーは設定の画面（`CalendarChoiceCard`）で選び、選んだカレンダーの ID を `CalendarChoices` が SharedPreferences に保存する。まだ一度も選んでいなければ null で、すべて読む。読むかどうかは `CalendarEvents.reads`、チェックを変えたあとの集合は `CalendarEvents.choose` が決める。
+1 つの滞在に添える予定と見出しの下の予定は、`CalendarEvents.fold` で `MAX_SHOWN`（3 件）までにし、残りは「ほか n 件」と畳む。開いたかどうかは `DayState.openEvents` に持つ。画面の `remember` に持つと、一覧の外へ流れたときに畳まれて行の高さが変わるためである。
+予定を出すカレンダーは設定の画面（`CalendarChoiceCard`）で選び、選んだカレンダーの鍵（`CalendarEvents.calendarKey`）を `CalendarChoices` が SharedPreferences に保存する。鍵はアカウントの種類・アカウント名・所有者・`Calendars.NAME`（なければ表示名）から作る。`Calendars._ID` はアカウントを入れ直すと変わるので使わない。
+まだ一度も選んでいなければ null で、すべて読む。選んだカレンダーが一つも端末になければ、すべて読む（`CalendarEvents.effective`）。読むかどうかは `CalendarEvents.reads`、チェックを変えたあとの集合は `CalendarEvents.choose`、読み込みの途中でチェックを変えたときの扱いは `CalendarSelection` が決める。
 
 ### 保存
 

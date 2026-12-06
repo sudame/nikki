@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.sudame.nikki.core.CalendarEvents
+import net.sudame.nikki.core.CalendarSelection
 import net.sudame.nikki.core.DayClock
 import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayInput
@@ -72,7 +73,12 @@ data class DayState(
   val dayNoteLoaded: Boolean = false,
   /** 端末のカレンダーの予定。保存せず、開くたびに読む。 */
   val events: DayEvents = DayEvents(),
+  /** 「ほか n 件」を開いた予定の並び。滞在の始まりの時刻か [HEADER_EVENTS] で持つ。別の日を開くと畳む。 */
+  val openEvents: Set<Long> = emptySet(),
 )
+
+/** [DayState.openEvents] で、日の見出しの下の予定を表す値。 */
+const val HEADER_EVENTS = Long.MIN_VALUE
 
 data class MonthState(
   val month: YearMonth,
@@ -110,8 +116,8 @@ data class UiState(
   val candidates: CandidatesState = CandidatesState(),
   /** 端末の表示中のカレンダー。設定の画面で、予定を出すものを選ぶ。 */
   val calendars: List<DeviceCalendar> = emptyList(),
-  /** 予定を出すカレンダーとして選んだ ID。まだ一度も選んでいなければ null（すべて出す）。 */
-  val chosenCalendars: Set<Long>? = null,
+  /** 予定を出すカレンダーとして選んだ鍵（[DeviceCalendar.key]）。null ならすべて出す。 */
+  val chosenCalendars: Set<String>? = null,
 )
 
 class MainViewModel(
@@ -124,8 +130,8 @@ class MainViewModel(
   val state: StateFlow<UiState> = _state
   private var dayJob: Job? = null
 
-  /** カレンダーのチェックを変えた回数。読み込みの途中でチェックを変えたかを見分ける。 */
-  private var choiceCount = 0
+  /** 予定を出すカレンダーの選択。チェックを変えたら保存する。 */
+  private val selection = CalendarSelection { app.calendarChoices.save(it) }
 
   /** シートで出した候補。同じ場所でシートを開き直したときに、問い合わせ直さない。 */
   private val candidateCache = mutableMapOf<String, List<PlaceCandidate>>()
@@ -147,26 +153,33 @@ class MainViewModel(
   }
 
   private fun loadCalendars() {
-    val choices = choiceCount
+    val token = selection.startLoad()
     viewModelScope.launch {
-      val (calendars, chosen) = withContext(Dispatchers.IO) { app.calendar.calendars() to app.calendarChoices.chosen() }
-      // 読んでいる間にチェックを変えていたら、読んだ選択は古いので、画面の選択を残す
-      _state.update { it.copy(calendars = calendars, chosenCalendars = if (choices == choiceCount) chosen else it.chosenCalendars) }
+      val (calendars, stored) = withContext(Dispatchers.IO) { app.calendar.calendars() to app.calendarChoices.chosen() }
+      val chosen = selection.loaded(token, calendars.map { it.key }, stored)
+      _state.update { it.copy(calendars = calendars, chosenCalendars = chosen) }
     }
   }
 
-  /** カレンダー [id] の予定を出すかどうかを選ぶ。選んだら保存して、いま見ている日を読み直す。 */
+  /**
+   * カレンダー [key] の予定を出すかどうかを選ぶ。選んだら保存して、いま見ている日を読み直す。
+   * 続けて押したときに書く順が入れ替わらないよう、画面のスレッドで書く（apply なので待たない）。
+   */
   fun showCalendar(
-    id: Long,
+    key: String,
     shown: Boolean,
   ) {
-    val state = _state.value
-    val chosen = CalendarEvents.choose(state.chosenCalendars, state.calendars.map { it.id }, id, shown)
-    choiceCount++
+    val chosen = selection.set(key, shown)
     _state.update { it.copy(chosenCalendars = chosen) }
-    // 続けて押したときに書く順が入れ替わらないよう、ここで書く。apply で書くので待たない
-    app.calendarChoices.save(chosen)
     loadDay(_state.value.day.date)
+  }
+
+  /** 予定の並び [key]（滞在の始まりの時刻か [HEADER_EVENTS]）の「ほか n 件」を開け閉めする。 */
+  fun toggleEvents(key: Long) {
+    _state.update {
+      val open = it.day.openEvents
+      it.copy(day = it.day.copy(openEvents = if (key in open) open - key else open + key))
+    }
   }
 
   fun selectDate(date: LocalDate) {

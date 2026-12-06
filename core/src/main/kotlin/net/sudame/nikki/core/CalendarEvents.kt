@@ -34,10 +34,14 @@ data class DayEvents(
   val isEmpty: Boolean get() = allDay.isEmpty() && byStay.isEmpty() && unmatched.isEmpty()
 }
 
-/** 並べる予定のうち、出すもの（[shown]）と、畳んで「ほか n 件」とだけ出す数（[hidden]）。 */
+/**
+ * 並べる予定のうち、出すもの（[shown]）と、畳んだ数（[hidden]）。
+ * [toggle] は開け閉めの文言で、畳んでいれば「ほか n 件」、開いていれば「たたむ」。畳むほどなければ null。
+ */
 data class FoldedEvents(
   val shown: List<CalendarEvent>,
   val hidden: Int,
+  val toggle: String?,
 )
 
 object CalendarEvents {
@@ -46,6 +50,9 @@ object CalendarEvents {
 
   /** Google カレンダーの祝日のカレンダーは、所有者がこの形の ID になる（例「ja.japanese#holiday@…」）。 */
   private const val HOLIDAY_SUFFIX = "#holiday@group.v.calendar.google.com"
+
+  /** [calendarKey] の区切り。アカウント名などに入らない制御文字にする。 */
+  private const val KEY_SEPARATOR = "\u001f"
 
   /**
    * [date]（4 時区切り）に出す予定を、終日の予定・滞在に添える予定・滞在のない予定に分ける。
@@ -153,32 +160,104 @@ object CalendarEvents {
    */
   fun isHolidayCalendar(ownerAccount: String?): Boolean = ownerAccount?.endsWith(HOLIDAY_SUFFIX, ignoreCase = true) == true
 
-  /** 並べた予定を、先頭の [MAX_SHOWN] 件と、残りの数に分ける。 */
-  fun fold(events: List<CalendarEvent>): FoldedEvents = FoldedEvents(events.take(MAX_SHOWN), (events.size - MAX_SHOWN).coerceAtLeast(0))
+  /** 並べた予定を、先頭の [MAX_SHOWN] 件と残りの数に分ける。[open] なら畳まずに全部出す。 */
+  fun fold(
+    events: List<CalendarEvent>,
+    open: Boolean = false,
+  ): FoldedEvents {
+    val hidden = (events.size - MAX_SHOWN).coerceAtLeast(0)
+    if (hidden == 0) return FoldedEvents(events, 0, null)
+    return if (open) FoldedEvents(events, hidden, "たたむ") else FoldedEvents(events.take(MAX_SHOWN), hidden, "ほか $hidden 件")
+  }
 
   /**
-   * そのカレンダーの予定を読むか。[chosen] は本人が選んだカレンダーの ID で、まだ一度も選んでいなければ null（すべて読む）。
-   * 祝日のカレンダーは、選んでいても読まない。
+   * カレンダーを選んだことを覚えるための鍵。端末の中の行 ID（`Calendars._ID`）はアカウントを入れ直すと変わるので、
+   * アカウントの種類・アカウント名・所有者・名前（`Calendars.NAME`、なければ表示名）から作る。
+   */
+  fun calendarKey(
+    accountType: String?,
+    accountName: String?,
+    ownerAccount: String?,
+    name: String?,
+  ): String = listOf(accountType, accountName, ownerAccount, name).joinToString(KEY_SEPARATOR) { it.orEmpty() }
+
+  /**
+   * そのカレンダーの予定を読むか。[key] は [calendarKey]（一覧にないカレンダーなら null）。
+   * [chosen] は本人が選んだカレンダーの鍵で、まだ一度も選んでいなければ null（すべて読む）。祝日のカレンダーは、選んでいても読まない。
    */
   fun reads(
-    calendarId: Long,
+    key: String?,
     ownerAccount: String?,
-    chosen: Set<Long>?,
-  ): Boolean = !isHolidayCalendar(ownerAccount) && (chosen == null || calendarId in chosen)
+    chosen: Set<String>?,
+  ): Boolean = !isHolidayCalendar(ownerAccount) && (chosen == null || key in chosen)
 
   /**
-   * カレンダー [id] のチェックを [shown] にしたあとの、選んだカレンダーの ID。
+   * 保存した選択を、端末にいまあるカレンダー [keys] に当てはめる。
+   * 選んだカレンダーが一つも端末になければ（アカウントを消した、鍵の元が変わったなど）、予定がすべて黙って消えないよう、すべて出す（null）。
+   * すべてのチェックを外した（空の）選択は、本人の選んだとおり何も出さない。
+   */
+  fun effective(
+    chosen: Set<String>?,
+    keys: List<String>,
+  ): Set<String>? {
+    if (chosen == null || chosen.isEmpty()) return chosen
+    return if (keys.any { it in chosen }) chosen else null
+  }
+
+  /**
+   * カレンダー [key] のチェックを [shown] にしたあとの、選んだカレンダーの鍵。
    * まだ一度も選んでいなければ（[chosen] が null）、表示中のカレンダー [all] をすべて選んでいたものとして扱う。
    * すべて出していてチェックを付けただけなら、選んでいないまま（null）にする。
    */
   fun choose(
-    chosen: Set<Long>?,
-    all: List<Long>,
-    id: Long,
+    chosen: Set<String>?,
+    all: List<String>,
+    key: String,
     shown: Boolean,
-  ): Set<Long>? {
+  ): Set<String>? {
     if (chosen == null && shown) return null
     val base = chosen ?: all.toSet()
-    return if (shown) base + id else base - id
+    return if (shown) base + key else base - key
+  }
+}
+
+/**
+ * 設定の画面で選ぶカレンダーの状態。チェックを変えたら [save] で保存する。
+ * 一覧の読み込みは [startLoad] で始めて [loaded] で終える。その間にチェックを変えていたら、読み込んだ古い選択では戻さない。
+ * 呼ぶのは 1 つのスレッド（画面のスレッド）からに限る。
+ */
+class CalendarSelection(
+  private val save: (Set<String>?) -> Unit,
+) {
+  /** 選んだカレンダーの鍵。null ならすべて出す。 */
+  var chosen: Set<String>? = null
+    private set
+  private var keys: List<String> = emptyList()
+  private var changes = 0
+
+  /** 読み込みを始める。返した値を [loaded] に渡す。 */
+  fun startLoad(): Int = changes
+
+  /** 端末のカレンダーの鍵 [keys] と、保存してあった選択 [stored] を読み終えた。画面に出す選択を返す。 */
+  fun loaded(
+    token: Int,
+    keys: List<String>,
+    stored: Set<String>?,
+  ): Set<String>? {
+    this.keys = keys
+    if (token == changes) chosen = CalendarEvents.effective(stored, keys)
+    return chosen
+  }
+
+  /** カレンダー [key] のチェックを [shown] にする。保存して、新しい選択を返す。 */
+  fun set(
+    key: String,
+    shown: Boolean,
+  ): Set<String>? {
+    val next = CalendarEvents.choose(chosen, keys, key, shown)
+    chosen = next
+    changes++
+    save(next)
+    return next
   }
 }

@@ -178,6 +178,7 @@ private fun App(
               onNext = { viewModel.selectDate(state.day.date.plusDays(1)) },
               onEntry = { openEntry = it },
               onDayNote = { editingDayNote = true },
+              onToggleEvents = viewModel::toggleEvents,
               setup = setupActions,
             ),
           )

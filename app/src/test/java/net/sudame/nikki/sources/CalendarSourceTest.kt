@@ -14,6 +14,7 @@ import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Instances
 import androidx.test.core.app.ApplicationProvider
 import net.sudame.nikki.core.CalendarEvent
+import net.sudame.nikki.core.CalendarEvents
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -44,7 +45,9 @@ class CalendarSourceTest {
       lastUri = uri
       lastProjection = projection?.toList()
       lastSelection = selection
-      return MatrixCursor(projection).apply { rows.forEach { addRow(it) } }
+      val columns = projection!!.toList()
+      val source = if (uri == Calendars.CONTENT_URI) calendarRows else rows
+      return MatrixCursor(projection).apply { source.forEach { r -> addRow(Array(columns.size) { r[columns[it]] }) } }
     }
 
     override fun getType(uri: Uri): String? = null
@@ -68,7 +71,11 @@ class CalendarSourceTest {
     ): Int = error("書き込まない")
 
     companion object {
-      var rows: List<Array<Any?>> = emptyList()
+      /** 予定の行。列名から値を引く。 */
+      var rows: List<Map<String, Any?>> = emptyList()
+
+      /** カレンダーの一覧の行。列名から値を引く。 */
+      var calendarRows: List<Map<String, Any?>> = emptyList()
       var lastUri: Uri? = null
       var lastProjection: List<String>? = null
       var lastSelection: String? = null
@@ -99,40 +106,44 @@ class CalendarSourceTest {
 
   private fun read(
     vararg rows: Map<String, Any?>,
-    chosen: Set<Long>? = null,
+    chosen: Set<String>? = null,
   ): List<CalendarEvent> {
-    // 射影の並びは読む側が決めるので、1 度読んで列の並びを知ってから行を作る
-    FakeCalendar.rows = emptyList()
-    source.read(0, 1)
-    val columns = FakeCalendar.lastProjection!!
-    FakeCalendar.rows = rows.map { r -> Array(columns.size) { r[columns[it]] } }
+    FakeCalendar.rows = rows.toList()
     return source.read(1_000, 2_000, chosen)
   }
 
   private fun calendarRow(
     id: Long,
-    name: String?,
+    display: String?,
     account: String?,
     owner: String? = account,
+    type: String? = "com.example",
+    name: String? = display,
   ): Map<String, Any?> =
     mapOf(
       Calendars._ID to id,
-      Calendars.CALENDAR_DISPLAY_NAME to name,
+      Calendars.CALENDAR_DISPLAY_NAME to display,
       Calendars.ACCOUNT_NAME to account,
       Calendars.OWNER_ACCOUNT to owner,
+      Calendars.ACCOUNT_TYPE to type,
+      Calendars.NAME to name,
     )
 
   private fun calendars(vararg rows: Map<String, Any?>): List<DeviceCalendar> {
-    FakeCalendar.rows = emptyList()
-    source.calendars()
-    val columns = FakeCalendar.lastProjection!!
-    FakeCalendar.rows = rows.map { r -> Array(columns.size) { r[columns[it]] } }
+    FakeCalendar.calendarRows = rows.toList()
     return source.calendars()
   }
+
+  private fun key(
+    display: String,
+    account: String,
+  ) = CalendarEvents.calendarKey("com.example", account, account, display)
 
   @Before
   fun setUp() {
     Robolectric.setupContentProvider(FakeCalendar::class.java, CalendarContract.AUTHORITY)
+    FakeCalendar.rows = emptyList()
+    FakeCalendar.calendarRows = emptyList()
     shadowOf(app).grantPermissions(Manifest.permission.READ_CALENDAR)
   }
 
@@ -189,7 +200,12 @@ class CalendarSourceTest {
   }
 
   @Test
-  fun `選んだカレンダーの予定だけを読む`() {
+  fun `選んだカレンダーの予定だけを、カレンダーの鍵で読む`() {
+    FakeCalendar.calendarRows =
+      listOf(
+        calendarRow(1, "家族", "a@example.com"),
+        calendarRow(2, "仕事", "b@example.com"),
+      )
     val rows =
       arrayOf(
         row("散歩", 1_100, 1_200, calendar = 1),
@@ -197,8 +213,25 @@ class CalendarSourceTest {
         row("祝日の名前", 1_000, 2_000, allDay = 1, owner = "ja.japanese#holiday@group.v.calendar.google.com", calendar = 3),
       )
     assertEquals(listOf("散歩", "定例会議"), read(*rows).map { it.title })
-    assertEquals(listOf("散歩"), read(*rows, chosen = setOf(1)).map { it.title })
-    assertEquals(emptyList<String>(), read(*rows, chosen = setOf(3)).map { it.title })
+    assertEquals(listOf("散歩"), read(*rows, chosen = setOf(key("家族", "a@example.com"))).map { it.title })
+    assertEquals(emptyList<String>(), read(*rows, chosen = emptySet()).map { it.title })
+  }
+
+  @Test
+  fun `アカウントを入れ直して行 ID が変わっても、選んだカレンダーを読む`() {
+    val chosen = setOf(key("家族", "a@example.com"))
+    FakeCalendar.calendarRows = listOf(calendarRow(1, "家族", "a@example.com"), calendarRow(2, "仕事", "b@example.com"))
+    assertEquals(listOf("散歩"), read(row("散歩", 1_100, 1_200, calendar = 1), row("会議", 1_100, 1_200, calendar = 2), chosen = chosen).map { it.title })
+    // 入れ直すと、同じカレンダーに新しい行 ID が付く
+    FakeCalendar.calendarRows = listOf(calendarRow(7, "家族", "a@example.com"), calendarRow(8, "仕事", "b@example.com"))
+    assertEquals(listOf("散歩"), read(row("散歩", 1_100, 1_200, calendar = 7), row("会議", 1_100, 1_200, calendar = 8), chosen = chosen).map { it.title })
+  }
+
+  @Test
+  fun `選んだカレンダーが一つも端末になければ、すべて読む`() {
+    FakeCalendar.calendarRows = listOf(calendarRow(1, "仕事", "b@example.com"))
+    val events = read(row("会議", 1_100, 1_200, calendar = 1), chosen = setOf(key("消えたカレンダー", "gone@example.com")))
+    assertEquals(listOf("会議"), events.map { it.title })
   }
 
   @Test
@@ -210,10 +243,10 @@ class CalendarSourceTest {
         calendarRow(2, "日本の祝日", "a@example.com", owner = "ja.japanese#holiday@group.v.calendar.google.com"),
         calendarRow(4, null, null),
       )
-    assertEquals(
-      listOf(DeviceCalendar(4, "", ""), DeviceCalendar(1, "家族", "a@example.com"), DeviceCalendar(3, "仕事", "b@example.com")),
-      list,
-    )
+    assertEquals(listOf(4L, 1L, 3L), list.map { it.id })
+    assertEquals(listOf("", "家族", "仕事"), list.map { it.name })
+    assertEquals(listOf("", "a@example.com", "b@example.com"), list.map { it.account })
+    assertEquals(key("家族", "a@example.com"), list[1].key)
     assertEquals(Calendars.CONTENT_URI, FakeCalendar.lastUri)
     assertEquals("${Calendars.VISIBLE} = 1", FakeCalendar.lastSelection)
   }
@@ -224,5 +257,11 @@ class CalendarSourceTest {
     FakeCalendar.lastUri = null
     assertTrue(source.calendars().isEmpty())
     assertEquals(null, FakeCalendar.lastUri)
+  }
+
+  @Test
+  fun `カレンダーの名前がなければ、表示名で鍵を作る`() {
+    val list = calendars(calendarRow(5, "旅行", "c@example.com", name = null))
+    assertEquals(key("旅行", "c@example.com"), list.single().key)
   }
 }

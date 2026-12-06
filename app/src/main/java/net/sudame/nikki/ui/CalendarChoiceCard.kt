@@ -25,8 +25,8 @@ import net.sudame.nikki.sources.DeviceCalendar
 @Composable
 fun CalendarChoiceCard(
   calendars: List<DeviceCalendar>,
-  chosen: Set<Long>?,
-  onShow: (Long, Boolean) -> Unit,
+  chosen: Set<String>?,
+  onShow: (String, Boolean) -> Unit,
 ) {
   Card(Modifier.padding(top = 12.dp)) {
     Text("タイムラインに出すカレンダー", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
@@ -41,11 +41,11 @@ fun CalendarChoiceCard(
       Text("表示中のカレンダーがありません。", fontSize = 13.sp, color = Palette.sub, modifier = Modifier.padding(top = 4.dp))
     }
     calendars.forEach { calendar ->
-      val shown = chosen == null || calendar.id in chosen
+      val shown = chosen == null || calendar.key in chosen
       Row(
         Modifier
           .fillMaxWidth()
-          .toggleable(value = shown, role = Role.Checkbox) { onShow(calendar.id, it) }
+          .toggleable(value = shown, role = Role.Checkbox) { onShow(calendar.key, it) }
           .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {

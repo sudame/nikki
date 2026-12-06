@@ -19,16 +19,16 @@ class CalendarChoicesTest {
   }
 
   @Test
-  fun `選んだ ID を保存し、作り直しても読める`() {
-    CalendarChoices(app).save(setOf(1, 42))
-    assertEquals(setOf(1L, 42L), CalendarChoices(app).chosen())
+  fun `選んだカレンダーの鍵を保存し、作り直しても読める`() {
+    CalendarChoices(app).save(setOf("鍵1", "鍵2"))
+    assertEquals(setOf("鍵1", "鍵2"), CalendarChoices(app).chosen())
   }
 
   @Test
   fun `何も選ばなかったことと、選んでいないことを分ける`() {
     val choices = CalendarChoices(app)
     choices.save(emptySet())
-    assertEquals(emptySet<Long>(), choices.chosen())
+    assertEquals(emptySet<String>(), choices.chosen())
     choices.save(null)
     assertEquals(null, choices.chosen())
   }
