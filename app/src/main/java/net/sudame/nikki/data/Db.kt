@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class Db(
   context: Context,
   name: String? = "nikki.db",
-) : SQLiteOpenHelper(context, name, null, 7) {
+) : SQLiteOpenHelper(context, name, null, 8) {
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -77,6 +77,38 @@ class Db(
     )
     createImportedVisit(db)
     createPlaceRef(db)
+    createWeather(db)
+  }
+
+  /**
+   * Open-Meteo から引いた天気。鍵は丸めた地点（`WeatherSpot.key`）と日付。保存するのは過ぎた日の、そろったものだけ（`Weathers.storable`）。
+   * `weather_day` に行があれば、その日の地点はもう問い合わせない。
+   */
+  private fun createWeather(db: SQLiteDatabase) {
+    db.execSQL(
+      """
+      CREATE TABLE weather_day (
+        spot TEXT NOT NULL,
+        date TEXT NOT NULL,
+        code INTEGER NOT NULL,
+        max REAL NOT NULL,
+        min REAL NOT NULL,
+        PRIMARY KEY (spot, date)
+      )
+      """,
+    )
+    db.execSQL(
+      """
+      CREATE TABLE weather_hour (
+        spot TEXT NOT NULL,
+        date TEXT NOT NULL,
+        time_ms INTEGER NOT NULL,
+        temperature REAL NOT NULL,
+        code INTEGER NOT NULL,
+        PRIMARY KEY (spot, date, time_ms)
+      )
+      """,
+    )
   }
 
   /**
@@ -137,6 +169,8 @@ class Db(
     if (oldVersion < 7) {
       db.execSQL("DELETE FROM place_ref")
     }
+    // 版 8：引いた天気を保存し、同じ日を二度問わない
+    if (oldVersion < 8) createWeather(db)
   }
 }
 

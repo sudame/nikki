@@ -46,21 +46,30 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import net.sudame.nikki.core.DayTimeline
+import net.sudame.nikki.core.DayDigest
+import net.sudame.nikki.core.DayDigests
 import net.sudame.nikki.core.Entry
 import net.sudame.nikki.core.Format
+import net.sudame.nikki.core.Holidays
+import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.MoveEntry
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
 import net.sudame.nikki.core.StayEntry
+import net.sudame.nikki.core.SunTimes
+import net.sudame.nikki.core.Weathers
 import net.sudame.nikki.nikki
 import net.sudame.nikki.sources.PhotoSource
 import net.sudame.nikki.sources.PlaceName
@@ -71,6 +80,8 @@ import java.time.ZoneId
 private const val NOW_WINDOW_MS = 20 * 60_000L
 
 private val ROW_GAP = 12.dp
+
+private const val OPEN_METEO_URL = "https://open-meteo.com/"
 
 data class TodayActions(
   val onPrev: () -> Unit,
@@ -99,7 +110,7 @@ fun TodayScreen(
     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
     verticalArrangement = Arrangement.spacedBy(ROW_GAP),
   ) {
-    item(key = "header") { DayHeader(day.date, isToday, timeline, actions.onPrev, actions.onNext) }
+    item(key = "header") { DayHeader(day, isToday, state.zone, actions.onPrev, actions.onNext) }
     item(key = "bars") {
       HourlyBars(timeline?.hourlySteps.orEmpty()) { hour ->
         val t = timeline ?: return@HourlyBars
@@ -116,7 +127,7 @@ fun TodayScreen(
       items(timeline.entries, key = { "${it::class.simpleName}-${it.startMs}" }) { entry ->
         val ongoing = isToday && entry == timeline.entries.last() && entry is StayEntry && now - entry.endMs < NOW_WINDOW_MS
         when (entry) {
-          is StayEntry -> StayRow(entry, day.names[entry.startMs], ongoing, day.date, state.zone) { actions.onEntry(entry) }
+          is StayEntry -> StayRow(entry, day.names[entry.startMs], day.stayWeather[entry.startMs], ongoing, day.date, state.zone) { actions.onEntry(entry) }
           is MoveEntry -> MoveRow(entry, day.date, state.zone) { actions.onEntry(entry) }
         }
       }
@@ -131,26 +142,68 @@ fun TodayScreen(
 
 @Composable
 private fun DayHeader(
-  date: LocalDate,
+  day: DayState,
   isToday: Boolean,
-  timeline: DayTimeline?,
+  zone: ZoneId,
   onPrev: () -> Unit,
   onNext: () -> Unit,
 ) {
+  val date = day.date
+  val timeline = day.timeline
   Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     NavButton("‹", enabled = true, onPrev)
     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
       Text(if (isToday) "きょう" else "${date.year}年", fontSize = 12.sp, color = Palette.sub)
       Text(Format.date(date), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
-      Text(
-        timeline?.let { Format.steps(it.totalSteps) } ?: "　",
-        fontSize = 14.sp,
-        color = Palette.accent,
-        fontWeight = FontWeight.Bold,
-      )
+      if (timeline == null) {
+        Text("　", fontSize = 14.sp)
+      } else {
+        DigestLine(DayDigests.of(timeline))
+      }
+      // 祝日・天気・日の出と日の入りは、取れたものだけを 1 行に並べる
+      val about =
+        listOfNotNull(
+          Holidays.nameOf(date),
+          day.weather?.let(Weathers::dayText),
+          day.sun?.let { SunTimes.text(it, date, zone) }?.ifBlank { null },
+        )
+      if (about.isNotEmpty()) {
+        Text(about.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
+      }
+      // Open-Meteo の利用条件で、天気を出すところに出典を添える
+      if (day.weather != null || day.stayWeather.isNotEmpty()) OpenMeteoAttribution()
     }
     NavButton("›", enabled = !isToday, onNext)
   }
+}
+
+/** 「8,432歩 · 移動 12km · 電車 45分 · 4か所」。歩数だけを目立たせ、残りは小さく添える。 */
+@Composable
+private fun DigestLine(digest: DayDigest) {
+  val steps = Format.steps(digest.steps)
+  val rest = DayDigests.text(digest).removePrefix(steps)
+  Text(
+    buildAnnotatedString {
+      withStyle(SpanStyle(color = Palette.accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)) { append(steps) }
+      withStyle(SpanStyle(color = Palette.sub, fontSize = 12.sp)) { append(rest) }
+    },
+    textAlign = TextAlign.Center,
+  )
+}
+
+/** Open-Meteo の天気の出典。押すと Open-Meteo のページを開く。 */
+@Composable
+private fun OpenMeteoAttribution() {
+  val uriHandler = LocalUriHandler.current
+  Text(
+    "天気 Open-Meteo.com",
+    fontSize = 10.sp,
+    color = Palette.faint,
+    modifier =
+      Modifier
+        .clickable { runCatching { uriHandler.openUri(OPEN_METEO_URL) } }
+        .padding(top = 2.dp),
+  )
 }
 
 @Composable
@@ -262,6 +315,7 @@ private fun Rail(
 private fun StayRow(
   entry: StayEntry,
   autoName: PlaceName?,
+  weather: HourWeather?,
   ongoing: Boolean,
   date: LocalDate,
   zone: ZoneId,
@@ -279,7 +333,13 @@ private fun StayRow(
       }
       // Places API から引いた名前には、規約どおり帰属を添える
       if (own == null && autoName?.fromGoogle == true) GoogleMapsAttribution()
-      val parts = listOfNotNull("〜$end", Format.duration(entry.endMs - entry.startMs), entry.steps.takeIf { it > 0 }?.let(Format::steps))
+      val parts =
+        listOfNotNull(
+          "〜$end",
+          Format.duration(entry.endMs - entry.startMs),
+          entry.steps.takeIf { it > 0 }?.let(Format::steps),
+          weather?.let(Weathers::hourText),
+        )
       Text(parts.joinToString(" · "), fontSize = 12.sp, color = Palette.sub, modifier = Modifier.padding(top = 2.dp))
       Extras(entry.photos, entry.notes)
     }

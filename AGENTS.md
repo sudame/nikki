@@ -7,7 +7,7 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 
 ## 構成
 
-- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、地名の選び方（`PlaceNames`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、画面に出す書き方（`Format`）を置く。
+- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、地名の選び方（`PlaceNames`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、1 日のまとめ（`DayDigests`）、祝日（`Holidays`）、日の出と日の入り（`SunTimes`）、天気の言葉・座標の丸め・保存の判断（`Weathers`）、画面に出す書き方（`Format`）を置く。
 - **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・Geocoder の読み取りを受け持ち、判断は `:core` に任せる。
 
 ## よく使うコマンド
@@ -122,6 +122,21 @@ N02 の 2020 年以降のデータは CC BY 4.0（国土数値情報利用規約
 間違った路線名を出すより出さない方を選ぶ。次の乗り継ぎとの差が小さいとき、点が線路から離れているときは null を返す。
 N02 の JR は正式な線名（東京から品川は東海道線）で、会社の境目で切れないよう、変換では JR の会社を分けない。同じ名前の駅で JR の在来線どうしを乗り継ぐ候補が最もよければ、運転系統の境目とみなして null を返す。数値は `RailGuess` の頭にまとめてある。
 `RailDataTest` は同梱したデータで実際の駅を使って確かめる。データを作り直して落ちたら、路線名の寄せ方か推測の数値を見直す。
+
+### 天気・祝日・日の出と日の入り
+
+天気は Open-Meteo から引く（問うのは `WeatherClient`、保存と覚え方は `WeatherSource`、判断は `:core` の `Weathers`）。
+**外に送るもの**：滞在の中心を `WeatherSpot` で小数 2 桁（約 1km）に丸めた座標、日付、時刻帯。細かい座標・地名・時刻は送らない。
+1 日に問う地点は、いた時間の長い順に `Weathers.MAX_SPOTS`（8）まで。複数の地点は 1 回の問い合わせにまとめる。
+7 日前より最近の日は予報の API（`api.open-meteo.com/v1/forecast` の `start_date`）、それより前は過去の天気の API（`archive-api.open-meteo.com/v1/archive`）に問う（`Weathers.apiFor`）。過去の天気の再解析は 5 日ほど遅れて入るためである。
+4 時区切りの日は翌日の夜中にかかるので、翌日の分も頼み、4 時から翌 4 時までの時刻を残す。時刻は `timeformat=unixtime` で受け取る。
+
+Open-Meteo の無料の API は非商用に限る。nikki は配布しない個人用なので、この条件に収まる。データは CC BY 4.0 で、保存も認められている。
+保存するのは、おととい以前で 1 日分がそろった天気だけ（`Weathers.storable`、表は `weather_day` と `weather_hour`）。保存した日は二度と問わない。きのうときょうの分は値が変わりうるので保存せず、`WeatherSource` がアプリを開いている間に 30 分だけ覚える。
+帰属は、天気を出す見出しの下に「天気 Open-Meteo.com」（押すと Open-Meteo のページ）と出し、設定の画面（`PlacesScreen` の `DataSources`）にライセンスと加工したことを書く。
+
+祝日（`Holidays`）は祝日法の施行日からの移り変わりも含めてコードにしてある。新しい祝日や一度きりの休日が決まったら、`Holidays` と `HolidaysTest` に足す。春分と秋分は近似式なので、2100 年以降は出さない。
+日の出と日の入り（`SunTimes`）は NOAA の近似式で、その日いちばん長くいた滞在の地点で計算する。
 
 ### 保存
 

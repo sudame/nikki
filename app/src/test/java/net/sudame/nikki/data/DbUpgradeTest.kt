@@ -3,12 +3,17 @@ package net.sudame.nikki.data
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
+import net.sudame.nikki.core.DayWeather
+import net.sudame.nikki.core.HourWeather
+import net.sudame.nikki.core.SpotWeather
+import net.sudame.nikki.core.WeatherSpot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
@@ -42,12 +47,41 @@ class DbUpgradeTest {
   }
 
   @Test
+  fun `版 7 から上げると天気の表が足され、覚えた施設は消さない`() {
+    val name = "upgrade7.db"
+    context.deleteDatabase(name)
+    Db(context, name).writableDatabase.close()
+    SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+      db.execSQL("DROP TABLE weather_day")
+      db.execSQL("DROP TABLE weather_hour")
+      db.execSQL("INSERT INTO place_ref VALUES ('1,2', 'pid-a')")
+      db.version = 7
+    }
+
+    val repository = Repository(Db(context, name))
+    assertEquals("pid-a", repository.placeRef("1,2"))
+    val date = LocalDate.of(2026, 11, 1)
+    val spot = WeatherSpot.of(35.0, 139.0)
+    assertEquals(0, repository.weather(date, listOf(spot)).size)
+    repository.saveWeather(date, SpotWeather(spot, DayWeather(1, 10.0, 2.0), listOf(HourWeather(100, 5.0, 1))))
+    assertEquals(
+      1,
+      repository
+        .weather(date, listOf(spot))
+        .single()
+        .hours.size,
+    )
+  }
+
+  @Test
   fun `版 3 から上げると、保存していた施設の名前を消し、町名は残す`() {
     val name = "upgrade3.db"
     context.deleteDatabase(name)
     Db(context, name).writableDatabase.close()
     SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
       db.execSQL("DROP TABLE place_ref")
+      db.execSQL("DROP TABLE weather_day")
+      db.execSQL("DROP TABLE weather_hour")
       db.execSQL("DROP TABLE place")
       db.execSQL(
         "CREATE TABLE place (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, radius REAL NOT NULL)",

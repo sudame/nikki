@@ -20,7 +20,9 @@ import net.sudame.nikki.core.DayClock
 import net.sudame.nikki.core.DayInput
 import net.sudame.nikki.core.DaySummary
 import net.sudame.nikki.core.DayTimeline
+import net.sudame.nikki.core.DayWeather
 import net.sudame.nikki.core.Format
+import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.ImportedVisits
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.Months
@@ -31,7 +33,9 @@ import net.sudame.nikki.core.PlaceNames
 import net.sudame.nikki.core.RankedCandidate
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayEntry
+import net.sudame.nikki.core.SunTimes
 import net.sudame.nikki.core.Timeline
+import net.sudame.nikki.core.Weathers
 import net.sudame.nikki.nikki
 import net.sudame.nikki.sources.ImportResult
 import net.sudame.nikki.sources.PlaceName
@@ -66,6 +70,12 @@ data class DayState(
   val dayNote: String = "",
   /** 1 日の一言を読み終えたか。読み終わる前に開くと、空の欄で上書きしてしまう。 */
   val dayNoteLoaded: Boolean = false,
+  /** 見出しに出す天気。いちばん長くいた滞在の地点のもの。引けなければ null。 */
+  val weather: DayWeather? = null,
+  /** 滞在の始まりの時刻の天気。鍵は滞在の始まりの時刻。 */
+  val stayWeather: Map<Long, HourWeather> = emptyMap(),
+  /** いちばん長くいた滞在の地点での、日の出と日の入り。 */
+  val sun: SunTimes? = null,
 )
 
 data class MonthState(
@@ -154,7 +164,11 @@ class MainViewModel(
             Log.w(TAG, "タイムラインを組み立てられなかった", e)
             return@launch
           }
-        _state.update { it.copy(day = it.day.copy(timeline = timeline)) }
+        val stays = timeline.entries.filterIsInstance<StayEntry>().map { it.segment }
+        val sun = Weathers.mainStay(stays)?.let { SunTimes.of(date, it.latitude, it.longitude, zone) }
+        _state.update { it.copy(day = it.day.copy(timeline = timeline, sun = sun)) }
+        // 天気の問い合わせを、名前を引くのと並べて走らせる。どちらかが遅くても、もう一方を待たせない
+        launch { loadWeather(date, stays) }
         nameStays(date, timeline)
       }
   }
@@ -207,6 +221,30 @@ class MainViewModel(
         } ?: return@forEach
       _state.update {
         if (it.day.date != date) it else it.copy(day = it.day.copy(names = it.day.names + (entry.startMs to name)))
+      }
+    }
+  }
+
+  private suspend fun loadWeather(
+    date: LocalDate,
+    stays: List<Stay>,
+  ) {
+    val spots = Weathers.spots(stays)
+    if (spots.isEmpty()) return
+    val weathers =
+      try {
+        withContext(Dispatchers.IO) { app.weather.forDay(date, _state.value.today, zone, spots) }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(TAG, "天気を引けなかった", e)
+        return
+      }
+    _state.update {
+      if (it.day.date != date) {
+        it
+      } else {
+        it.copy(day = it.day.copy(weather = Weathers.dayOf(stays, weathers), stayWeather = Weathers.forStays(stays, weathers)))
       }
     }
   }

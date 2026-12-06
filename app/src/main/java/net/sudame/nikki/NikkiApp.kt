@@ -12,6 +12,8 @@ import net.sudame.nikki.sources.PlaceNamer
 import net.sudame.nikki.sources.PlacesClient
 import net.sudame.nikki.sources.StepSource
 import net.sudame.nikki.sources.TimelineImporter
+import net.sudame.nikki.sources.WeatherClient
+import net.sudame.nikki.sources.WeatherSource
 import net.sudame.nikki.tracking.Tracker
 import java.io.IOException
 
@@ -22,6 +24,7 @@ class NikkiApp : Application() {
   val places by lazy { PlacesClient(this, BuildConfig.MAPS_API_KEY) }
   val placeNamer by lazy { PlaceNamer(this, repository, places, JevClient(BuildConfig.TYPESAFE_API_KEY)) }
   val importer by lazy { TimelineImporter(repository) }
+  val weather by lazy { WeatherSource(repository, WeatherClient()) }
 
   /** 電車の路線を推測するための、同梱した鉄道データ。読めなければ null で、路線を推測しない。 */
   val railways: RailNetwork? by lazy {

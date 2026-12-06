@@ -1,0 +1,141 @@
+package net.sudame.nikki.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WeatherTest {
+  @Test
+  fun `座標を小数 2 桁に丸める`() {
+    val spot = WeatherSpot.of(35.12345, 139.98765)
+    assertEquals(35.12, spot.latitude, 0.0)
+    assertEquals(139.99, spot.longitude, 0.0)
+    assertEquals("35.12,139.99", spot.key)
+    // 0.005 ちょうどは切り上げる。浮動小数の誤差で切り捨てない
+    assertEquals("35.13,139.01", WeatherSpot.of(35.125, 139.005).key)
+    assertEquals("-33.87,-151.21", WeatherSpot.of(-33.8650, -151.2094).key)
+    assertEquals("35.00,139.00", WeatherSpot.of(35.0, 139.0).key)
+  }
+
+  @Test
+  fun `天気の番号を日本語にする`() {
+    assertEquals("快晴", Weathers.label(0))
+    assertEquals("晴れ", Weathers.label(1))
+    assertEquals("晴れ", Weathers.label(2))
+    assertEquals("くもり", Weathers.label(3))
+    assertEquals("霧", Weathers.label(45))
+    assertEquals("霧", Weathers.label(48))
+    assertEquals("霧雨", Weathers.label(51))
+    assertEquals("霧雨", Weathers.label(57))
+    assertEquals("小雨", Weathers.label(61))
+    assertEquals("雨", Weathers.label(63))
+    assertEquals("大雨", Weathers.label(65))
+    assertEquals("着氷性の雨", Weathers.label(66))
+    assertEquals("小雪", Weathers.label(71))
+    assertEquals("雪", Weathers.label(73))
+    assertEquals("大雪", Weathers.label(75))
+    assertEquals("霧雪", Weathers.label(77))
+    assertEquals("にわか雨", Weathers.label(80))
+    assertEquals("にわか雨", Weathers.label(81))
+    assertEquals("激しいにわか雨", Weathers.label(82))
+    assertEquals("にわか雪", Weathers.label(85))
+    assertEquals("激しいにわか雪", Weathers.label(86))
+    assertEquals("雷雨", Weathers.label(95))
+    assertEquals("ひょうを伴う雷雨", Weathers.label(96))
+    assertEquals("激しい雷雨", Weathers.label(97))
+    assertEquals("ひょうを伴う雷雨", Weathers.label(99))
+    assertNull(Weathers.label(4))
+    assertNull(Weathers.label(-1))
+  }
+
+  @Test
+  fun `気温は整数に丸め、マイナスのゼロは書かない`() {
+    assertEquals("18℃", Weathers.temperature(17.5))
+    assertEquals("-3℃", Weathers.temperature(-2.6))
+    assertEquals("0℃", Weathers.temperature(-0.4))
+  }
+
+  @Test
+  fun `見出しと滞在に出す書き方`() {
+    assertEquals("晴れ 最高18℃ 最低9℃", Weathers.dayText(DayWeather(1, 17.8, 9.2)))
+    // 知らない番号なら、気温だけを出す
+    assertEquals("最高18℃ 最低9℃", Weathers.dayText(DayWeather(4, 17.8, 9.2)))
+    assertEquals("雨 12℃", Weathers.hourText(HourWeather(0, 12.3, 63)))
+    assertEquals("12℃", Weathers.hourText(HourWeather(0, 12.3, 4)))
+  }
+
+  @Test
+  fun `滞在の始まりにいちばん近い時刻の天気を使う`() {
+    val hours = listOf(HourWeather(at(9), 10.0, 1), HourWeather(at(10), 12.0, 3), HourWeather(at(11), 13.0, 61))
+    assertEquals(12.0, Weathers.at(hours, at(10, 20))!!.temperatureC, 0.0)
+    assertEquals(13.0, Weathers.at(hours, at(10, 31))!!.temperatureC, 0.0)
+    // 30 分より離れた時刻しかなければ出さない
+    assertNull(Weathers.at(hours, at(12, 31)))
+    assertNull(Weathers.at(emptyList(), at(10)))
+  }
+
+  @Test
+  fun `最近の日は予報の API、それより前は過去の API に問う`() {
+    assertEquals(WeatherApi.FORECAST, Weathers.apiFor(DAY, DAY))
+    assertEquals(WeatherApi.FORECAST, Weathers.apiFor(DAY.minusDays(7), DAY))
+    assertEquals(WeatherApi.ARCHIVE, Weathers.apiFor(DAY.minusDays(8), DAY))
+    assertEquals(WeatherApi.ARCHIVE, Weathers.apiFor(DAY.minusYears(5), DAY))
+    assertNull(Weathers.apiFor(DAY.plusDays(1), DAY))
+    // Open-Meteo の過去の記録は 1940 年から
+    assertNull(Weathers.apiFor(java.time.LocalDate.of(1939, 12, 31), DAY))
+  }
+
+  @Test
+  fun `おとといより前で、そろった天気だけを保存する`() {
+    val full = SpotWeather(WeatherSpot.of(35.0, 139.0), DayWeather(1, 10.0, 2.0), (0 until 24).map { HourWeather(at(4) + it * 3_600_000L, 5.0, 1) })
+    assertTrue(Weathers.storable(DAY.minusDays(2), DAY, full))
+    assertFalse(Weathers.storable(DAY.minusDays(1), DAY, full))
+    assertFalse(Weathers.storable(DAY, DAY, full))
+    assertFalse(Weathers.storable(DAY.minusDays(2), DAY, full.copy(day = null)))
+    assertFalse(Weathers.storable(DAY.minusDays(2), DAY, full.copy(hours = full.hours.drop(1))))
+  }
+
+  @Test
+  fun `滞在の地点を、いた時間の長い順に重ねずに並べる`() {
+    val stays =
+      listOf(
+        Stay(at(7), at(8), 35.001, 139.001, emptyList()),
+        Stay(at(9), at(17), 35.201, 139.201, emptyList()),
+        Stay(at(18), at(23), 35.002, 139.002, emptyList()),
+      )
+    val spots = Weathers.spots(stays)
+    assertEquals(listOf("35.20,139.20", "35.00,139.00"), spots.map { it.key })
+    assertTrue(Weathers.spots(emptyList()).isEmpty())
+    val many = (0 until 20).map { Stay(at(5) + it * MINUTE * 30, at(5) + it * MINUTE * 30 + MINUTE * 20, 35.0 + it * 0.1, 139.0, emptyList()) }
+    assertEquals(Weathers.MAX_SPOTS, Weathers.spots(many).size)
+  }
+
+  @Test
+  fun `いちばん長くいた滞在`() {
+    val stays = listOf(Stay(at(7), at(8), 35.0, 139.0, emptyList()), Stay(at(9), at(17), 35.2, 139.2, emptyList()))
+    assertEquals(35.2, Weathers.mainStay(stays)!!.latitude, 0.0)
+    assertNull(Weathers.mainStay(emptyList()))
+  }
+
+  @Test
+  fun `滞在ごとの天気と、見出しの天気を地点から引く`() {
+    val morning = Stay(at(7), at(8), 35.001, 139.001, emptyList())
+    val work = Stay(at(9), at(17), 35.201, 139.201, emptyList())
+    val far = Stay(at(18), at(19), 36.0, 140.0, emptyList())
+    val home = SpotWeather(WeatherSpot.of(35.0, 139.0), DayWeather(1, 10.0, 2.0), listOf(HourWeather(at(7), 4.0, 1)))
+    val office = SpotWeather(WeatherSpot.of(35.2, 139.2), DayWeather(61, 9.0, 3.0), listOf(HourWeather(at(9), 6.0, 61)))
+    val weathers = listOf(home, office).associateBy { it.spot.key }
+
+    val byStay = Weathers.forStays(listOf(morning, work, far), weathers)
+    assertEquals(4.0, byStay.getValue(at(7)).temperatureC, 0.0)
+    assertEquals(61, byStay.getValue(at(9)).code)
+    // 天気を引けなかった地点の滞在には出さない
+    assertFalse(byStay.containsKey(at(18)))
+    // 見出しは、いちばん長くいた滞在の地点の天気
+    assertEquals(61, Weathers.dayOf(listOf(morning, work, far), weathers)!!.code)
+    assertNull(Weathers.dayOf(listOf(far), weathers))
+    assertNull(Weathers.dayOf(emptyList(), weathers))
+  }
+}

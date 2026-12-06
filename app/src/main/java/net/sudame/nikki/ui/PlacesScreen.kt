@@ -131,7 +131,7 @@ private fun PlaceDialog(
   )
 }
 
-/** 同梱したデータの出典。国土数値情報の利用規約（CC BY 4.0 互換）で、出典と加工したことを書く決まりがある。 */
+/** 使っているデータの出典。国土数値情報と Open-Meteo の天気は CC BY 4.0（互換）なので、出典と加工したことを書く。 */
 @Composable
 private fun DataSources() {
   Column(Modifier.padding(top = 24.dp)) {
@@ -142,6 +142,14 @@ private fun DataSources() {
       fontSize = 12.sp,
       color = Palette.sub,
       modifier = Modifier.padding(top = 4.dp),
+    )
+    Text(
+      "天気と気温は Open-Meteo.com（https://open-meteo.com/）のデータで、CC BY 4.0（https://creativecommons.org/licenses/by/4.0/）で提供されています。" +
+        "天気の番号を日本語の言葉に置き換え、気温を整数に丸めて出しています。" +
+        "問い合わせには、滞在の位置を小数 2 桁（約 1km）に丸めた座標と日付を送ります。",
+      fontSize = 12.sp,
+      color = Palette.sub,
+      modifier = Modifier.padding(top = 8.dp),
     )
   }
 }
