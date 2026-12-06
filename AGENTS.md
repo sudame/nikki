@@ -64,10 +64,20 @@ Activity Recognition が止まったと知らせたら 10 分おき、動き出�
 
 ### 地名と地図
 
-名前付きの場所（`place` の表）に当たらない滞在には、Geocoder で地名を付ける。
-地名は緯度経度を 0.001 度に丸めた鍵で保存し、同じ場所では問い合わせない。
+名前付きの場所（`place` の表）に当たらない滞在には、`PlaceNamer` が次の順で名前を付ける。
+
+1. 取り込んだ Google の滞在（`imported_visit` の表）の場所 ID から、Places API の Place Details で施設の名前を引く。滞在との対応は `:core` の `ImportedVisits` が決める
+2. Places API の Nearby Search で、中心から 60m 以内のいちばん近い施設の名前を引く
+3. Geocoder で町名か住所を付ける
+
+結果は `geocode` の表に、引き方ごとに鍵の頭を変えて保存する（`pid:` は場所 ID、`near:` は近くの施設、頭なしは Geocoder）。
+近くに施設がなかったことも空文字で保存する。問い合わせに失敗したときだけは保存せず、次に開いたときに引き直す。
+位置の鍵は緯度経度を 0.001 度に丸めたもので、およそ 100m 四方が同じ鍵になる。
+
 地図は Maps SDK のライトモードで描く。一覧のスクロールを邪魔しないためである。
-API キーは環境変数 `GOOGLE_MAPS_API_KEY` か、`local.properties` の `maps.apiKey` から読む。キーがなければ地図の代わりに案内を出す。
+API キーは環境変数 `GOOGLE_MAPS_API_KEY` か、`local.properties` の `maps.apiKey` から読み、地図と Places API の両方に使う。
+キーがなければ、地図の代わりに案内を出し、名前は Geocoder だけで付ける。
+キーは Android アプリに制限する前提なので、Places API にはパッケージ名と署名の SHA-1 をヘッダーで送る（`PlacesClient`）。
 
 ### 保存
 

@@ -14,6 +14,8 @@ sealed interface TimelineSegment {
     val latitude: Double,
     val longitude: Double,
     val semanticType: String?,
+    /** Google の場所 ID。施設の名前を引くのに使う。 */
+    val placeId: String? = null,
   ) : TimelineSegment
 
   /** 移動。`activity` の区間。手段は `topCandidate.type`（WALKING、IN_TRAIN など）。 */
@@ -38,10 +40,11 @@ data class FrequentPlace(
   val longitude: Double,
 )
 
-/** 変換した記録。 */
+/** 変換した記録。[visits] は、場所 ID のある滞在だけ。 */
 data class ImportedRecords(
   val points: List<LocationPoint>,
   val activities: List<ActivityEvent>,
+  val visits: List<ImportedVisit> = emptyList(),
 )
 
 object GoogleTimeline {
@@ -92,6 +95,7 @@ object GoogleTimeline {
   ): ImportedRecords {
     val points = mutableListOf<LocationPoint>()
     val activities = mutableListOf<ActivityEvent>()
+    val visits = mutableListOf<ImportedVisit>()
     for (segment in segments) {
       when (segment) {
         is TimelineSegment.Visit -> {
@@ -102,6 +106,7 @@ object GoogleTimeline {
           }
           points += LocationPoint(segment.endMs, segment.latitude, segment.longitude, VISIT_ACCURACY_M)
           activities += ActivityEvent(segment.startMs, ActivityKind.STILL)
+          segment.placeId?.let { visits += ImportedVisit(segment.startMs, segment.endMs, segment.latitude, segment.longitude, it) }
         }
 
         is TimelineSegment.Activity -> {
@@ -118,6 +123,7 @@ object GoogleTimeline {
     return ImportedRecords(
       points = points.filter { it.timeMs < beforeMs }.distinctBy { it.timeMs to (it.latitude to it.longitude) },
       activities = activities.filter { it.timeMs < beforeMs },
+      visits = visits.filter { it.startMs < beforeMs },
     )
   }
 

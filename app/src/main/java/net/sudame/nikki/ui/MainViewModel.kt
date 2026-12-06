@@ -21,6 +21,7 @@ import net.sudame.nikki.core.DayInput
 import net.sudame.nikki.core.DaySummary
 import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.Format
+import net.sudame.nikki.core.ImportedVisits
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.Months
 import net.sudame.nikki.core.Stay
@@ -157,8 +158,12 @@ class MainViewModel(
     date: LocalDate,
     timeline: DayTimeline,
   ) {
+    // 取り込んだ日なら、Google の滞在の場所 ID から施設の名前を引ける
+    val visits = withContext(Dispatchers.IO) { app.repository.importedVisits(timeline.startMs, timeline.endMs) }
     timeline.entries.filterIsInstance<StayEntry>().filter { it.place == null }.forEach { entry ->
-      val name = withContext(Dispatchers.IO) { app.placeNamer.name(entry.segment.latitude, entry.segment.longitude) } ?: return@forEach
+      val stay = entry.segment
+      val placeId = ImportedVisits.placeIdFor(stay, visits)
+      val name = withContext(Dispatchers.IO) { app.placeNamer.name(stay.latitude, stay.longitude, placeId) } ?: return@forEach
       _state.update {
         if (it.day.date != date) it else it.copy(day = it.day.copy(geocoded = it.day.geocoded + (entry.startMs to name)))
       }

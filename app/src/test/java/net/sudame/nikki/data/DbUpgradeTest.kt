@@ -31,5 +31,7 @@ class DbUpgradeTest {
     assertEquals(100L, repository.firstRecordedTime())
     assertEquals(0, repository.importedSummary().first)
     assertEquals(1, repository.activities(0, 1000).size)
+    // 版 3 で足した、取り込んだ滞在の表も使える
+    assertEquals(0, repository.importedVisits(0, 1000).size)
   }
 }

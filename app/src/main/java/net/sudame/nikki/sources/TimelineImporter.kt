@@ -42,6 +42,7 @@ class TimelineImporter(
           val records = GoogleTimeline.convert(batch, before)
           sink.points(records.points)
           sink.activities(records.activities)
+          sink.visits(records.visits)
           segments += batch.size
           points += records.points.size
           onProgress(segments)
@@ -149,7 +150,14 @@ class TimelineImporter(
           visit != null -> {
             val candidate = visit["topCandidate"] as Map<*, *>
             val (lat, lon) = latLngAt(candidate["placeLocation"]) ?: return null
-            TimelineSegment.Visit(timeAt(segment["startTime"]), timeAt(segment["endTime"]), lat, lon, candidate["semanticType"] as? String)
+            TimelineSegment.Visit(
+              timeAt(segment["startTime"]),
+              timeAt(segment["endTime"]),
+              lat,
+              lon,
+              candidate["semanticType"] as? String,
+              candidate["placeId"] as? String,
+            )
           }
 
           activity != null -> {

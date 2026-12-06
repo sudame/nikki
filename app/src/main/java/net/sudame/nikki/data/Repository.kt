@@ -5,6 +5,7 @@ import android.database.Cursor
 import androidx.core.database.sqlite.transaction
 import net.sudame.nikki.core.ActivityEvent
 import net.sudame.nikki.core.ActivityKind
+import net.sudame.nikki.core.ImportedVisit
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.LocationPoint
 import net.sudame.nikki.core.Note
@@ -53,6 +54,8 @@ class Repository(
       val w = this
       w.delete("point", "source = ?", arrayOf(SOURCE_IMPORTED.toString()))
       w.delete("activity", "source = ?", arrayOf(SOURCE_IMPORTED.toString()))
+      w.delete("imported_visit", null, null)
+      val visitStatement = w.compileStatement("INSERT INTO imported_visit (start_ms, end_ms, latitude, longitude, place_id) VALUES (?, ?, ?, ?, ?)")
       val pointStatement = w.compileStatement("INSERT INTO point (time_ms, latitude, longitude, accuracy, source) VALUES (?, ?, ?, ?, $SOURCE_IMPORTED)")
       val activityStatement = w.compileStatement("INSERT INTO activity (time_ms, kind, source) VALUES (?, ?, $SOURCE_IMPORTED)")
       block(
@@ -74,10 +77,30 @@ class Repository(
               activityStatement.executeInsert()
             }
           }
+
+          override fun visits(visits: List<ImportedVisit>) {
+            for (v in visits) {
+              visitStatement.bindLong(1, v.startMs)
+              visitStatement.bindLong(2, v.endMs)
+              visitStatement.bindDouble(3, v.latitude)
+              visitStatement.bindDouble(4, v.longitude)
+              visitStatement.bindString(5, v.placeId)
+              visitStatement.executeInsert()
+            }
+          }
         },
       )
     }
   }
+
+  /** [fromMs] から [toMs] までに重なる、取り込んだ滞在。 */
+  fun importedVisits(
+    fromMs: Long,
+    toMs: Long,
+  ): List<ImportedVisit> =
+    query("SELECT start_ms, end_ms, latitude, longitude, place_id FROM imported_visit WHERE start_ms < ? AND end_ms > ?", toMs, fromMs) {
+      ImportedVisit(it.getLong(0), it.getLong(1), it.getDouble(2), it.getDouble(3), it.getString(4))
+    }
 
   fun lastPoint(): LocationPoint? =
     query("SELECT time_ms, latitude, longitude, accuracy FROM point ORDER BY time_ms DESC LIMIT 1") {
@@ -250,4 +273,6 @@ interface ImportSink {
   fun points(points: List<LocationPoint>)
 
   fun activities(events: List<ActivityEvent>)
+
+  fun visits(visits: List<ImportedVisit>)
 }

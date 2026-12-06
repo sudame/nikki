@@ -11,14 +11,42 @@ import java.util.Locale
 import kotlin.coroutines.resume
 
 /**
- * 滞在の座標に地名を付ける。座標は Google のサーバーに送られる。
- * 一度調べた地名は保存して、同じ場所では問い合わせない。
+ * 滞在に名前を付ける。座標と場所 ID は Google のサーバーに送られる。
+ *
+ * 1. 取り込んだ Google の滞在の場所 ID があれば、その施設の名前（Places API の Place Details）
+ * 2. なければ、いちばん近い施設の名前（Places API の Nearby Search）
+ * 3. どちらも引けなければ、Geocoder の地名（町名や住所）
+ *
+ * 一度引いた結果は、引き方ごとに鍵の頭を変えて保存し、同じ場所では問い合わせない。
+ * 「施設がなかった」という結果も空文字で保存する。問い合わせに失敗したときだけは保存せず、次に開いたときに引き直す。
  */
 class PlaceNamer(
   private val context: Context,
   private val repository: Repository,
+  private val places: PlaceLookup,
 ) {
   suspend fun name(
+    latitude: Double,
+    longitude: Double,
+    placeId: String? = null,
+  ): String? {
+    if (places.available()) {
+      if (placeId != null) cached("pid:$placeId") { places.details(placeId) }?.let { return it }
+      cached("near:${PlaceNames.cacheKey(latitude, longitude)}") { places.nearby(latitude, longitude) }?.let { return it }
+    }
+    return geocoded(latitude, longitude)
+  }
+
+  /** 保存した結果か、[lookup] で引いた結果。空文字（施設がない）と失敗は null にする。 */
+  private fun cached(
+    key: String,
+    lookup: () -> String?,
+  ): String? {
+    val name = repository.geocoded(key) ?: lookup()?.also { repository.saveGeocoded(key, it) }
+    return name?.ifBlank { null }
+  }
+
+  private suspend fun geocoded(
     latitude: Double,
     longitude: Double,
   ): String? {

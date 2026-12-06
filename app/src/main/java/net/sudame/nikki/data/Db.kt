@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class Db(
   context: Context,
   name: String? = "nikki.db",
-) : SQLiteOpenHelper(context, name, null, 2) {
+) : SQLiteOpenHelper(context, name, null, 3) {
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -65,7 +65,7 @@ class Db(
       )
       """,
     )
-    // Geocoder の結果。同じ場所で何度も問い合わせないようにする
+    // 地名を引いた結果。同じ場所で何度も問い合わせないようにする。鍵の頭で引き方を分ける（PlaceNamer）
     db.execSQL(
       """
       CREATE TABLE geocode (
@@ -74,6 +74,23 @@ class Db(
       )
       """,
     )
+    createImportedVisit(db)
+  }
+
+  /** 取り込んだ Google のタイムラインの滞在。施設の名前を引くために、場所 ID を残す。 */
+  private fun createImportedVisit(db: SQLiteDatabase) {
+    db.execSQL(
+      """
+      CREATE TABLE imported_visit (
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        latitude REAL NOT NULL,
+        longitude REAL NOT NULL,
+        place_id TEXT NOT NULL
+      )
+      """,
+    )
+    db.execSQL("CREATE INDEX imported_visit_start ON imported_visit(start_ms)")
   }
 
   override fun onUpgrade(
@@ -86,6 +103,8 @@ class Db(
       db.execSQL("ALTER TABLE point ADD COLUMN source INTEGER NOT NULL DEFAULT 0")
       db.execSQL("ALTER TABLE activity ADD COLUMN source INTEGER NOT NULL DEFAULT 0")
     }
+    // 版 3：取り込んだ滞在の場所 ID を残し、施設の名前を引けるようにする。場所 ID は取り込み直すと入る
+    if (oldVersion < 3) createImportedVisit(db)
   }
 }
 
