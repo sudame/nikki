@@ -137,6 +137,20 @@ class RailGuessTest {
         val side = line("脇線", straightLine(70100.0 to 0.0, 70100.0 to 1000.0))
         station("脇A", side, 70100.0, 100.0)
         station("脇B", side, 70100.0, 900.0)
+        // 東西に走る路線と、その 2 つの駅から北へ出て上でつながる環状の路線。環A と環B のどちらで乗り換えても環D へ行ける
+        val radial = line("放射線", straightLine(-130000.0 to 0.0, -130000.0 to 10000.0))
+        station("放A", radial, -130000.0, 4000.0)
+        station("放O", radial, -130000.0, 6000.0)
+        station("放B", radial, -130000.0, 8000.0)
+        val loop =
+          line(
+            "環線",
+            straightLine(-130000.0 to 4000.0, -128000.0 to 4000.0) + straightLine(-128000.0 to 4000.0, -128000.0 to 8000.0).drop(1) +
+              straightLine(-128000.0 to 8000.0, -130000.0 to 8000.0).drop(1),
+          )
+        station("環A", loop, -130000.0, 4000.0)
+        station("環D", loop, -128000.0, 6000.0)
+        station("環B", loop, -130000.0, 8000.0)
       }.build()
 
   /**
@@ -727,6 +741,18 @@ class RailGuessTest {
         route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.VEHICLE, at(9), at(9, 8))?.let { it.lines to it.stations }
       }
     assertEquals(listOf(listOf("短線") to emptyList<List<String>>(), listOf("短線") to emptyList()), answers)
+  }
+
+  @Test
+  fun `降りた駅の両側に乗り換えの駅がある環状の路線で、通り過ぎた先の点から乗り換えた駅を決めない`() {
+    // 放O から乗り、環A と環B のどちらで乗り換えても行ける環D に止まり、環B の方へ 170m 進んだ線路の上で記録が途切れた。
+    // どちらで乗り換えたのか分からないので、通り過ぎた先の点の向きから来た候補だけを残して駅の名前を出さない
+    val wait = still(at(8, 55), at(9), -130000.0, 6000.0)
+    val out = listOf(point(at(9, 6), -128000.0, 6000.0), point(at(9, 6) + 40_000L, -128000.0, 6170.0))
+    val path = wait + out
+    val ride = route(Move(path.first().timeMs, path.last().timeMs, path), MoveMode.TRAIN, at(9), at(9, 7))
+    assertEquals(listOf("放射線", "環線"), ride?.lines)
+    assertEquals(emptyList<List<String>>(), ride?.stations)
   }
 
   @Test

@@ -216,11 +216,14 @@ object RailGuess {
     val twins = { ps: List<LocationPoint>? -> ps.orEmpty().flatMap { p -> anchors.filter { it.timeMs == p.timeMs } }.distinct() }
     val boardedNear = twins(boardedAt)
     val leftNear = twins(leftAt)
-    val sure = { c: Scored ->
-      c.hop ||
+    val sure = { c: Scored -> c.hop || (nearest(network, boardedAt, c.origin) && nearest(network, leftAt, c.destination)) }
+    // 通り過ぎた先の点は、候補を絞るのには使わず、駅の名前を出すかどうかだけに使う。
+    // 降りた駅の両側に乗り換えの駅があると、通り過ぎた先の点が片方の向きから来た候補の線路の上に乗り、その候補だけが残るため
+    val passes = { c: Scored ->
+      !c.hop &&
         (
-          nearest(network, anchors, boardedAt, boardedNear, c.origin, cut(c.tracks.first(), c.origin, keepStart = false), alighted = false) &&
-            nearest(network, anchors, leftAt, leftNear, c.destination, cut(c.tracks.last(), c.destination, keepStart = true), alighted = true)
+          boardedNear.any { passed(network, anchors, it, c.origin, cut(c.tracks.first(), c.origin, keepStart = false), alighted = false) } ||
+            leftNear.any { passed(network, anchors, it, c.destination, cut(c.tracks.last(), c.destination, keepStart = true), alighted = true) }
         )
     }
     // 出発の駅から乗れる路線に途中で乗り換える乗り継ぎや、到着の駅を通る路線から乗り換える乗り継ぎは、遠回りなので外す
@@ -237,7 +240,17 @@ object RailGuess {
         few += oneTransfer(network, o, d)
       }
     }
-    when (val decision = decide(few.filter(sensible).mapNotNull(scorer::score), few.filter(sensible).mapNotNull(scorer::rival), maxFit, allowNoFit, sure)) {
+    when (
+      val decision =
+        decide(
+          few.filter(sensible).mapNotNull(scorer::score),
+          few.filter(sensible).mapNotNull(scorer::rival),
+          maxFit,
+          allowNoFit,
+          sure,
+          passes,
+        )
+    ) {
       is Decision.Accept -> return decision.route
       Decision.Ambiguous -> return null
       Decision.None -> Unit
@@ -258,6 +271,7 @@ object RailGuess {
         maxFit,
         allowNoFit,
         sure,
+        passes,
       ) as? Decision.Accept
     )?.route
   }
@@ -292,19 +306,12 @@ object RailGuess {
 
   /**
    * [station] が、[points] のうち同じ路線の駅がそばにある最初の点から、いちばん近い同じ路線の駅か。
-   * [points] は速さの変わった点と、その遅かった側の隣の点である。[ridden] は [station] で乗り降りした区間の線路で、[alighted] なら降りた側を見る。
-   * [seen] は [points] とそれと同じ時刻の点で、どれかが [station] を通り過ぎた先の線路の上にあれば、
-   * [station] では乗り降りしていないかもしれないので、偽を返す（[passed]）。
-   * 駅を探す範囲の外の点や、同じ時刻に駅の上の点が並んでいる点も見る。どの点で駅を決めるかで、答えが変わらないようにするため。
+   * [points] は速さの変わった点と、その遅かった側の隣の点である。
    */
   private fun nearest(
     network: RailNetwork,
-    anchors: List<LocationPoint>,
     points: List<LocationPoint>?,
-    seen: List<LocationPoint>,
     station: RailStation,
-    ridden: Track,
-    alighted: Boolean,
   ): Boolean {
     val near =
       points.orEmpty().firstNotNullOfOrNull { p ->
@@ -313,7 +320,7 @@ object RailGuess {
           .filter { it.line == station.line }
           .minByOrNull { Geo.distanceM(p.latitude, p.longitude, it.latitude, it.longitude) }
       }
-    return near?.id == station.id && seen.none { passed(network, anchors, it, station, ridden, alighted) }
+    return near?.id == station.id
   }
 
   /**
@@ -725,6 +732,7 @@ object RailGuess {
     maxFit: Double,
     allowNoFit: Boolean,
     sure: (Scored) -> Boolean,
+    passes: (Scored) -> Boolean,
   ): Decision {
     // 比べる点のない短い移動の候補（[Hop]）は、点数の上では線路にぴったり合うのと同じになる。
     // そのため、点が線路に合う候補があるか、ほかの乗り継ぎ（乗り換え 1 回までで、速さや点で外れるものも含む）があれば、Hop の印を使わない。
@@ -744,7 +752,7 @@ object RailGuess {
       candidates
         .filter { if (it.fit == null) allowNoFit || it.hop else it.fit <= maxFit }
         .groupBy { it.route.lines }
-        .map { (_, same) -> withStations(same.sortedBy { it.score }, sure) }
+        .map { (_, same) -> withStations(same.sortedBy { it.score }, sure, passes) }
         .sortedBy { it.score }
     val best = ranked.firstOrNull() ?: return Decision.None
     if (best.jrThrough) return Decision.Ambiguous
@@ -759,15 +767,19 @@ object RailGuess {
    * 同じ路線の隣の駅も候補に残り、点数ではほとんど差がつかない。
    * そこで、点数の差が小さい候補のうち、乗った駅と降りた駅が、電車が出た点と着いた点（速さの変わった点）にいちばん近い駅であるものを選ぶ。
    * それが 1 通りに決まらなければ（乗り換えた駅だけが違う候補が残ったときを含む）、駅の名前を出さない。
+   * 選んだ候補のどれかで、電車が出た点や着いた点のそばに駅を通り過ぎた先の点があれば（[passes]）、やはり駅の名前を出さない。
    */
   private fun withStations(
     same: List<Scored>,
     sure: (Scored) -> Boolean,
+    passes: (Scored) -> Boolean,
   ): Scored {
     val best = same.first()
+    val chosen = same.filter { it.score - best.score < MARGIN_M && sure(it) }
     val stations =
-      same
-        .filter { it.score - best.score < MARGIN_M && sure(it) }
+      chosen
+        .takeIf { it.none(passes) }
+        .orEmpty()
         .map { it.route.stations }
         .distinct()
         .singleOrNull()

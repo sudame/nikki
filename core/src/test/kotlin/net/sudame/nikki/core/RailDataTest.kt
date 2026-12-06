@@ -215,6 +215,19 @@ class RailDataTest {
   }
 
   @Test
+  fun `降りた駅の両側に乗り換えの駅があれば、通り過ぎた先の点の向きから乗り換えた駅を決めない`() {
+    // 東山線の上社から乗り、今池か名古屋で桜通線へ乗り換えて国際センターに止まり、名古屋の方へ 170m 進んだ線路の上で記録が途切れた
+    val from = station("上社", "東山線")
+    val passed = station("国際センター", "桜通線")
+    val next = station("名古屋", "桜通線")
+    val wait = (55..59).map { at(from, at(8, it)) } + at(from, at(9))
+    val path = wait + at(passed, at(9, 30)) + onTrack(passed, next, 170.0)(at(9, 30) + 40_000L)
+    val move = Move(path.first().timeMs, path.last().timeMs, path)
+    val route = RailGuess.guess(move, at(9), at(9, 31), MoveMode.TRAIN, network)
+    assertEquals(emptyList<List<String>>(), route?.stations.orEmpty())
+  }
+
+  @Test
   fun `駅前から隣の駅前へバスほどの速さで着いた乗り物には付けない`() {
     val from = station("学芸大学", "東横線")
     val to = station("都立大学", "東横線")
