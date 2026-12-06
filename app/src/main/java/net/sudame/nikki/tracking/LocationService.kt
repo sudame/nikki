@@ -3,10 +3,14 @@ package net.sudame.nikki.tracking
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
+import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.location.Location
 import android.os.Looper
+import android.util.Log
+import androidx.annotation.VisibleForTesting
+import androidx.core.app.ServiceCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -29,6 +33,7 @@ import net.sudame.nikki.nikki
 class LocationService : LifecycleService() {
   private lateinit var client: FusedLocationProviderClient
   private var mode: TrackingMode? = null
+  private var promoted = false
 
   /** 止まったかどうかを見るための直近の点。[Tracking.REST_AFTER_MS] より前の点も 1 つ残す。 */
   private val recent = ArrayDeque<LocationPoint>()
@@ -42,25 +47,62 @@ class LocationService : LifecycleService() {
 
   override fun onCreate() {
     super.onCreate()
-    startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
     client = LocationServices.getFusedLocationProviderClient(this)
-    lifecycleScope.launch {
-      withContext(Dispatchers.IO) { nikki.repository.lastPoint() }?.let(recent::addLast)
-      Tracker.activity.collect { apply(Tracking.modeFor(it)) }
-    }
   }
 
+  /**
+   * foreground に上げてから記録を始める。上げられなければ、落ちずに自分を止めて、止まったことを通知で知らせる。
+   *
+   * システムが START_STICKY で裏から立ち上げ直したときは、裏から始めてよい契機に当たらず、上げられないことがある。
+   * 上げるのを onCreate でなくここで行うのは、失敗したときに戻り値で立ち上げ直しを止められるからである。
+   */
   override fun onStartCommand(
     intent: Intent?,
     flags: Int,
     startId: Int,
   ): Int {
     super.onStartCommand(intent, flags, startId)
+    if (promoted) return START_STICKY
+    if (!promote()) {
+      StoppedNotice.show(this)
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    promoted = true
+    running = true
+    StoppedNotice.clear(this)
+    lifecycleScope.launch {
+      withContext(Dispatchers.IO) { nikki.repository.lastPoint() }?.let(recent::addLast)
+      Tracker.activity.collect { apply(Tracking.modeFor(it)) }
+    }
+    // 裏から始めてよい場面で立ち上げ直されたら、そのまま記録を続ける
     return START_STICKY
+  }
+
+  private fun promote(): Boolean {
+    if (!Tracker.canTrack(this)) return false
+    try {
+      promoter(this, NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+    } catch (e: IllegalStateException) {
+      // 裏から始めてよい契機でない。ForegroundServiceStartNotAllowedException は IllegalStateException の子
+      Log.w(TAG, "記録を foreground にできなかった", e)
+      return false
+    } catch (e: SecurityException) {
+      // 裏にいて、常に許可がないので位置の許可が効いていない
+      Log.w(TAG, "記録を foreground にできなかった", e)
+      return false
+    }
+    // アプリがバックグラウンドで制限されているときは、例外にならず黙って foreground にならない
+    if (foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION == 0) {
+      Log.w(TAG, "記録が foreground にならなかった")
+      return false
+    }
+    return true
   }
 
   override fun onDestroy() {
     client.removeLocationUpdates(callback)
+    if (promoted) running = false
     super.onDestroy()
   }
 
@@ -108,7 +150,17 @@ class LocationService : LifecycleService() {
       .build()
   }
 
-  private companion object {
-    const val NOTIFICATION_ID = 1
+  companion object {
+    private const val NOTIFICATION_ID = 1
+    private const val TAG = "LocationService"
+
+    /** このプロセスで記録のサービスが foreground で動いているか。プロセスが落ちれば false に戻る。 */
+    @Volatile
+    var running = false
+      private set
+
+    /** foreground に上げる。テストでは、上げられない場面を作るために差し替える。 */
+    @VisibleForTesting
+    internal var promoter: (Service, Int, Notification, Int) -> Unit = ServiceCompat::startForeground
   }
 }
