@@ -451,4 +451,22 @@ class TimelineTest {
         .legs
     assertEquals(listOf(MoveMode.WALK, MoveMode.VEHICLE), legs.map { it.mode })
   }
+
+  @Test
+  fun `最後の点からいままでがちょうど 60 分なら続いているとみなし、それを超えたら記録なしに接しているとみなす`() {
+    // 最後の点は 9:20。9:18 からの 2 分の乗り物のぶれは、記録なしに接していなければ徒歩に吸い込む
+    val points = still(at(8), at(9)) + walk(at(9), at(9, 21), 0.0, 1470.0)
+    val activities = listOf(ActivityEvent(at(9), ActivityKind.WALKING), ActivityEvent(at(9, 18), ActivityKind.IN_VEHICLE))
+
+    fun legs(nowMs: Long) =
+      Timeline
+        .build(DAY, TOKYO, input(points = points, activities = activities), nowMs = nowMs)
+        .moves
+        .single()
+        .legs
+        .map { it.mode }
+
+    assertEquals(listOf(MoveMode.WALK), legs(at(10, 20)))
+    assertEquals(listOf(MoveMode.WALK, MoveMode.VEHICLE), legs(at(10, 20) + 1))
+  }
 }
