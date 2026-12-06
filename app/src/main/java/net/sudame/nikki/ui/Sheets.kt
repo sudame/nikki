@@ -46,6 +46,8 @@ import net.sudame.nikki.core.Format
 import net.sudame.nikki.core.MoveEntry
 import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceChoice
+import net.sudame.nikki.core.PlaceEdit
+import net.sudame.nikki.core.PlaceEdits
 import net.sudame.nikki.core.RankedCandidate
 import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.sources.PlaceName
@@ -138,24 +140,9 @@ fun EntrySheet(
       Row {
         Spacer(Modifier.weight(1f))
         TextButton(onClick = onDismiss) { Text("やめる") }
-        Button(onClick = {
-          val trimmed = placeName.trim()
-          // 自動で付いた名前をそのまま残しただけなら、名前付きの場所は作らない。候補を選んだときは作る
-          val changed = stay != null && trimmed.isNotEmpty() && (picked != null || trimmed != shownName.orEmpty())
-          val edit =
-            if (!changed) {
-              null
-            } else {
-              val chosen = picked
-              // 候補を選んで名前を変えていなければ、施設の名前ではなく場所 ID を覚える（Places API の規約）
-              if (chosen != null && chosen.placeId != null && trimmed == chosen.name) {
-                PlaceEdit(name = "", placeId = chosen.placeId, separate = separate)
-              } else {
-                PlaceEdit(name = trimmed, placeId = null, separate = separate)
-              }
-            }
-          onSave(edit, text)
-        }) { Text("保存") }
+        Button(onClick = { onSave(PlaceEdits.fromSheet(placeName, shownName, picked, separate).takeIf { stay != null }, text) }) {
+          Text("保存")
+        }
       }
     }
   }
@@ -283,17 +270,6 @@ private fun CandidateList(
 /** 滞在の範囲を見渡せる縮尺。滞在の判定の半径（100m）が地図に収まる。 */
 private const val MAP_ZOOM = 17f
 private const val STAY_CIRCLE_M = 50.0
-
-/**
- * シートで場所の名前を変えた内容。
- * [name] が空なら候補から選んだだけで、[placeId] の施設の名前を表示のたびに引く。
- * [separate] なら、当たっていた名前付きの場所は変えず、滞在の中心を新しい場所として登録する。
- */
-data class PlaceEdit(
-  val name: String,
-  val placeId: String?,
-  val separate: Boolean,
-)
 
 /** 名前付きの場所に当たった滞在で名前を変えるときの選択。 */
 @Composable

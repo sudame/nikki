@@ -26,6 +26,7 @@ import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.Months
 import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceCandidates
+import net.sudame.nikki.core.PlaceEdits
 import net.sudame.nikki.core.PlaceNames
 import net.sudame.nikki.core.RankedCandidate
 import net.sudame.nikki.core.Stay
@@ -186,12 +187,19 @@ class MainViewModel(
         withContext(Dispatchers.IO) {
           when {
             // 本人が付けた名前があれば、それを使う（画面は place.name を出す）
-            place != null && place.name.isNotBlank() -> null
+            place != null && place.name.isNotBlank() -> {
+              null
+            }
 
-            // 候補から選んだだけの場所は、覚えた場所 ID から名前を引く
-            place?.placeId != null -> app.placeNamer.nameOf(place.placeId!!)?.let { PlaceName(it, fromGoogle = true) }
+            // 候補から選んだだけの場所は、覚えた場所 ID から名前を引く。引けなければ（施設が消えた、キーがないなど）、近くの施設や町名で補う
+            place?.placeId != null -> {
+              app.placeNamer.nameOf(place.placeId!!)?.let { PlaceName(it, fromGoogle = true) }
+                ?: app.placeNamer.name(stay.latitude, stay.longitude)
+            }
 
-            else -> app.placeNamer.name(stay.latitude, stay.longitude, ImportedVisits.placeIdFor(stay, visits))
+            else -> {
+              app.placeNamer.name(stay.latitude, stay.longitude, ImportedVisits.placeIdFor(stay, visits))
+            }
           }
         } ?: return@forEach
       _state.update {
@@ -265,13 +273,13 @@ class MainViewModel(
     }
   }
 
+  /** 場所の一覧で名前を変える。候補から選んだだけの場所で、引いた名前のままなら何も保存しない（Places API の規約）。 */
   fun renamePlace(
     place: KnownPlace,
     name: String,
   ) {
-    val trimmed = name.trim()
-    if (trimmed.isEmpty()) return
-    write { app.repository.updatePlace(place.copy(name = trimmed)) }
+    val updated = PlaceEdits.rename(place, name, _state.value.placeNames[place.id]) ?: return
+    write { app.repository.updatePlace(updated) }
   }
 
   fun deletePlace(place: KnownPlace) = write { app.repository.deletePlace(place.id) }

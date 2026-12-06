@@ -58,8 +58,10 @@ fun PlacesScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
             val own = place.name.ifBlank { null }
-            Text(own ?: placeNames[place.id] ?: "（名前を読み込んでいます）", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
-            if (own == null) GoogleMapsAttribution()
+            val fetched = placeNames[place.id]
+            // 候補から選んだだけの場所で名前が引けないとき（施設が消えた、通信できないなど）は、押して名前を付け直してもらう
+            Text(own ?: fetched ?: "名前を引けません。押して名前を付けてください", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
+            if (own == null && fetched != null) GoogleMapsAttribution()
             Text("%.4f, %.4f".format(java.util.Locale.US, place.latitude, place.longitude), fontSize = 11.sp, color = Palette.faint)
           }
           Text("›", fontSize = 20.sp, color = Palette.faint)
