@@ -123,4 +123,17 @@ class RepositoryTest {
     repository.saveGeocoded("1,2", "東京駅")
     assertEquals("東京駅", repository.geocoded("1,2"))
   }
+
+  @Test
+  fun `同じ時刻の知らせは、入れた順に並べる`() {
+    // 取り込みを区切って入れると、前の区間の終わりと次の区間の始まりが同じ時刻になる。あとで入れた始まりを効かせる
+    repository.replaceImported { sink ->
+      sink.activities(listOf(ActivityEvent(100, ActivityKind.IN_TRAIN, imported = true), ActivityEvent(500, ActivityKind.STILL, imported = true)))
+      sink.activities(listOf(ActivityEvent(500, ActivityKind.WALKING, imported = true)))
+    }
+    assertEquals(listOf(ActivityKind.IN_TRAIN, ActivityKind.STILL, ActivityKind.WALKING), repository.activities(0, 1000).map { it.kind })
+    // 範囲の頭の知らせの前に、直前の 1 件が付く
+    assertEquals(listOf(ActivityKind.IN_TRAIN, ActivityKind.STILL, ActivityKind.WALKING), repository.activities(500, 1000).map { it.kind })
+    assertEquals(ActivityKind.WALKING, repository.activities(600, 1000).single().kind)
+  }
 }

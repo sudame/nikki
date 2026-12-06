@@ -87,8 +87,9 @@ class GoogleTimelineTest {
       )
     val records = GoogleTimeline.convert(segments, beforeMs = at(9, 15))
     assertEquals(listOf(at(9), at(9, 10)), records.points.map { it.timeMs })
-    // 移動の始まりの知らせは残る。始まったあとのことは、nikki 自身の記録が引き継ぐ
-    assertEquals(listOf(ActivityKind.STILL, ActivityKind.WALKING), records.activities.map { it.kind })
+    // 移動の始まりの知らせは残り、記録を始めた時刻で閉じる。始まったあとのことは、nikki 自身の記録が引き継ぐ
+    assertEquals(listOf(ActivityKind.STILL, ActivityKind.WALKING, ActivityKind.STILL), records.activities.map { it.kind })
+    assertEquals(at(9, 15), records.activities.last().timeMs)
   }
 
   @Test
@@ -170,5 +171,40 @@ class GoogleTimelineTest {
       activities.map { it.timeMs to it.kind },
     )
     assertTrue(activities.all { it.imported })
+  }
+
+  private fun kindsOf(records: ImportedRecords) = records.activities.map { it.timeMs to it.kind }
+
+  @Test
+  fun `自分で記録を始めた時刻をまたぐ移動は、その時刻で閉じる`() {
+    val segments = listOf(TimelineSegment.Activity(at(9), at(10), home, office, "IN_TRAIN"))
+    val records = GoogleTimeline.convert(segments, beforeMs = at(9, 30))
+    assertEquals(listOf(at(9) to ActivityKind.IN_TRAIN, at(9, 30) to ActivityKind.STILL), kindsOf(records))
+  }
+
+  @Test
+  fun `長さのない移動の区間も閉じる`() {
+    val segments =
+      listOf(
+        TimelineSegment.Activity(at(9), at(9), home, home, "WALKING"),
+        TimelineSegment.Visit(at(12), at(13), office.first, office.second, null),
+      )
+    val records = GoogleTimeline.convert(segments)
+    assertEquals(listOf(at(9) to ActivityKind.WALKING, at(9) to ActivityKind.STILL, at(12) to ActivityKind.STILL), kindsOf(records))
+  }
+
+  @Test
+  fun `区間の終わりが次の区間の始まりより後にずれていたら、次の区間を優先して終わりを捨てる`() {
+    val segments =
+      listOf(
+        TimelineSegment.Activity(at(9), at(9, 31), home, office, "WALKING"),
+        TimelineSegment.Activity(at(9, 30), at(11), office, home, "IN_TRAIN"),
+        TimelineSegment.Visit(at(11), at(12), home.first, home.second, null),
+      )
+    val records = GoogleTimeline.convert(segments)
+    assertEquals(
+      listOf(at(9) to ActivityKind.WALKING, at(9, 30) to ActivityKind.IN_TRAIN, at(11) to ActivityKind.STILL),
+      kindsOf(records),
+    )
   }
 }

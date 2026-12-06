@@ -173,7 +173,8 @@ class Repository(
   ): List<ActivityEvent> {
     val before =
       query("SELECT time_ms, kind, source FROM activity WHERE time_ms < ? ORDER BY time_ms DESC, rowid DESC LIMIT 1", fromMs, transform = ::activityOf)
-    val within = query("SELECT time_ms, kind, source FROM activity WHERE time_ms >= ? AND time_ms < ? ORDER BY time_ms", fromMs, toMs, transform = ::activityOf)
+    val within =
+      query("SELECT time_ms, kind, source FROM activity WHERE time_ms >= ? AND time_ms < ? ORDER BY time_ms, rowid", fromMs, toMs, transform = ::activityOf)
     return (before + within).filterNotNull()
   }
 
@@ -235,7 +236,7 @@ class Repository(
     fromMs: Long,
     toMs: Long,
   ): List<Note> =
-    query("SELECT id, time_ms, written_ms, text FROM note WHERE time_ms >= ? AND time_ms < ? ORDER BY time_ms", fromMs, toMs) {
+    query("SELECT id, time_ms, written_ms, text FROM note WHERE time_ms >= ? AND time_ms < ? ORDER BY time_ms, rowid", fromMs, toMs) {
       Note(it.getLong(0), it.getLong(1), if (it.isNull(2)) null else it.getLong(2), it.getString(3))
     }
 
