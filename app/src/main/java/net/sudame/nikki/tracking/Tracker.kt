@@ -16,6 +16,9 @@ import com.google.android.gms.location.ActivityTransitionRequest
 import com.google.android.gms.location.DetectedActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import net.sudame.nikki.core.ActivityKind
+import net.sudame.nikki.core.StartAction
+import net.sudame.nikki.core.StartTrigger
+import net.sudame.nikki.core.TrackingStart
 
 /** 位置の記録を始める。必要な許可がなければ何もしない。 */
 object Tracker {
@@ -40,22 +43,35 @@ object Tracker {
   fun canTrackInBackground(context: Context): Boolean = canTrack(context) && granted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
 
   /**
-   * 記録を始める。裏から呼ばれて foreground service を始められないとき（画面を離れた直後など）は、
-   * 次に画面を開いたときに始め直すので、何もしない。
+   * 記録を始める。始めるかどうかは契機と許可で決める（[TrackingStart]）。
+   * 裏の契機で始められなかったときは、記録が止まっていると通知で知らせる。押すとアプリが開き、そこで始め直す。
    */
-  fun start(context: Context) {
-    if (!canTrack(context)) return
+  fun start(
+    context: Context,
+    trigger: StartTrigger,
+  ) {
+    // 画面を開いたら、そこで始め直すので、止まっていた知らせは消す
+    if (trigger == StartTrigger.APP_OPENED) StoppedNotice.clear(context)
+    when (TrackingStart.decide(trigger, LocationService.running, canTrack(context), canTrackInBackground(context))) {
+      StartAction.START -> if (!startService(context) && trigger != StartTrigger.APP_OPENED) StoppedNotice.show(context, StoppedNotice.Reason.NOT_ALLOWED)
+      StartAction.NOTIFY_STOPPED -> StoppedNotice.show(context, StoppedNotice.Reason.NOT_ALLOWED)
+      StartAction.NONE -> Unit
+    }
+  }
+
+  private fun startService(context: Context): Boolean {
     try {
       ContextCompat.startForegroundService(context, Intent(context, LocationService::class.java))
     } catch (e: IllegalStateException) {
-      // ForegroundServiceStartNotAllowedException は IllegalStateException の子
+      // 裏から始めてよい契機でないとき。ForegroundServiceStartNotAllowedException は IllegalStateException の子
       Log.w(TAG, "記録を始められなかった", e)
-      return
+      return false
     } catch (e: SecurityException) {
       Log.w(TAG, "記録を始められなかった", e)
-      return
+      return false
     }
     watchActivity(context)
+    return true
   }
 
   private const val TAG = "Tracker"
@@ -64,6 +80,7 @@ object Tracker {
     val channel = NotificationChannel(CHANNEL_ID, "記録中の表示", NotificationManager.IMPORTANCE_MIN)
     channel.description = "位置を記録している間に出る表示です"
     context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    StoppedNotice.ensureChannel(context)
   }
 
   @SuppressLint("MissingPermission")

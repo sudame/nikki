@@ -7,7 +7,7 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 
 ## 構成
 
-- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、地名の選び方（`PlaceNames`）、はじめて来た場所の判定（`FirstVisit`）、1 年前の今日の日付と中身の選び方（`YearsAgo`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、カレンダーの予定と滞在の対応づけ（`CalendarEvents`）、画面に出す書き方（`Format`）を置く。
+- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。滞在の判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、歩数の割り当て（`Steps`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、記録を始めるかどうか（`TrackingStart`）、地名の選び方（`PlaceNames`）、はじめて来た場所の判定（`FirstVisit`）、1 年前の今日の日付と中身の選び方（`YearsAgo`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、カレンダーの予定と滞在の対応づけ（`CalendarEvents`）、画面に出す書き方（`Format`）を置く。
 - **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・カレンダー・Geocoder の読み取りを受け持ち、判断は `:core` に任せる。
 
 ## よく使うコマンド
@@ -102,6 +102,24 @@ Activity Recognition が止まったと知らせたら 10 分おき、動き出�
 渋滞で止まった車の中などで休むと、動き出しても知らせが来ないためである。
 
 再起動のあとは `BootReceiver` が記録を再開する。裏で位置を取る許可（常に許可）がないと再開できない。
+
+#### 裏から記録を始めるとき
+
+Android 12 以降は、裏から foreground service を始められるのは決まった契機だけで、それ以外は `ForegroundServiceStartNotAllowedException` になる。
+nikki で使える契機は、画面を開いたとき、`BOOT_COMPLETED`・`MY_PACKAGE_REPLACED` を受けたとき、Activity Recognition の知らせを受けたときである。
+さらに Android 14 以降は、位置の foreground service を裏で作ると、常に許可がない限り `SecurityException` になる。上の契機でも同じである。
+システムが `START_STICKY` で裏から立ち上げ直したときは、この契機に当たらないことがあり、そのまま `startForeground` を呼ぶと落ちる。
+通知の許可は要らない。許可がなければ、記録中の表示が通知欄に出ないだけである。
+
+そのため、次のようにしている。
+
+- 始めるかどうかは `:core` の `TrackingStart` が契機と許可で決める。裏の契機（再起動と動きの知らせ）では、常に許可があるときだけ始める。
+- `LocationService` は `onStartCommand` で foreground に上げる。上げられなければ（例外のほか、バックグラウンドで制限されたアプリでは例外にならず黙って foreground にならない）、落ちずに自分を止め、`START_NOT_STICKY` を返して立ち上げ直しを止める。位置の許可がないときも、いったん上げてから止める。`startForegroundService` で届いた起動を、`startForeground` を呼ばずに止めると落ちるためである。止めるのは失敗した起動だけで（`stopSelfResult`）、その間に届いた起動は止めない。上げられたら `START_STICKY` を返し、許される場面で立ち上げ直されたときは記録を続ける。
+- 止まったときは通知（`StoppedNotice`）を出す。日記を書くよう促す通知ではない。題はどの理由でも「記録が止まっています」にそろえる。折り畳んだ表示で切れても止まったことが読めるよう、題は短く保つ。理由と押したときの行き先は本文で分け、本文は広げれば全部読めるようにする（`BigTextStyle`）。
+  - 裏から始めてよい場面でなかったとき：本文を「アプリを開くと記録を再開します」にする。押すとアプリが開き、開いた画面から記録を始め直す。再起動のあとに常に許可がないときも、これを出す。
+  - 位置の許可がない、または「おおよそ」に下げられたとき：本文を「位置の許可がありません。押すと許可の一覧を開きます」にする。開いても再開しないので、押すと設定のタブ（許可の一覧）を開く。
+- Activity Recognition の知らせを受けたとき、記録が止まっていて常に許可があれば、そこで始め直す。止まったまま動き出しても、次の知らせで記録が戻る。
+- 画面を開いたら、止まっていた通知を消して記録を始める。
 
 ### 地名と地図
 
