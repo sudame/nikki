@@ -377,6 +377,13 @@ object StayDetector {
   private const val MIN_VEHICLE_KMH = 5.0
 }
 
+/** [fromMs] から [toMs] まで（両端を含む）、[spot] にいた。 */
+data class SpotSpan(
+  val fromMs: Long,
+  val toMs: Long,
+  val spot: Spot,
+)
+
 /** 地点。緯度と経度だけを持つ。 */
 data class Spot(
   val latitude: Double,
@@ -436,22 +443,43 @@ object Traces {
   private fun spotOf(point: LocationPoint) = Spot(point.latitude, point.longitude)
 
   /**
-   * [timeMs] にいちばん時刻の近い、分かっている地点。[spotAt] が分からないとする時刻（経路の点から遠い移動の途中など）でも、前後の滞在や経路の点から選ぶ。
-   * 滞在は中心を、移動は経路の点を、記録なしは前後の点を手がかりにする。手がかりがなければ null。
+   * 地点の分かる時間を、地点ごとに区切ったもの。[spotAt] が null でない時刻は、どれかの区間に入り、その区間の地点は [spotAt] と同じになる。
+   * 滞在は 1 つの区間、移動は経路の点ごとの区間（隣の点との真ん中まで、かつ点から [MAX_PATH_GAP_MS] 以内）、記録なしは前半と後半の 2 つの区間になる。
+   * 最初の区間は過去へ、最後の区間は未来へ伸ばす。足どりの外の時刻は、いちばん近い端の足どりで決めるためである。隣り合う区間は端の時刻を共有する。
    */
-  fun nearestSpot(
-    traces: List<Trace>,
-    timeMs: Long,
-  ): Spot? {
-    val candidates =
-      traces.flatMap { trace ->
-        when (trace) {
-          is Stay -> listOf(abs(timeMs.coerceIn(trace.startMs, trace.endMs) - timeMs) to Spot(trace.latitude, trace.longitude))
-          is Move -> trace.path.map { abs(it.timeMs - timeMs) to spotOf(it) }
-          is Gap -> listOfNotNull(trace.before, trace.after).map { abs(it.timeMs - timeMs) to spotOf(it) }
+  fun spotSpans(traces: List<Trace>): List<SpotSpan> {
+    val spans = mutableListOf<SpotSpan>()
+    traces.forEachIndexed { index, trace ->
+      when (trace) {
+        is Stay -> {
+          spans += SpotSpan(trace.startMs, trace.endMs, Spot(trace.latitude, trace.longitude))
+        }
+
+        is Move -> {
+          val path = trace.path.sortedBy { it.timeMs }
+          path.forEachIndexed { k, point ->
+            val fromMs = maxOf(trace.startMs, point.timeMs - MAX_PATH_GAP_MS, path.getOrNull(k - 1)?.let { (it.timeMs + point.timeMs) / 2 } ?: Long.MIN_VALUE)
+            val toMs = minOf(trace.endMs, point.timeMs + MAX_PATH_GAP_MS, path.getOrNull(k + 1)?.let { (point.timeMs + it.timeMs) / 2 } ?: Long.MAX_VALUE)
+            if (fromMs <= toMs) spans += SpotSpan(fromMs, toMs, spotOf(point))
+          }
+        }
+
+        is Gap -> {
+          val prev = traces.getOrNull(index - 1)?.let { spotIn(it, trace.startMs) } ?: trace.before?.let(::spotOf)
+          val next = traces.getOrNull(index + 1)?.let { spotIn(it, trace.endMs) } ?: trace.after?.let(::spotOf)
+          val mid = trace.startMs + (trace.endMs - trace.startMs) / 2
+          (prev ?: next)?.let { spans += SpotSpan(trace.startMs, mid, it) }
+          (next ?: prev)?.let { spans += SpotSpan(mid, trace.endMs, it) }
         }
       }
-    return candidates.minByOrNull { it.first }?.second
+    }
+    if (spans.isEmpty()) return spans
+    // 足どりの外の時刻は、端の足どりの地点にいたとする。ただし端の足どりが移動で、端に経路の点がなければ伸ばさない
+    val first = spans.first()
+    if (first.fromMs == traces.first().startMs) spans[0] = first.copy(fromMs = Long.MIN_VALUE)
+    val last = spans.last()
+    if (last.toMs == traces.last().endMs) spans[spans.lastIndex] = last.copy(toMs = Long.MAX_VALUE)
+    return spans
   }
 
   /** 続いた記録なしを 1 つにまとめる。前の記録なしの [Gap.before] と、後ろの記録なしの [Gap.after] を残す。 */

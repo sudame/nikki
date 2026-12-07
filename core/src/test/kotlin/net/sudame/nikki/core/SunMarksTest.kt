@@ -136,27 +136,77 @@ class SunMarksTest {
     assertNear(SunTimes.of(DAY, spot.latitude, spot.longitude, TOKYO)!!.sunriseMs, sunrise.timeMs)
   }
 
+  /** [from] から [to] まで、出発と到着の 2 点しかない移動。 */
+  private fun flight(
+    from: Long,
+    to: Long,
+    fromLat: Double,
+    fromLon: Double,
+    toLat: Double,
+    toLon: Double,
+  ) = Move(from, to, listOf(LocationPoint(from, fromLat, fromLon, 10f), LocationPoint(to, toLat, toLon, 10f)))
+
+  @Test
+  fun `西へ長く移動した日は、出発前の日の出と着いた後の日の入りを出し、移動の途中のものは出さない`() {
+    // 東経 139 度から東経 120 度へ、10:30 から 17:30 まで。東経 139 度の日の入り（16 時台）は移動の途中
+    val east = stay(dayStart, at(10, 30), 35.0, 139.0)
+    val west = stay(at(17, 30), dayEnd, 25.0, 120.0)
+    val marks = SunMarks.of(DAY, TOKYO, listOf(east, flight(at(10, 30), at(17, 30), 35.0, 139.0, 25.0, 120.0), west))
+    assertEquals(listOf(SunMarkKind.SUNRISE, SunMarkKind.SUNSET), kinds(marks))
+    assertNear(SunTimes.of(DAY, 35.0, 139.0, TOKYO)!!.sunriseMs, marks[0].timeMs)
+    assertNear(SunTimes.of(DAY, 25.0, 120.0, TOKYO)!!.sunsetMs, marks[1].timeMs)
+    assertTrue(SunTimes.of(DAY, 35.0, 139.0, TOKYO)!!.sunsetMs in at(10, 30)..at(17, 30))
+  }
+
+  @Test
+  fun `東へ長く移動した日は、出発前の日の出と着いた後の日の入りを出す`() {
+    // 東経 120 度から東経 139 度へ、8 時から 15 時まで。東経 139 度の日の入りは着いた後
+    val west = stay(dayStart, at(8), 25.0, 120.0)
+    val east = stay(at(15), dayEnd, 35.0, 139.0)
+    val marks = SunMarks.of(DAY, TOKYO, listOf(west, flight(at(8), at(15), 25.0, 120.0, 35.0, 139.0), east))
+    assertEquals(listOf(SunMarkKind.SUNRISE, SunMarkKind.SUNSET), kinds(marks))
+    assertNear(SunTimes.of(DAY, 25.0, 120.0, TOKYO)!!.sunriseMs, marks[0].timeMs)
+    assertNear(SunTimes.of(DAY, 35.0, 139.0, TOKYO)!!.sunsetMs, marks[1].timeMs)
+  }
+
   @Test
   fun `経路の点から遠い移動の途中の日の出は出さず、移動の外の日の入りは出す`() {
     // 5 時から 9 時まで、出発と到着の 2 点しかない移動。日の出はその途中にある
     val east = stay(dayStart, at(5), 35.0, 139.0)
-    val flight = Move(at(5), at(9), listOf(LocationPoint(at(5), 35.0, 139.0, 10f), LocationPoint(at(9), 35.0, 131.0, 10f)))
     val west = stay(at(9), dayEnd, 35.0, 131.0)
-    val marks = SunMarks.of(DAY, TOKYO, listOf(east, flight, west))
+    val marks = SunMarks.of(DAY, TOKYO, listOf(east, flight(at(5), at(9), 35.0, 139.0, 35.0, 131.0), west))
     assertEquals(listOf(SunMarkKind.SUNSET), kinds(marks))
     assertNear(SunTimes.of(DAY, 35.0, 131.0, TOKYO)!!.sunsetMs, marks[0].timeMs)
   }
 
   @Test
   fun `昼が経路の点から遠い移動の途中でも、移動の外の日の出と日の入りは出す`() {
-    // 東経 139 度に 11 時まで、11 時と 13 時の 2 点だけで東経 135 度へ移り、13 時から先はそこにいる
+    // 東経 139 度に 11 時まで、11 時と 13 時の 2 点だけで東経 135.5 度へ移り、13 時から先はそこにいる
     val east = stay(dayStart, at(11), 35.0, 139.0)
-    val trip = Move(at(11), at(13), listOf(LocationPoint(at(11), 35.0, 139.0, 10f), LocationPoint(at(13), 34.7, 135.5, 10f)))
     val west = stay(at(13), dayEnd, 34.7, 135.5)
-    val marks = SunMarks.of(DAY, TOKYO, listOf(east, trip, west))
+    val marks = SunMarks.of(DAY, TOKYO, listOf(east, flight(at(11), at(13), 35.0, 139.0, 34.7, 135.5), west))
     assertEquals(listOf(SunMarkKind.SUNRISE, SunMarkKind.SUNSET), kinds(marks))
     assertNear(SunTimes.of(DAY, 35.0, 139.0, TOKYO)!!.sunriseMs, marks[0].timeMs)
     assertNear(SunTimes.of(DAY, 34.7, 135.5, TOKYO)!!.sunsetMs, marks[1].timeMs)
+  }
+
+  @Test
+  fun `1 日じゅう経路の点から遠い移動の途中なら、何も出さない`() {
+    // 4 時から 23 時まで、出発と到着の 2 点しかない移動。日の出も日の入りも、経路の点から何時間も離れている
+    assertEquals(emptyList<SunMark>(), SunMarks.of(DAY, TOKYO, listOf(flight(at(4), at(23), 35.0, 139.0, 35.0, 131.0))))
+  }
+
+  @Test
+  fun `端末の時刻帯と地点の経度が大きくずれても、日の出と日の入りを 1 つずつ出す`() {
+    // 端末は東京の時刻帯のまま、西経 75 度にいる。東京の暦の日の昼は、その地点の夜にあたる
+    val marks = SunMarks.of(DAY, TOKYO, listOf(stay(dayStart, dayEnd, 40.0, -75.0)))
+    assertEquals(1, marks.count { it.kind == SunMarkKind.SUNRISE })
+    assertEquals(1, marks.count { it.kind == SunMarkKind.SUNSET })
+    val days = listOf(DAY.minusDays(1), DAY, DAY.plusDays(1)).mapNotNull { SunTimes.of(it, 40.0, -75.0, TOKYO) }
+    for (mark in marks) {
+      val expected = days.map { if (mark.kind == SunMarkKind.SUNRISE) it.sunriseMs else it.sunsetMs }
+      assertTrue(expected.any { abs(it - mark.timeMs) <= MINUTE })
+    }
   }
 
   @Test

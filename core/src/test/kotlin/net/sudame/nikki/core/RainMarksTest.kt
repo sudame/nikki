@@ -252,6 +252,13 @@ class RainMarksTest {
     val head = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, first)))
     assertEquals(listOf(span(at(4), at(4))), head)
     assertEquals("雨 4時ごろまで", Format.marks(head, DAY, TOKYO))
+    // きょうの 4 時半。3〜4 時に降っていて、4〜5 時の値はまだない。いまも降っているかもしれないので、4 時からとして書く
+    val now = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours(4))), nowMs = at(4, 30))
+    assertEquals(listOf(RainMark(at(4), RainMarkKind.START)), now)
+    assertEquals("雨 4時ごろから", Format.marks(now, DAY, TOKYO))
+    // 7 時半まで降り続いていても同じ
+    val later = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours(4, 5, 6, 7))), nowMs = at(7, 30))
+    assertEquals(listOf(RainMark(at(4), RainMarkKind.START)), later)
     val night = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours(24, 25))))
     assertEquals(listOf(RainMark(late(23), RainMarkKind.START)), night)
   }
@@ -319,6 +326,30 @@ class RainMarksTest {
         RainMark(at(10), RainMarkKind.STOP, snow = true),
       )
     assertEquals("雨 6時ごろから · 起床 7:10 · 雪 10時ごろまで", Format.marks(marks, DAY, TOKYO))
+  }
+
+  @Test
+  fun `夏時間の戻りで同じ時が 2 回来ても、1 時間の雨を「〜時ごろまで」にしない`() {
+    // ニューヨークの 2026 年 11 月 1 日は、1 時台が 2 回来る。1 回目の 1 時台は値がなく、2 回目の 1 時の値（1 回目の 1 時台の天気）が雨
+    val zone = java.time.ZoneId.of("America/New_York")
+    val date = java.time.LocalDate.of(2026, 10, 31)
+    val firstOne =
+      java.time.ZonedDateTime
+        .of(2026, 11, 1, 1, 0, 0, 0, zone)
+        .toInstant()
+        .toEpochMilli()
+    val secondOne = firstOne + 3_600_000L
+    val spot = WeatherSpot.of(40.7, -74.0)
+    val traces = listOf(Stay(DayClock.startOf(date, zone), DayClock.endOf(date, zone), spot.latitude, spot.longitude, emptyList()))
+    val start = DayClock.startOf(date, zone)
+    val end = DayClock.endOf(date, zone)
+    val hours =
+      (start until end step 3_600_000L)
+        .filter { it != firstOne }
+        .map { HourWeather(it, 10.0, if (it == secondOne) RAIN else SUNNY) }
+    val marks = RainMarks.of(date, zone, traces, mapOf(spot.key to SpotWeather(spot, null, hours)))
+    assertEquals(listOf(RainMark(firstOne, RainMarkKind.SPAN, untilMs = secondOne)), marks)
+    assertEquals("雨 25時ごろ", Format.marks(marks, date, zone))
   }
 
   private companion object {

@@ -24,15 +24,10 @@ data class SunMark(
 
 /**
  * 1 日の窓（4 時から翌 4 時）にある日の出と日の入りを、その時刻にいた地点で求める。
- * 地点は足どりから決める（[Traces.spotAt]）。時刻の前後で地点が変わる日は、その時刻を含む滞在か移動の地点を使う。
+ * 地点の分かる区間（[Traces.spotSpans]）ごとに、その地点で日の出と日の入りを求め、その区間の中に落ちたものだけを採る。
+ * その時刻にいた地点で求めた時刻になるので、求め直しは要らない。地点の分からない時間（経路の点から遠い移動の途中など）の日の出は出さない。
  */
 object SunMarks {
-  /** 地点を決め直す回数の上限。これまでに落ち着かなければ、その日の出（日の入り）は出さない。 */
-  private const val MAX_TRIES = 5
-
-  /** 求め直した時刻のずれがこれ以下なら、落ち着いたとみなす。移動中は経路の隣の点に移るだけで、ずれは数秒になる。 */
-  private const val SETTLED_MS = 60_000L
-
   /** 同じ種類の点がこれより近ければ、同じ日の出（日の入り）を 2 回求めたとみなす。 */
   private const val SAME_EVENT_MS = 12 * 3_600_000L
 
@@ -43,6 +38,7 @@ object SunMarks {
    * [nowMs] より後の点は、そのころいる地点がまだ分からないので出さない。
    * 白夜や極夜で日の出か日の入りがない日の分は出さない。地点が分からなければ何も出さない。
    * 滞在も移動もない日（記録のない日）は、前後の日の点から地点が分かっても出さない。画面に添える行がないためである。
+   * 夜明けに記録なしの間に東へ移り、西にいた間はまだ日が出ず、東に着いたときにはもう出ていた日は、どちらの区間にも日の出が落ちないので出さない。
    */
   fun of(
     date: LocalDate,
@@ -53,16 +49,24 @@ object SunMarks {
     if (traces.all { it is Gap }) return emptyList()
     val start = DayClock.startOf(date, zone)
     val end = DayClock.endOf(date, zone)
+    val days = listOf(date.minusDays(1), date, date.plusDays(1))
     val found =
-      listOf(date.minusDays(1), date, date.plusDays(1))
-        .flatMap { day -> SunMarkKind.entries.mapNotNull { kind -> timeOf(day, kind, zone, traces)?.let { SunMark(it, kind) } } }
-        .filter { it.timeMs in start until end && it.timeMs <= nowMs }
+      Traces
+        .spotSpans(traces)
+        .flatMap { span ->
+          days.flatMap { day ->
+            val sun = SunTimes.of(day, span.spot.latitude, span.spot.longitude, zone) ?: return@flatMap emptyList()
+            listOf(SunMark(sun.sunriseMs, SunMarkKind.SUNRISE), SunMark(sun.sunsetMs, SunMarkKind.SUNSET))
+              .filter { it.timeMs in span.fromMs..span.toMs }
+          }
+        }.filter { it.timeMs in start until end && it.timeMs <= nowMs }
     return distinct(found)
   }
 
   /**
    * 時刻の順に並べ、同じ種類の点が [SAME_EVENT_MS] より近ければ先の 1 つだけを残す。
-   * 端末の時刻帯と地点の経度が 12 時間ほどずれると、隣り合う 2 日の計算が同じ南中を選び、同じ日の出を 2 回求めることがある。
+   * 隣り合う区間の境目に落ちた日の出は、両方の区間から採られる。
+   * 端末の時刻帯と地点の経度が 12 時間ほどずれると、隣り合う 2 日の計算が同じ南中を選び、同じ日の出を 2 回求めることもある。
    */
   internal fun distinct(marks: List<SunMark>): List<SunMark> {
     val kept = mutableListOf<SunMark>()
@@ -70,37 +74,6 @@ object SunMarks {
       if (kept.none { it.kind == mark.kind && mark.timeMs - it.timeMs < SAME_EVENT_MS }) kept += mark
     }
     return kept
-  }
-
-  /**
-   * [day] の日の出か日の入りの時刻。いた地点で求め、求めた時刻にいた地点で求め直す。
-   * 求め直しても時刻が [SETTLED_MS] より動かなくなったら、その時刻を採る。求めた時刻に、その地点にいたことになるからである。
-   * 夜明けに記録なしの間に東へ移ると、西にいた間はまだ日が出ず、東に着いたときにはもう出ていて、2 つの地点の時刻を行き来する。
-   * どちらの地点でも、そこにいた間に日の出がないので、落ち着かなければ null にする。
-   */
-  private fun timeOf(
-    day: LocalDate,
-    kind: SunMarkKind,
-    zone: ZoneId,
-    traces: List<Trace>,
-  ): Long? {
-    var timeMs =
-      day
-        .atTime(12, 0)
-        .atZone(zone)
-        .toInstant()
-        .toEpochMilli()
-    // 昼の地点が分からない（経路の点から遠い移動の途中など）ときは、時刻のいちばん近い分かる地点から求め始める。
-    // 求めた日の出の時刻にいた地点が分からなければ、そこで null にする。移動の途中の日の出は出さず、移動の外の日の出は出す
-    var spot = Traces.spotAt(traces, timeMs) ?: Traces.nearestSpot(traces, timeMs) ?: return null
-    repeat(MAX_TRIES) { tries ->
-      if (tries > 0) spot = Traces.spotAt(traces, timeMs) ?: return null
-      val sun = SunTimes.of(day, spot.latitude, spot.longitude, zone) ?: return null
-      val next = if (kind == SunMarkKind.SUNRISE) sun.sunriseMs else sun.sunsetMs
-      if (abs(next - timeMs) <= SETTLED_MS) return next
-      timeMs = next
-    }
-    return null
   }
 }
 

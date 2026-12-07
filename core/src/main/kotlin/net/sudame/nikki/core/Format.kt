@@ -146,8 +146,15 @@ object Format {
   ): String {
     val from = hour(fromMs, date, zone)
     val until = hour(untilMs, date, zone)
-    // 窓の頭で切った雨は、始まりと終わりが同じ時になることがある
-    return if (from == until) "${rainWord(untilSnow)} ${until}時ごろまで" else "${rainWord(fromSnow, untilSnow)} $from〜${until}時ごろ"
+    return when {
+      // 窓の頭で切った雨は、始まりと終わりが同じ時刻になる
+      fromMs >= untilMs -> "${rainWord(untilSnow)} ${until}時ごろまで"
+
+      // 夏時間の戻りで同じ時が 2 回来る日は、1 時間の雨の始まりと終わりが同じ時の文字列になる
+      from == until -> "${rainWord(fromSnow, untilSnow)} ${until}時ごろ"
+
+      else -> "${rainWord(fromSnow, untilSnow)} $from〜${until}時ごろ"
+    }
   }
 
   /** 「雨」「雪」。降り始めとやみで違えば「雨と雪」。 */
