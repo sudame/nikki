@@ -163,9 +163,10 @@ class RainMarksTest {
   @Test
   fun `窓の始まりからもう降っていたら、降り始めは出さない`() {
     assertEquals(listOf(RainMark(at(7), RainMarkKind.STOP)), marks(day(0..2)))
-    // やみも分からなければ、降っていた時間を出す
+    // やみも分からなければ、降っていたことだけを出し、終わりは書かない
     val codes = day(0..2).toMutableList<Int?>().also { it[3] = null }
-    assertEquals(listOf(seen(at(4), at(7))), marks(codes))
+    assertEquals(listOf(seen(at(4), at(4))), marks(codes))
+    assertEquals("4時ごろ 雨が降っていた", markLines(marks(codes)))
   }
 
   @Test
@@ -188,7 +189,9 @@ class RainMarksTest {
         it[7] = null
         it[9] = null
       }
-    assertEquals(listOf(seen(at(12), at(13))), marks(codes))
+    // 13 時の値がないので、やんだかは分からない。終わりは書かない
+    assertEquals(listOf(seen(at(12), at(12))), marks(codes))
+    assertEquals("12時ごろ 雨が降っていた", markLines(marks(codes)))
   }
 
   @Test
@@ -206,7 +209,9 @@ class RainMarksTest {
   fun `旅行の日、朝の雨と移動先の雨を、どちらも降っていた時間として出す`() {
     // 窓の頭から 7 時まで雨、7 時台から 12 時台は分からない（移動中）、13 時から 19 時は雨、その後は晴れ
     val codes = day(0..2, 9..14).toMutableList<Int?>().also { for (i in 3..8) it[i] = null }
-    assertEquals(listOf(seen(at(4), at(7)), seen(at(13), at(19))), marks(codes))
+    assertEquals(listOf(seen(at(4), at(4)), seen(at(13), at(19))), marks(codes))
+    // 朝の雨は、移動に入ってからやんだかが分からない。「（7時ごろまでは）」と書くと、7 時ごろにやんだと読める
+    assertEquals("4時ごろ 雨が降っていた · 13時ごろ 雨が降っていた（19時ごろまでは）", markLines(marks(codes)))
   }
 
   @Test
@@ -354,8 +359,11 @@ class RainMarksTest {
         .filter { it != firstOne }
         .map { HourWeather(it, 10.0, if (it == secondOne) RAIN else SUNNY) }
     val marks = RainMarks.of(date, zone, traces, mapOf(spot.key to SpotWeather(spot, null, hours)))
-    assertEquals(listOf(RainMark(firstOne, RainMarkKind.SEEN, untilMs = secondOne)), marks)
+    // 窓の終わりまで晴れが 3 時間続かないので、やんだかは分からない
+    assertEquals(listOf(RainMark(firstOne, RainMarkKind.SEEN, untilMs = firstOne)), marks)
     assertEquals("25時ごろ 雨が降っていた", markLines(marks, date, zone))
+    // やみが分かっていても、同じ時の文字列になる 1 時間の雨は終わりを書かない
+    assertEquals("25時ごろ 雨が降っていた", markLines(listOf(RainMark(firstOne, RainMarkKind.SEEN, untilMs = secondOne)), date, zone))
   }
 
   private companion object {

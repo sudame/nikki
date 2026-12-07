@@ -485,14 +485,16 @@ private fun HourlyBars(
 
 /**
  * 左に時刻、真ん中に点と縦線、右に中身。
- * 縦線は行と行のすき間（[ROW_GAP]）の半分ずつ上下へ伸ばし、隣の行の線とつなげる。
+ * [time] が null なら、時刻も点も出さずに縦線だけを続ける（乗り換えのある移動の、途中の点の細い行より後ろ）。
+ * [top]・[bottom] なら、縦線を行と行のすき間（[ROW_GAP]）の半分だけ上・下へ伸ばし、隣の item の線とつなげる。
  */
 @Composable
 private fun Rail(
-  time: String,
+  time: String?,
   dotColor: Color,
   line: RailLine,
-  row: TraceRow,
+  top: Boolean,
+  bottom: Boolean,
   onClick: () -> Unit,
   content: @Composable () -> Unit,
 ) {
@@ -500,20 +502,24 @@ private fun Rail(
     Modifier
       .fillMaxWidth()
       .height(IntrinsicSize.Min)
-      .heightIn(min = 56.dp),
+      .heightIn(min = if (time == null) 0.dp else 56.dp),
   ) {
-    Text(
-      time,
-      fontSize = 13.sp,
-      fontWeight = FontWeight.Bold,
-      color = Palette.ink,
-      textAlign = TextAlign.End,
-      modifier = Modifier.width(52.dp).padding(top = 14.dp),
-    )
+    if (time == null) {
+      Spacer(Modifier.width(timeColumn()))
+    } else {
+      Text(
+        time,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        color = Palette.ink,
+        textAlign = TextAlign.End,
+        modifier = Modifier.width(timeColumn()).padding(top = 14.dp),
+      )
+    }
     Canvas(Modifier.width(28.dp).fillMaxHeight()) {
       // 上下に点の細い行が並ぶときは、すき間がないので線を伸ばさない。伸ばすと細い行の線と重なり、破線の刻みが崩れる
-      drawRail(line, top = row.marksAbove.isEmpty(), bottom = row.marksBelow.isEmpty())
-      if (line.dash == null) {
+      drawRail(line, top = top, bottom = bottom)
+      if (time != null && line.dash == null) {
         drawCircle(Palette.paper, radius = 10.dp.toPx(), center = Offset(size.width / 2, 22.dp.toPx()))
         drawCircle(dotColor, radius = 6.dp.toPx(), center = Offset(size.width / 2, 22.dp.toPx()))
       }
@@ -546,7 +552,14 @@ private fun StayRow(
   val own = stay.place?.name?.ifBlank { null }
   val name = own ?: autoName?.text?.forScreen ?: "名前のない場所"
   val end = if (ongoing) "いま" else Format.clock(stay.endMs, date, zone)
-  Rail(Format.clock(stay.startMs, date, zone), Palette.stay, railLine(stay), row, onClick = onClick) {
+  Rail(
+    Format.clock(stay.startMs, date, zone),
+    Palette.stay,
+    railLine(stay),
+    top = row.marksAbove.isEmpty(),
+    bottom = row.marksBelow.isEmpty(),
+    onClick = onClick,
+  ) {
     Card {
       Row(verticalAlignment = Alignment.CenterVertically) {
         StayName(name, first, Modifier.weight(1f))
@@ -608,23 +621,61 @@ private fun MoveRow(
   onClick: () -> Unit,
 ) {
   val total = moveParts(Format.span(move.startMs, move.endMs), move.distanceM, move.steps)
-  Rail(Format.clock(move.startMs, date, zone), move.mode.color(), railLine(move), row, onClick = onClick) {
-    Column(Modifier.padding(start = 4.dp, top = 10.dp, bottom = 10.dp)) {
-      val single = move.legs.singleOrNull()
-      if (single != null) {
+  val line = railLine(move)
+  val color = move.mode.color()
+  val top = row.marksAbove.isEmpty()
+  val bottom = row.marksBelow.isEmpty()
+  val single = move.legs.singleOrNull()
+  if (single != null) {
+    Rail(Format.clock(move.startMs, date, zone), color, line, top, bottom, onClick) {
+      Column(Modifier.padding(start = 4.dp, top = 10.dp, bottom = 10.dp)) {
         LegLine(single.mode, single.rail, total, clock = null)
-      } else {
-        // 徒歩・電車・徒歩のように手段が変わる移動は、Google マップのタイムラインのように区切りごとに 1 行ずつ並べる
-        Text(total.joinToString(" · "), fontSize = 12.sp, color = Palette.sub)
-        val durations = move.legDurationsMs
-        move.legs.forEachIndexed { i, leg ->
+        Extras(row.photos, row.notes)
+      }
+    }
+    return
+  }
+  // 徒歩・電車・徒歩のように手段が変わる移動は、Google マップのタイムラインのように区切りごとに 1 行ずつ並べる
+  // 途中の点は、その時刻に進んでいた区切りの後ろに細い行で挟む。移動の下にまとめると、区切りの時刻より前の点が後ろに来て、時刻が逆戻りして読める
+  val durations = move.legDurationsMs
+  val chunks = legChunks(move.legs.size, row.marksBetweenLegs)
+  chunks.forEachIndexed { k, (legs, marks) ->
+    val first = k == 0
+    val last = k == chunks.lastIndex
+    Rail(if (first) Format.clock(move.startMs, date, zone) else null, color, line, top = first && top, bottom = last && bottom, onClick) {
+      Column(Modifier.padding(start = 4.dp, top = if (first) 10.dp else 0.dp, bottom = if (last) 10.dp else 6.dp)) {
+        if (first) Text(total.joinToString(" · "), fontSize = 12.sp, color = Palette.sub)
+        legs.forEach { i ->
+          val leg = move.legs[i]
           Spacer(Modifier.height(6.dp))
           LegLine(leg.mode, leg.rail, moveParts(durations[i], leg.distanceM, leg.steps), Format.clock(leg.startMs, date, zone))
         }
+        if (last) Extras(row.photos, row.notes)
       }
-      Extras(row.photos, row.notes)
+    }
+    MarkRows(marks, line, move.startMs..move.endMs, date, zone, top = false, bottom = false)
+  }
+}
+
+/**
+ * 区切りを、途中の点の細い行で分けたまとまりにする。まとまりごとに、区切りの番号と、その後ろに挟む点を返す。
+ * [between] の i 番目は、i 番目の区切りの後ろに挟む点（[TraceRow.marksBetweenLegs]）。
+ */
+private fun legChunks(
+  count: Int,
+  between: List<List<TimeMark>>,
+): List<Pair<List<Int>, List<TimeMark>>> {
+  val chunks = mutableListOf<Pair<List<Int>, List<TimeMark>>>()
+  var legs = mutableListOf<Int>()
+  for (i in 0 until count) {
+    legs += i
+    val marks = between.getOrNull(i).orEmpty()
+    if (marks.isNotEmpty() || i == count - 1) {
+      chunks += legs to marks
+      legs = mutableListOf()
     }
   }
+  return chunks
 }
 
 /**
@@ -649,7 +700,7 @@ private fun GapRow(
       fontSize = 12.sp,
       color = Palette.faint,
       textAlign = TextAlign.End,
-      modifier = Modifier.width(52.dp).padding(top = 8.dp),
+      modifier = Modifier.width(timeColumn()).padding(top = 8.dp),
     )
     Canvas(Modifier.width(28.dp).fillMaxHeight()) { drawRail(railLine(row.trace), top = row.marksAbove.isEmpty(), bottom = row.marksBelow.isEmpty()) }
     Column(
@@ -727,10 +778,10 @@ private fun MarkRows(
     ) {
       Text(
         markTime(mark.time),
-        fontSize = 11.sp,
+        fontSize = MARK_TIME_SIZE,
         color = Palette.sub,
         textAlign = TextAlign.End,
-        modifier = Modifier.width(52.dp).padding(vertical = 3.dp),
+        modifier = Modifier.width(timeColumn()).padding(vertical = 3.dp),
       )
       Canvas(Modifier.width(28.dp).fillMaxHeight()) {
         val own = if (inside == null || mark.atMs in inside) line else line?.let { GAP_LINE }
@@ -749,7 +800,19 @@ private fun MarkRows(
   }
 }
 
-/** 点の時刻の文字。文字を大きくして「17時ごろ」が時刻の列に入らなければ、「ごろ」の前でだけ折り返す。 */
+/**
+ * 左の時刻の列の幅。ふだんは 52dp で、文字を大きくしたら、点の時刻（11sp）の大きさに合わせて広げる。
+ * 幅を変えないと、文字 1.3 倍で「4時ごろ」も「4時 / ごろ」と折り返す。
+ */
+@Composable
+private fun timeColumn(): Dp = with(LocalDensity.current) { maxOf(TIME_COLUMN, MARK_TIME_SIZE.toDp() * (TIME_COLUMN.value / MARK_TIME_SIZE.value)) }
+
+private val TIME_COLUMN = 52.dp
+private val LEG_CLOCK = 40.dp
+private val LEG_CLOCK_SIZE = 12.sp
+private val MARK_TIME_SIZE = 11.sp
+
+/** 点の時刻の文字。時刻の列は文字の大きさに合わせて広げるが、それでも「17時ごろ」が入らなければ、「ごろ」の前でだけ折り返す。 */
 private fun markTime(time: String): String {
   val head = time.removeSuffix(ABOUT)
   return if (head == time) Format.unbreakable(time) else Format.unbreakable(head) + "\u200B" + Format.unbreakable(ABOUT)
@@ -777,9 +840,10 @@ private fun LegLine(
   clock: String?,
 ) {
   val color = mode.color()
-  val indent = 40.dp
+  // 文字を大きくしても「12:50」が「12:5 / 0」と割れないよう、時刻の幅は文字の大きさに合わせて広げる
+  val indent = with(LocalDensity.current) { maxOf(LEG_CLOCK, LEG_CLOCK_SIZE.toDp() * (LEG_CLOCK.value / LEG_CLOCK_SIZE.value)) }
   Row(verticalAlignment = Alignment.CenterVertically) {
-    if (clock != null) Text(clock, fontSize = 12.sp, color = Palette.sub, modifier = Modifier.width(indent))
+    if (clock != null) Text(clock, fontSize = LEG_CLOCK_SIZE, color = Palette.sub, modifier = Modifier.width(indent))
     Box(
       Modifier
         .clip(RoundedCornerShape(6.dp))
@@ -893,7 +957,17 @@ private fun YearsAgoRow(
       .padding(horizontal = 4.dp, vertical = 6.dp),
   ) {
     Text("${YearsAgo.label(glance.years)}　${glance.date.year}年${Format.date(glance.date)}", fontSize = 12.sp, color = Palette.sub)
-    if (labels.isNotEmpty()) Text(labels.joinToString("、"), fontSize = 14.sp, color = Palette.ink, modifier = Modifier.padding(top = 2.dp))
+    if (labels.isNotEmpty()) {
+      val plain = labels.joinToString("、")
+      // 名前は語の切れ目で折り返し、長い施設名が語の途中で割れないようにする。「、」は前の名前に付けて、行の頭に来ないようにする
+      val glued = remember(labels) { labels.mapIndexed { i, name -> gluedWords(name) + if (i < labels.lastIndex) "\u2060、" else "" }.joinToString("") }
+      Text(
+        glued,
+        fontSize = 14.sp,
+        color = Palette.ink,
+        modifier = Modifier.padding(top = 2.dp).clearAndSetSemantics { text = AnnotatedString(plain) },
+      )
+    }
     // Places API から引いた名前があれば、規約どおり帰属を添える
     val fromGoogle = glance.stays.any { stay -> stay.place?.name.isNullOrBlank() && names[stay.startMs]?.fromGoogle == true }
     if (fromGoogle) GoogleMapsAttribution()
@@ -908,15 +982,20 @@ private fun YearsAgoRow(
 /**
  * 1 年前の今日に並べる滞在の名前。本人が付けた名前があればそれを、なければ引いた名前を出す。
  * 名前を引き終えるまで（[named] が false の間）は、まだ名前のない滞在を「…」で控えめに示す。引き終えても名前のない滞在は出さない。
+ * 同じ名前は 1 回だけ出す。大きな施設の中で離れた 2 か所にいると、別の滞在に同じ施設名が付く。
  */
 internal fun yearsAgoLabels(
   glance: YearsAgoGlance,
   names: Map<Long, PlaceName>,
   named: Boolean,
-): List<String> =
-  glance.stays.mapNotNull { stay ->
-    stay.place?.name?.ifBlank { null } ?: names[stay.startMs]?.text?.forScreen ?: if (named) null else "…"
-  }
+): List<String> {
+  val shown = mutableSetOf<String>()
+  return glance.stays
+    .mapNotNull { stay -> stay.place?.name?.ifBlank { null } ?: names[stay.startMs]?.text?.forScreen ?: if (named) null else PENDING }
+    .filter { it == PENDING || shown.add(it) }
+}
+
+private const val PENDING = "…"
 
 @Composable
 private fun EmptyDay(
