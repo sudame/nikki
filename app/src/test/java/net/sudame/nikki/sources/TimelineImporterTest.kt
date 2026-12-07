@@ -139,7 +139,8 @@ class TimelineImporterTest {
 
   /**
    * 1 分ずつの滞在を 199 件並べ、200 件目（最初の区切りの最後）の徒歩を、次の電車の始まりより 1 分あとまで続けた書き出しを取り込む。
-   * 徒歩と電車の間には、経路だけの区間を [paths] 件はさむ。3:19 からの知らせを返す。
+   * 徒歩と電車の間には、経路だけの区間を [paths] 件はさむ。[sameStart] なら、経路の前に徒歩と同じ時刻に始まる滞在を置く。
+   * 3:19 からの知らせを返す。
    */
   private fun importOverlapping(
     paths: Int,
@@ -159,14 +160,13 @@ class TimelineImporterTest {
 
     fun path(minute: Int) =
       """{ "startTime": "${time(minute)}", "endTime": "${time(minute + 1)}", "timelinePath": [ { "point": "$latLng", "time": "${time(minute)}" } ] }"""
-    // [sameStart] なら、次の区切りの最初に、徒歩と同じ時刻に始まる滞在を置く
     val sameTime =
       if (sameStart) {
         listOf("""{ "startTime": "${time(199)}", "endTime": "${time(210)}", "visit": { "topCandidate": { "placeLocation": $spot } } }""")
       } else {
         emptyList()
       }
-    val segments = (0 until 199).map(::visit) + activity(199, 211, "WALKING") + List(paths) { path(200) } + sameTime + activity(210, 240, "IN_TRAIN")
+    val segments = (0 until 199).map(::visit) + activity(199, 211, "WALKING") + sameTime + List(paths) { path(200) } + activity(210, 240, "IN_TRAIN")
     val json = """{ "semanticSegments": [ ${segments.joinToString(",")} ] }"""
 
     val result = TimelineImporter(repository).import(json.byteInputStream())
@@ -196,6 +196,13 @@ class TimelineImporterTest {
   fun `次の区切りの最初の区間が前の移動と同じ時刻に始まっても、その後ろの重なった区間を見落とさない`() {
     val expected = listOf(notClosedEarly[0], ms("2026-01-10T03:19:00+09:00") to ActivityKind.STILL) + notClosedEarly.drop(1)
     assertEquals(expected, importOverlapping(paths = 0, sameStart = true))
+  }
+
+  @Test
+  fun `次の区切りの始まりがどれも前の移動の始まり以前なら、その次の区切りまで待って閉じるかを決める`() {
+    // 2 つ目の区切りは、徒歩と同じ時刻に始まる滞在 1 件と、経路 199 件。電車は 3 つ目の区切りで始まる
+    val expected = listOf(notClosedEarly[0], ms("2026-01-10T03:19:00+09:00") to ActivityKind.STILL) + notClosedEarly.drop(1)
+    assertEquals(expected, importOverlapping(paths = 199, sameStart = true))
   }
 
   @Test

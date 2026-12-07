@@ -50,13 +50,15 @@ class TimelineImporter(
         onProgress(segments)
       }
       // 区切りは、次の区切りを読んでから、前後の区切りの区間の始まりを添えて変換する。
-      // 区切りをまたいで重なる移動も、まとめて変換したときと同じく、重なった区間を優先して閉じないためである
+      // 区切りをまたいで重なる移動も、まとめて変換したときと同じく、重なった区間を優先して閉じないためである。
+      // 閉じるかを決めるには、最後の移動の始まりより後の始まりが要る。それがない区切りは、前の区切りにつないで次を待つ
       var pending: List<TimelineSegment> = emptyList()
       var previousStarts: List<Long> = emptyList()
       places =
         read(stream) { batch ->
           val starts = GoogleTimeline.startsMs(batch)
-          if (pending.isEmpty() || starts.isEmpty()) {
+          val lastMoveStart = pending.filterIsInstance<TimelineSegment.Activity>().maxOfOrNull { it.startMs } ?: Long.MIN_VALUE
+          if (pending.isEmpty() || starts.none { it > lastMoveStart }) {
             pending = pending + batch
           } else {
             write(pending, previousStarts + starts)
