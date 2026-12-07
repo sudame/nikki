@@ -158,6 +158,39 @@ class TraceSheetTest {
     assertEquals(listOf<PlaceEdit?>(null), saved)
   }
 
+  /**
+   * 画面を作り直したあと、同じ滞在のシートを開き直すと、押した候補が欄と一緒に戻る。
+   * 候補が読み込めなくても、欄に残った施設の名前を本人の名前として保存しない。
+   */
+  @Test
+  fun recreationRestoresPickedCandidateForSameStay() {
+    val state = FakeDays.state(FakeDays.normalDay)
+    var shown by mutableStateOf(candidates)
+    val restoration = StateRestorationTester(compose)
+    restoration.setContent {
+      ScreenContent {
+        var openRow by remember { mutableStateOf<TraceRow?>(null) }
+        TodayScreen(state, noTodayActions.copy(onRow = { openRow = it }))
+        openRow?.let { open ->
+          TraceSheet(open, state.day.names[open.startMs], shown, state.day.date, state.zone, onDismiss = { openRow = null }) { place, _ ->
+            saved += place
+            openRow = null
+          }
+        }
+      }
+    }
+
+    compose.onNodeWithText("喫茶こもれび").performClick()
+    compose.onNodeWithText("喫茶みほん").performClick()
+    restoration.emulateSavedInstanceStateRestore()
+    shown = CandidatesState(failed = true)
+    compose.onNodeWithText("喫茶こもれび").performClick()
+
+    nameField().assert(hasText("喫茶みほん"))
+    save()
+    assertEquals(listOf(PlaceEdit("", "p1", separate = false)), saved)
+  }
+
   @Test
   fun emptyNameSavesNoPlace() {
     open()
