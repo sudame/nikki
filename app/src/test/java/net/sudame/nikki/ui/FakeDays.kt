@@ -21,6 +21,7 @@ import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.SleepMark
 import net.sudame.nikki.core.SleepMarkKind
 import net.sudame.nikki.core.Stay
+import net.sudame.nikki.core.SunMarks
 import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.sources.PlaceName
 import java.time.LocalDate
@@ -350,6 +351,60 @@ object FakeDays {
       timeline = timeline(listOf(home, walk, office, lost, park, back, night), hourly, notes = listOf(Note(2, at(10, 40), at(13, 20), "電池が切れていた"))),
       names = mapOf(park.startMs to PlaceName(ShownOnly("みどり公園"), fromGoogle = true)),
       dayNoteLoaded = true,
+    )
+  }
+
+  /**
+   * 全部入りの日。日の出・日の入り・起床・就寝・予定・写真・一言・電車の移動・記録なしがある。
+   * 日の出は朝の自宅の滞在の途中に、日の入りは公園の滞在の途中に入る。どちらも滞在を割らずに、滞在の行に起床や就寝と同じ 1 行で添える。
+   * 日の出と日の入りは、足どりの地点から実際に求める（[SunMarks]）。
+   */
+  val fullDay: DayState by lazy {
+    val morning = stay(at(4), at(8, 10), place = known("自宅"))
+    val go =
+      trip(
+        at(8, 10),
+        LegSpec(10, MoveMode.WALK, 0.006, steps = 1_100),
+        LegSpec(22, MoveMode.TRAIN, 0.06, rail = RailRoute(listOf("さくら線"), listOf(listOf("みなみ台"), listOf("きた浜")))),
+        LegSpec(8, MoveMode.WALK, 0.004, steps = 800),
+      )
+    val office = stay(go.endMs, at(12, 30), dLat = 0.07, dLon = 0.07, place = known("仕事場"), steps = 300)
+    val lost = gap(at(12, 30), at(14, 30))
+    val park = stay(at(14, 30), at(18, 40), dLat = 0.06, dLon = 0.05, steps = 1_200)
+    val back = move(at(18, 40), at(19, 10), MoveMode.VEHICLE, 0.06)
+    val night = stay(at(19, 10), at(28), place = known("自宅"))
+    val hourly = List(24) { h -> mapOf(4 to 1_900L, 5 to 300L, 10 to 1_200L)[h] ?: 0L }
+    val day =
+      timeline(
+        listOf(morning, go, office, lost, park, back, night),
+        hourly,
+        notes = listOf(Note(3, at(12, 30), at(15), "スマホを家に忘れていた")),
+        photos = listOf(Photo(11, at(8, 30)), Photo(12, at(17, 50)), Photo(13, at(17, 55))),
+      )
+    DayState(
+      date = date,
+      timeline = day,
+      names = mapOf(park.startMs to PlaceName(ShownOnly("みどり公園"), fromGoogle = true)),
+      dayNoteLoaded = true,
+      sleep = listOf(wake, bed),
+      sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
+      events =
+        DayEvents(
+          allDay = listOf(CalendarEvent(ShownOnly("資源ごみの日"), 0, 0, allDay = true)),
+          byStay = mapOf(office.startMs to listOf(CalendarEvent(ShownOnly("朝会"), at(9), at(9, 30)))),
+        ),
+    )
+  }
+
+  /** 1 日じゅう家にいた日。日の出・起床・日の入り・就寝の 4 つが、1 つの滞在の行に入る。 */
+  val homeDay: DayState by lazy {
+    val day = timeline(listOf(stay(at(4), at(28), place = known("自宅"))))
+    DayState(
+      date = date,
+      timeline = day,
+      dayNoteLoaded = true,
+      sleep = listOf(wake, bed),
+      sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
     )
   }
 }

@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.sudame.nikki.NikkiApp
 import net.sudame.nikki.core.CalendarEvent
 import net.sudame.nikki.core.CalendarEvents
 import net.sudame.nikki.core.DayDigest
@@ -83,14 +84,12 @@ import net.sudame.nikki.core.MoveMode
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
 import net.sudame.nikki.core.RailRoute
-import net.sudame.nikki.core.SleepMark
-import net.sudame.nikki.core.SunTimes
+import net.sudame.nikki.core.TimeMark
 import net.sudame.nikki.core.TimelineRows
 import net.sudame.nikki.core.TraceRow
 import net.sudame.nikki.core.Weathers
 import net.sudame.nikki.core.YearsAgo
 import net.sudame.nikki.core.YearsAgoGlance
-import net.sudame.nikki.nikki
 import net.sudame.nikki.sources.PhotoSource
 import net.sudame.nikki.sources.PlaceName
 import java.time.LocalDate
@@ -130,8 +129,8 @@ fun TodayScreen(
 ) {
   val day = state.day
   val timeline = day.timeline
-  // どの足どりを行にするか、写真・一言・就寝と起床をどの行に添えるかは、画面の側で決める
-  val dayRows = timeline?.let { TimelineRows.of(it, day.sleep) }
+  // どの足どりを行にするか、写真・一言・時刻の点（就寝と起床、日の出と日の入り）をどの行に添えるかは、画面の側で決める
+  val dayRows = timeline?.let { TimelineRows.of(it, day.sleep + day.sun) }
   val rows = dayRows?.rows.orEmpty()
   val listState = rememberLazyListState()
   val scope = rememberCoroutineScope()
@@ -148,7 +147,7 @@ fun TodayScreen(
     ) {
       item(key = "header") {
         Column {
-          DayHeader(day, isToday, state.zone, actions.onPrev, actions.onNext)
+          DayHeader(day, isToday, actions.onPrev, actions.onNext)
           HeaderEvents(day.events, HEADER_EVENTS in day.openEvents, day.date, state.zone) { actions.onToggleEvents(HEADER_EVENTS) }
         }
       }
@@ -198,7 +197,7 @@ fun TodayScreen(
           val whole = TraceRow(timeline.traces.first(), notes = dayRows.looseNotes)
           item(key = "empty") { EmptyDay(isToday) { actions.onRow(whole) } }
         }
-        if (dayRows.looseSleep.isNotEmpty()) item(key = "sleep") { SleepLine(dayRows.looseSleep, day.date, state.zone, Modifier.padding(start = 16.dp)) }
+        if (dayRows.looseMarks.isNotEmpty()) item(key = "marks") { MarkLine(dayRows.looseMarks, day.date, state.zone, Modifier.padding(start = 16.dp)) }
         if (dayRows.loosePhotos.isNotEmpty() || dayRows.looseNotes.isNotEmpty()) {
           item(key = "loose") { LooseCard(dayRows.loosePhotos, dayRows.looseNotes) }
         }
@@ -220,7 +219,6 @@ fun TodayScreen(
 private fun DayHeader(
   day: DayState,
   isToday: Boolean,
-  zone: ZoneId,
   onPrev: () -> Unit,
   onNext: () -> Unit,
 ) {
@@ -236,12 +234,11 @@ private fun DayHeader(
       } else {
         DigestLine(DayDigests.of(timeline))
       }
-      // 祝日・天気・日の出と日の入りは、取れたものだけを並べる
+      // 祝日と天気は、取れたものだけを並べる。日の出と日の入りはタイムラインの行に添える
       val about =
         listOfNotNull(
           Holidays.nameOf(date),
           day.weather?.let(Weathers::dayText),
-          day.sun?.let { SunTimes.text(it, date, zone) },
         )
       if (about.isNotEmpty()) DotLine(about, Modifier.padding(top = 2.dp), center = true)
       // Open-Meteo の利用条件で、天気を出すところに出典を添える
@@ -513,7 +510,7 @@ private fun StayRow(
           weather?.let(Weathers::hourText),
         )
       DotLine(parts, Modifier.padding(top = 2.dp))
-      SleepLine(row.sleep, date, zone, Modifier.padding(top = 2.dp))
+      MarkLine(row.marks, date, zone, Modifier.padding(top = 2.dp))
       // その時刻にあったカレンダーの予定
       EventLines(events, eventsOpen, date, zone, onToggleEvents)
       Extras(row.photos, row.notes)
@@ -575,7 +572,7 @@ private fun MoveRow(
           LegLine(leg.mode, leg.rail, moveParts(durations[i], leg.distanceM, leg.steps), Format.clock(leg.startMs, date, zone))
         }
       }
-      SleepLine(row.sleep, date, zone, Modifier.padding(top = 4.dp))
+      MarkLine(row.marks, date, zone, Modifier.padding(top = 4.dp))
       Extras(row.photos, row.notes)
     }
   }
@@ -583,7 +580,7 @@ private fun MoveRow(
 
 /**
  * 記録なし。位置が分からなかった時間を控えめに出す。時刻と文字は薄く小さくし、縦線は細かい点線にして、点は打たない。
- * 添えるできごと（写真・一言・就寝と起床）があれば、ほかの行と同じく下に並べる。
+ * 添えるできごと（写真・一言・時刻の点）があれば、ほかの行と同じく下に並べる。
  */
 @Composable
 private fun GapRow(
@@ -623,22 +620,23 @@ private fun GapRow(
         .padding(start = 4.dp, top = 8.dp, bottom = 8.dp),
     ) {
       Text("記録なし · ${Format.duration(Format.span(row.startMs, row.endMs))}", fontSize = 12.sp, color = Palette.faint)
-      SleepLine(row.sleep, date, zone, Modifier.padding(top = 2.dp))
+      MarkLine(row.marks, date, zone, Modifier.padding(top = 2.dp))
       Extras(row.photos, row.notes)
     }
   }
 }
 
-/** 就寝と起床の時刻を、控えめな 1 行で出す。点がなければ何も出さない。 */
+/** 就寝と起床、日の出と日の入りの時刻を、控えめな 1 行で出す。幅が足りなければ点と点の間で折り返す。点がなければ何も出さない。 */
 @Composable
-private fun SleepLine(
-  marks: List<SleepMark>,
+private fun MarkLine(
+  marks: List<TimeMark>,
   date: LocalDate,
   zone: ZoneId,
   modifier: Modifier = Modifier,
 ) {
   if (marks.isEmpty()) return
-  Text(Format.sleep(marks, date, zone), fontSize = 12.sp, color = Palette.sub, modifier = modifier)
+  // 点の中では折り返さず、「 · 」の後ろでだけ次の行へ送る。行の頭に「·」が来ない
+  DotLine(marks.map { Format.mark(it, date, zone) }, modifier)
 }
 
 private fun moveParts(
@@ -744,12 +742,16 @@ private fun Thumbnail(
 ) {
   val context = LocalContext.current
   val px = with(LocalDensity.current) { 152.dp.roundToPx() }
+  // 画面のテストでは NikkiApp がなく MediaStore も読めないので、読まずに灰色の枠のままにする
+  val app = context.applicationContext as? NikkiApp
   val bitmap by produceState<ImageBitmap?>(null, id) {
     value =
-      withContext(Dispatchers.IO) {
-        context.nikki.photos
-          .thumbnail(id, px)
-          ?.asImageBitmap()
+      app?.let {
+        withContext(Dispatchers.IO) {
+          it.photos
+            .thumbnail(id, px)
+            ?.asImageBitmap()
+        }
       }
   }
   Box(modifier.clip(RoundedCornerShape(10.dp)).background(Palette.line)) {

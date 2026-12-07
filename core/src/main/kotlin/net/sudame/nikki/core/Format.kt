@@ -62,19 +62,36 @@ object Format {
     return "${(meters / 1000).roundToLong()}km"
   }
 
-  /** 「起床 7:10（6時間30分） · 就寝 24:40」。点がなければ空。 */
-  fun sleep(
-    marks: List<SleepMark>,
+  /** 「日の出 6:41 · 起床 7:10（6時間30分）」。渡した順に並べる。点がなければ空。 */
+  fun marks(
+    marks: List<TimeMark>,
     date: LocalDate,
     zone: ZoneId,
-  ): String =
-    marks.joinToString(" · ") { mark ->
-      val time = clock(mark.timeMs, date, zone)
-      when (mark.kind) {
-        SleepMarkKind.BED -> "就寝 $time"
-        SleepMarkKind.WAKE -> "起床 $time" + (mark.sleptMs?.let { "（${duration(it)}）" } ?: "")
+  ): String = marks.joinToString(" · ") { mark(it, date, zone) }
+
+  /** 点 1 つ。「日の出 6:41」「起床 7:10（6時間30分）」。 */
+  fun mark(
+    mark: TimeMark,
+    date: LocalDate,
+    zone: ZoneId,
+  ): String {
+    val time = clock(mark.timeMs, date, zone)
+    return when (mark) {
+      is SleepMark -> {
+        when (mark.kind) {
+          SleepMarkKind.BED -> "就寝 $time"
+          SleepMarkKind.WAKE -> "起床 $time" + (mark.sleptMs?.let { "（${duration(it)}）" } ?: "")
+        }
+      }
+
+      is SunMark -> {
+        when (mark.kind) {
+          SunMarkKind.SUNRISE -> "日の出 $time"
+          SunMarkKind.SUNSET -> "日の入り $time"
+        }
       }
     }
+  }
 
   /**
    * 途中で折り返さない文字列にする。空白を NO-BREAK SPACE に替え、字と字の間に WORD JOINER（U+2060）を挟む。

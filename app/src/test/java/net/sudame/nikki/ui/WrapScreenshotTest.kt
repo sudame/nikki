@@ -20,8 +20,11 @@ class WrapScreenshotTest {
   @get:Rule
   val compose = createComposeRule()
 
-  private fun capture(name: String) {
-    compose.setScreen { TodayScreen(FakeDays.state(WrapDays.wrapDay), noTodayActions) }
+  private fun capture(
+    name: String,
+    day: DayState = WrapDays.wrapDay,
+  ) {
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
     compose.onRoot().captureRoboImage("today/today_$name.png")
   }
 
@@ -32,5 +35,15 @@ class WrapScreenshotTest {
   fun wrapDayLargeFont() {
     RuntimeEnvironment.setFontScale(1.3f)
     capture("wrap_day_large_font")
+  }
+
+  /** 日の出・起床・日の入り・就寝が 1 つの滞在に入る日。点と点の間でだけ折り返し、行の頭に「·」が来ないかを見る。 */
+  @Test
+  fun marksDay() = capture("marks_day", FakeDays.homeDay)
+
+  @Test
+  fun marksDayLargeFont() {
+    RuntimeEnvironment.setFontScale(1.3f)
+    capture("marks_day_large_font", FakeDays.homeDay)
   }
 }

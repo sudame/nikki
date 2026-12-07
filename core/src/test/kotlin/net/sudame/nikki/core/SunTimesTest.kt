@@ -73,14 +73,6 @@ class SunTimesTest {
   }
 
   @Test
-  fun `見出しに出す書き方`() {
-    val date = LocalDate.of(2026, 11, 30)
-    val sun = SunTimes.of(date, 35.0, 135.0, TOKYO)!!
-    val text = SunTimes.text(sun, date, TOKYO)
-    assertTrue(text, text.matches(Regex("日の出 6:4\\d · 日の入り 16:4\\d")))
-  }
-
-  @Test
   fun `日の入りが夜中の 0 時を過ぎる地点でも、その日の日の出より後の日の入りを選ぶ`() {
     // 北緯 66 度の初夏は、日の入りが翌日の 0 時を過ぎる
     val zone = java.time.ZoneId.of("Atlantic/Reykjavik")
@@ -95,6 +87,7 @@ class SunTimesTest {
     val hours = (sun.sunsetMs - sun.sunriseMs) / 3_600_000.0
     assertTrue("$hours", hours in 22.0..24.0)
     // 夜中の分は 24 を足して書く
-    assertTrue(SunTimes.text(sun, date, zone), SunTimes.text(sun, date, zone).contains(Regex("日の入り 2[4-5]:")))
+    val text = Format.marks(listOf(SunMark(sun.sunsetMs, SunMarkKind.SUNSET)), date, zone)
+    assertTrue(text, text.matches(Regex("日の入り 2[4-5]:\\d\\d")))
   }
 }

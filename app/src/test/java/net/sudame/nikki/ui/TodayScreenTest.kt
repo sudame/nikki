@@ -275,6 +275,17 @@ class TodayScreenTest {
     compose.onNodeWithText("就寝 24:40").assertExists()
   }
 
+  /** 日の出は滞在を割らずに、朝の自宅の行に起床と同じ 1 行で、時刻の順に添える。見出しには出さない。 */
+  @Test
+  fun sunriseJoinsTheWakeLineInsideTheMorningStay() {
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.fullDay), noTodayActions) }
+
+    compose.onNode(hasText("日の出 5:", substring = true) and hasText("· 起床 7:10（6時間30分）", substring = true)).assertIsDisplayed()
+    compose.onNodeWithText("〜8:10 · 4時間10分").assertIsDisplayed()
+    // 日の出は行の 1 か所だけに出て、見出しには出ない
+    compose.onAllNodesWithText("日の出", substring = true).assertCountEquals(1)
+  }
+
   @Test
   fun sleepMarksWithoutAnyStayAppearOnTheirOwnLine() {
     compose.setScreen { TodayScreen(FakeDays.state(FakeDays.sleepOnlyDay), noTodayActions) }
