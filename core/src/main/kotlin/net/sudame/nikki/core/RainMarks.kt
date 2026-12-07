@@ -29,6 +29,7 @@ data class RainMark(
  * 降り始めは、その直前の 1 時間に降っていなかったと分かっているときだけ出す。
  * やみは、そのあと晴れが [MAX_BREAK_HOURS] 時間を超えて続いたと分かってから出す。
  * 天気の分からない時間の直後から始まった雨は、いつ降り始めたかもいつから降っていたかも分からないので、降り始めもやみも出さない。
+ * 降り始めを出してやみを出せなかった雨のあとは、次の雨の降り始めも出さない。やみをはさまずに降り始めが 2 回並ぶためである。
  */
 object RainMarks {
   /** これ以下の晴れ間は、雨の続きとみなす。 */
@@ -98,19 +99,22 @@ object RainMarks {
       val last = spells.last()
       if (i - last.last - 1 <= MAX_BREAK_HOURS) spells[spells.lastIndex] = last.first..i else spells += i..i
     }
-    return spells.flatMap { spell ->
+    val marks = mutableListOf<RainMark>()
+    // 前の雨の降り始めを出して、やみを出せなかったか。そのあとの雨の降り始めを出すと、やみをはさまずに降り始めが 2 回並ぶ
+    var open = false
+    for (spell in spells) {
       val before = hours.getOrNull(spell.first - 1)
       // 直前の 1 時間に降っていなかったと分かれば、降り始めが分かる
-      val started = before?.sky == Sky.DRY
+      val started = before?.sky == Sky.DRY && !open
       // 窓の頭から降っていたなら、やみだけは出せる。分からない時間の直後から始まった雨は、やみも出さない
       val known = started || spell.first == 0
       val after = hours.subList(spell.last + 1, hours.size)
       val stopped = known && after.size > MAX_BREAK_HOURS && after.take(MAX_BREAK_HOURS + 1).all { it.sky == Sky.DRY }
-      listOfNotNull(
-        if (started) RainMark(hours[spell.first].endMs - HOUR_MS, RainMarkKind.START, hours[spell.first].sky == Sky.SNOW) else null,
-        if (stopped) RainMark(hours[spell.last].endMs, RainMarkKind.STOP, hours[spell.last].sky == Sky.SNOW) else null,
-      )
+      if (started) marks += RainMark(hours[spell.first].endMs - HOUR_MS, RainMarkKind.START, hours[spell.first].sky == Sky.SNOW)
+      if (stopped) marks += RainMark(hours[spell.last].endMs, RainMarkKind.STOP, hours[spell.last].sky == Sky.SNOW)
+      open = (started || open) && !stopped
     }
+    return marks
   }
 
   /** [endMs] までの 1 時間の天気。地点は、その 1 時間の真ん中にいた地点で決める。 */

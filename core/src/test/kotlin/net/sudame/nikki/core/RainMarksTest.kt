@@ -196,6 +196,27 @@ class RainMarksTest {
   }
 
   @Test
+  fun `やみの分からない雨のあとは、次の雨の降り始めを出さない`() {
+    // 6 時から 8 時に雨、8 時台は分からず（移動中など）、9 時から 11 時は晴れ、11 時台はまた雨
+    val codes = day(2..3, 7..7).toMutableList<Int?>().also { it[4] = null }
+    assertEquals(listOf(RainMark(at(6), RainMarkKind.START)), marks(codes))
+  }
+
+  @Test
+  fun `実際に取れる形（4 時から翌 3 時の値）で、窓の頭の雨の降り始めを出す`() {
+    // 4 時の値は 3〜4 時の天気。晴れていて、5 時の値（4〜5 時）が雨なら、4 時に降り始めた
+    fun hours(vararg wet: Int) = (4..27).map { h -> HourWeather(late(h), 10.0, if (h in wet) RAIN else SUNNY) }
+    val start = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours(5, 6))))
+    assertEquals(listOf(RainMark(at(4), RainMarkKind.START), RainMark(at(6), RainMarkKind.STOP)), start)
+    // 3〜4 時から降っていたら、降り始めは出さない
+    val already = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours(4, 5))))
+    assertEquals(listOf(RainMark(at(5), RainMarkKind.STOP)), already)
+    // 最後の値は翌 3 時（2〜3 時）まで。翌 1 時にやんでも、晴れが 3 時間続いたとは分からないので、やみは出さない
+    val night = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours(24, 25))))
+    assertEquals(listOf(RainMark(late(23), RainMarkKind.START)), night)
+  }
+
+  @Test
   fun `まだ来ていない時刻の天気は使わない`() {
     // いまは 15 時半。16 時からの雨は予報の値なので出さない
     assertEquals(emptyList<RainMark>(), marks(day(12..14), nowMs = at(15, 30)))
