@@ -39,7 +39,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -173,6 +173,7 @@ fun TodayScreen(
   val now = rememberNow(ticking = isToday, key = timeline)
   // 見出しが一覧の外へ流れても（1 年前の行から日を移るときなど）、前に読み終えた見出しの高さを覚えておく
   val headerHeight = remember { mutableStateOf(0.dp) }
+  val density = LocalDensity.current
 
   CompositionLocalProvider(LocalOnNote provides actions.onNote) {
     LazyColumn(
@@ -181,8 +182,9 @@ fun TodayScreen(
       verticalArrangement = Arrangement.spacedBy(ROW_GAP),
     ) {
       item(key = "header") {
-        Column {
-          DayHeader(day, isToday, state.zone, headerHeight, actions.onPrev, actions.onNext)
+        // 日を移った直後は、まとめも天気も予定もまだない。読み終えるまでは前に読み終えた見出しの高さを保ち、見出しが縮んでから伸びてちらつかないようにする
+        Column(Modifier.keepHeight(day.headerLoading, headerHeight, density)) {
+          DayHeader(day, isToday, state.zone, actions.onPrev, actions.onNext)
           HeaderEvents(day.events, HEADER_EVENTS in day.openEvents, day.date, state.zone) { actions.onToggleEvents(HEADER_EVENTS) }
         }
       }
@@ -252,30 +254,31 @@ fun TodayScreen(
   }
 }
 
+/** [loading] の間は [kept] の高さより縮めない。読み終えたら、そのときの高さを [kept] に覚える。 */
+private fun Modifier.keepHeight(
+  loading: Boolean,
+  kept: MutableState<Dp>,
+  density: Density,
+): Modifier =
+  if (loading) {
+    heightIn(min = kept.value)
+  } else {
+    onSizeChanged { kept.value = with(density) { it.height.toDp() } }
+  }
+
 @Composable
 private fun DayHeader(
   day: DayState,
   isToday: Boolean,
   zone: ZoneId,
-  keptHeightState: MutableState<Dp>,
   onPrev: () -> Unit,
   onNext: () -> Unit,
 ) {
   val date = day.date
   val timeline = day.timeline
-  // 日を移った直後は、まとめも天気もまだない。読み終えるまでは前に読み終えた見出しの高さを保ち、見出しが縮んでから伸びてちらつかないようにする
-  val loading = timeline == null || day.weatherLoading
-  val density = LocalDensity.current
-  var keptHeight by keptHeightState
-  val keep =
-    if (loading) {
-      Modifier.heightIn(min = keptHeight)
-    } else {
-      Modifier.onSizeChanged { keptHeight = with(density) { it.height.toDp() } }
-    }
   Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     NavButton("‹", enabled = true, onPrev)
-    Column(Modifier.weight(1f).then(keep), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
       Text(if (isToday) "きょう" else "${date.year}年", fontSize = 12.sp, color = Palette.sub)
       Text(Format.date(date), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
       if (timeline == null) {

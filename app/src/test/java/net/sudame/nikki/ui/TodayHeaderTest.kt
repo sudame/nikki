@@ -16,7 +16,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
-import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.Format
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -73,15 +72,14 @@ class TodayHeaderTest {
 
   @Test
   fun headerKeepsItsHeightWhileNewDayLoads() {
-    // 予定は見出しの下に別に並ぶので、ここでは比べない
-    val loaded = HeaderDays.weatherDay.copy(events = DayEvents())
+    val loaded = HeaderDays.weatherDay
     var day by mutableStateOf(loaded)
     compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
     val before = compose.onNodeWithText("4時").getUnclippedBoundsInRoot().top
 
-    // 前の日へ移った直後は、まとめも天気もまだない
+    // 前の日へ移った直後は、まとめも天気も見出しの下の予定（終日の予定）もまだない
     val previous = FakeDays.date.minusDays(1)
-    day = DayState(previous, weatherLoading = true)
+    day = loadingDay(previous)
     compose.onNodeWithText(Format.date(previous)).assertIsDisplayed()
     val loading = compose.onNodeWithText("4時").getUnclippedBoundsInRoot().top
 
@@ -92,7 +90,7 @@ class TodayHeaderTest {
   @Test
   @Config(qualifiers = "w360dp-h640dp-xhdpi")
   fun headerKeepsItsHeightAfterScrollingAway() {
-    val loaded = HeaderDays.weatherDay.copy(events = DayEvents())
+    val loaded = HeaderDays.weatherDay
     var day by mutableStateOf(loaded)
     compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
     val before = compose.onNodeWithText("4時").getUnclippedBoundsInRoot().top
@@ -100,7 +98,7 @@ class TodayHeaderTest {
     // 一覧の下（1 年前の行のあたり）まで送り、見出しが一覧から外れたところで日を移る
     compose.onNode(hasScrollAction()).performScrollToNode(hasText("きょうの一言"))
     compose.onNodeWithText("天気 Open-Meteo.com").assertDoesNotExist()
-    day = DayState(FakeDays.date.minusYears(1), weatherLoading = true)
+    day = loadingDay(FakeDays.date.minusYears(1))
     compose.onNode(hasScrollAction()).performScrollToIndex(0)
     val loading = compose.onNodeWithText("4時").getUnclippedBoundsInRoot().top
 

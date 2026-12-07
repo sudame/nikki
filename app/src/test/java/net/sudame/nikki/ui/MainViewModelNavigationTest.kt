@@ -3,6 +3,7 @@ package net.sudame.nikki.ui
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import net.sudame.nikki.NikkiApp
+import net.sudame.nikki.core.DayClock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -11,14 +12,63 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** MainViewModel の、日の移り方。「きょう」のタブと戻るボタン。本物の ViewModel を Robolectric の上で動かす。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class MainViewModelNavigationTest {
-  private val viewModel = MainViewModel(ApplicationProvider.getApplicationContext<NikkiApp>())
-  private val today = viewModel.state.value.today
+  private val zone = ZoneId.systemDefault()
+
+  /** 架空のきょう。いまは、その日の終わり（翌日の 4 時）の 10 分前。 */
+  private val today = LocalDate.of(2030, 4, 6)
+  private var nowMs = DayClock.endOf(today, zone) - 10 * 60_000L
+
+  private val viewModel = MainViewModel(ApplicationProvider.getApplicationContext<NikkiApp>()) { nowMs }
   private val date get() = viewModel.state.value.day.date
+
+  @Test
+  fun todayComesFromClock() {
+    assertEquals(today, viewModel.state.value.today)
+  }
+
+  @Test
+  fun passingFourOClockOnTodayMovesToNewToday() {
+    nowMs += 20 * 60_000L
+    viewModel.reloadToday()
+
+    val newToday = today.plusDays(1)
+    assertEquals(newToday, viewModel.state.value.today)
+    // 新しいきょうを開き、戻るボタンはアプリを閉じる
+    assertEquals(newToday, date)
+    assertFalse(viewModel.back())
+  }
+
+  @Test
+  fun passingFourOClockOnPastDayKeepsThatDay() {
+    viewModel.selectDate(today.minusDays(3))
+    nowMs += 20 * 60_000L
+    viewModel.reloadToday()
+
+    assertEquals(today.plusDays(1), viewModel.state.value.today)
+    assertEquals(today.minusDays(3), date)
+    // 戻ると前のきょうへ、もう一度戻ると新しいきょうへ
+    assertTrue(viewModel.back())
+    assertEquals(today, date)
+    assertTrue(viewModel.back())
+    assertEquals(today.plusDays(1), date)
+    assertFalse(viewModel.back())
+  }
+
+  @Test
+  fun reloadTodayBeforeFourOClockKeepsToday() {
+    nowMs += 5 * 60_000L
+    viewModel.reloadToday()
+
+    assertEquals(today, viewModel.state.value.today)
+    assertEquals(today, date)
+  }
 
   @Test
   fun backReturnsToDaysSeenBeforeInOrder() {

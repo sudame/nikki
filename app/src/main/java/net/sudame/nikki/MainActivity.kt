@@ -182,9 +182,11 @@ private fun App(
   var openNote by remember { mutableStateOf<Note?>(null) }
   var editingDayNote by remember { mutableStateOf(false) }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
-  // 開いたまま置いておいても、きょうの新しい点と日付の変わり目を拾う
+  // 「きょう」のタブできょうを開いたまま置いておいても、新しい点と日付の変わり目を拾う
   val lifecycle = LocalLifecycleOwner.current.lifecycle
-  LaunchedEffect(lifecycle) {
+  val watchingToday = tab == TODAY_TAB && state.day.date == state.today
+  LaunchedEffect(lifecycle, watchingToday) {
+    if (!watchingToday) return@LaunchedEffect
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
       while (true) {
         delay(RELOAD_TODAY_MS)
