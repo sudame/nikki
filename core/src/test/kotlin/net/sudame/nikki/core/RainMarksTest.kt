@@ -163,8 +163,8 @@ class RainMarksTest {
   @Test
   fun `窓の始まりからもう降っていたら、降り始めは出さない`() {
     // 4 時の値（3〜4 時）から 7 時の値（6〜7 時）まで雨、8 時からは晴れ
-    fun hours(missing: Int? = null) =
-      (4..27).filter { it != missing }.map { h -> HourWeather(late(h), 10.0, if (h in 4..7) RAIN else SUNNY) }
+    fun hours(missing: Int? = null) = (4..27).filter { it != missing }.map { h -> HourWeather(late(h), 10.0, if (h in 4..7) RAIN else SUNNY) }
+
     fun marksOf(hours: List<HourWeather>) = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours)))
     assertEquals(listOf(RainMark(at(7), RainMarkKind.STOP)), marksOf(hours()))
     // やみも分からなければ、降っていた時間を出す
