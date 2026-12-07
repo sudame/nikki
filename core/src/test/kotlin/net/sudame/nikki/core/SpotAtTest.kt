@@ -39,6 +39,19 @@ class SpotAtTest {
   }
 
   @Test
+  fun `分からない時刻でも、いちばん時刻の近い分かる地点を選べる`() {
+    val path = listOf(point(at(8), northM = 0.0), point(at(18), northM = 5_000_000.0))
+    val office = Stay(at(18), at(20), 36.0, 140.0, emptyList())
+    val traces = listOf(homeStay, Move(at(8), at(18), path), office)
+    assertNull(Traces.spotAt(traces, at(12)))
+    assertEquals(Spot(35.0, 139.0), Traces.nearestSpot(traces, at(12)))
+    assertEquals(Spot(36.0, 140.0), Traces.nearestSpot(traces, at(19)))
+    assertEquals(spotOf(path[1]), Traces.nearestSpot(traces, at(17)))
+    assertEquals(spotOf(path[0]), Traces.nearestSpot(listOf(Gap(at(4), at(9), path[0], null)), at(12)))
+    assertNull(Traces.nearestSpot(listOf(Gap(at(4), at(9))), at(12)))
+  }
+
+  @Test
   fun `記録なしの間は、前後の足どりのうち時刻の近い方にいる`() {
     val before = point(at(8), northM = 0.0)
     val after = point(at(12), northM = 20_000.0)

@@ -247,6 +247,11 @@ class RainMarksTest {
     val already = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours(4, 5))))
     assertEquals(listOf(RainMark(at(5), RainMarkKind.STOP)), already)
     // 最後の値は翌 3 時（2〜3 時）まで。翌 1 時にやんでも、晴れが 3 時間続いたとは分からないので、やみは出さない
+    // 3〜4 時だけ降っていて、そのあとが分からなければ、4 時までは降っていた
+    val first = (4..27).map { h -> HourWeather(late(h), 10.0, if (h == 4) RAIN else SUNNY) }.filter { it.timeMs != late(5) }
+    val head = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, first)))
+    assertEquals(listOf(span(at(4), at(4))), head)
+    assertEquals("雨 4時ごろまで", Format.marks(head, DAY, TOKYO))
     val night = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours(24, 25))))
     assertEquals(listOf(RainMark(late(23), RainMarkKind.START)), night)
   }

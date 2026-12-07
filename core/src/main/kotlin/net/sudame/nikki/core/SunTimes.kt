@@ -90,8 +90,11 @@ object SunMarks {
         .atZone(zone)
         .toInstant()
         .toEpochMilli()
-    repeat(MAX_TRIES) {
-      val spot = Traces.spotAt(traces, timeMs) ?: return null
+    // 昼の地点が分からない（経路の点から遠い移動の途中など）ときは、時刻のいちばん近い分かる地点から求め始める。
+    // 求めた日の出の時刻にいた地点が分からなければ、そこで null にする。移動の途中の日の出は出さず、移動の外の日の出は出す
+    var spot = Traces.spotAt(traces, timeMs) ?: Traces.nearestSpot(traces, timeMs) ?: return null
+    repeat(MAX_TRIES) { tries ->
+      if (tries > 0) spot = Traces.spotAt(traces, timeMs) ?: return null
       val sun = SunTimes.of(day, spot.latitude, spot.longitude, zone) ?: return null
       val next = if (kind == SunMarkKind.SUNRISE) sun.sunriseMs else sun.sunsetMs
       if (abs(next - timeMs) <= SETTLED_MS) return next

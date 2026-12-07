@@ -143,7 +143,12 @@ object Format {
     untilSnow: Boolean,
     date: LocalDate,
     zone: ZoneId,
-  ): String = "${rainWord(fromSnow, untilSnow)} ${hour(fromMs, date, zone)}〜${hour(untilMs, date, zone)}時ごろ"
+  ): String {
+    val from = hour(fromMs, date, zone)
+    val until = hour(untilMs, date, zone)
+    // 窓の頭で切った雨は、始まりと終わりが同じ時になることがある
+    return if (from == until) "${rainWord(untilSnow)} ${until}時ごろまで" else "${rainWord(fromSnow, untilSnow)} $from〜${until}時ごろ"
+  }
 
   /** 「雨」「雪」。降り始めとやみで違えば「雨と雪」。 */
   private fun rainWord(vararg snow: Boolean): String =

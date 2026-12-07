@@ -435,6 +435,25 @@ object Traces {
 
   private fun spotOf(point: LocationPoint) = Spot(point.latitude, point.longitude)
 
+  /**
+   * [timeMs] にいちばん時刻の近い、分かっている地点。[spotAt] が分からないとする時刻（経路の点から遠い移動の途中など）でも、前後の滞在や経路の点から選ぶ。
+   * 滞在は中心を、移動は経路の点を、記録なしは前後の点を手がかりにする。手がかりがなければ null。
+   */
+  fun nearestSpot(
+    traces: List<Trace>,
+    timeMs: Long,
+  ): Spot? {
+    val candidates =
+      traces.flatMap { trace ->
+        when (trace) {
+          is Stay -> listOf(abs(timeMs.coerceIn(trace.startMs, trace.endMs) - timeMs) to Spot(trace.latitude, trace.longitude))
+          is Move -> trace.path.map { abs(it.timeMs - timeMs) to spotOf(it) }
+          is Gap -> listOfNotNull(trace.before, trace.after).map { abs(it.timeMs - timeMs) to spotOf(it) }
+        }
+      }
+    return candidates.minByOrNull { it.first }?.second
+  }
+
   /** 続いた記録なしを 1 つにまとめる。前の記録なしの [Gap.before] と、後ろの記録なしの [Gap.after] を残す。 */
   fun joinGaps(traces: List<Trace>): List<Trace> =
     traces.fold(mutableListOf()) { joined, trace ->
