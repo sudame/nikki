@@ -74,6 +74,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.sudame.nikki.NikkiApp
 import net.sudame.nikki.core.CalendarEvent
 import net.sudame.nikki.core.CalendarEvents
 import net.sudame.nikki.core.DayDigest
@@ -89,14 +90,12 @@ import net.sudame.nikki.core.MoveMode
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
 import net.sudame.nikki.core.RailRoute
-import net.sudame.nikki.core.SleepMark
-import net.sudame.nikki.core.SunTimes
+import net.sudame.nikki.core.TimeMark
 import net.sudame.nikki.core.TimelineRows
 import net.sudame.nikki.core.TraceRow
 import net.sudame.nikki.core.Weathers
 import net.sudame.nikki.core.YearsAgo
 import net.sudame.nikki.core.YearsAgoGlance
-import net.sudame.nikki.nikki
 import net.sudame.nikki.sources.PhotoSource
 import net.sudame.nikki.sources.PlaceName
 import java.time.LocalDate
@@ -161,8 +160,8 @@ fun TodayScreen(
 ) {
   val day = state.day
   val timeline = day.timeline
-  // どの足どりを行にするか、写真・一言・就寝と起床をどの行に添えるかは、画面の側で決める
-  val dayRows = timeline?.let { TimelineRows.of(it, day.sleep) }
+  // どの足どりを行にするか、写真・一言・時刻の点（就寝と起床、日の出と日の入り）をどの行に添えるかは、画面の側で決める
+  val dayRows = timeline?.let { TimelineRows.of(it, day.sleep + day.sun) }
   val rows = dayRows?.rows.orEmpty()
   val listState = rememberLazyListState()
   val scope = rememberCoroutineScope()
@@ -184,7 +183,7 @@ fun TodayScreen(
       item(key = "header") {
         // 日を移った直後は、まとめも天気も予定もまだない。読み終えるまでは前に読み終えた見出しの高さを保ち、見出しが縮んでから伸びてちらつかないようにする
         Column(Modifier.keepHeight(day.headerLoading, headerHeight, density)) {
-          DayHeader(day, isToday, state.zone, actions.onPrev, actions.onNext)
+          DayHeader(day, isToday, actions.onPrev, actions.onNext)
           HeaderEvents(day.events, HEADER_EVENTS in day.openEvents, day.date, state.zone) { actions.onToggleEvents(HEADER_EVENTS) }
         }
       }
@@ -236,7 +235,7 @@ fun TodayScreen(
           val whole = TraceRow(timeline.traces.first(), notes = dayRows.looseNotes)
           item(key = "empty") { EmptyDay(isToday) { actions.onRow(whole) } }
         }
-        if (dayRows.looseSleep.isNotEmpty()) item(key = "sleep") { SleepLine(dayRows.looseSleep, day.date, state.zone, Modifier.padding(start = 16.dp)) }
+        if (dayRows.looseMarks.isNotEmpty()) item(key = "marks") { MarkLine(dayRows.looseMarks, day.date, state.zone, Modifier.padding(start = 16.dp)) }
         if (dayRows.loosePhotos.isNotEmpty() || dayRows.looseNotes.isNotEmpty()) {
           item(key = "loose") { LooseCard(dayRows.loosePhotos, dayRows.looseNotes) }
         }
@@ -270,7 +269,6 @@ private fun Modifier.keepHeight(
 private fun DayHeader(
   day: DayState,
   isToday: Boolean,
-  zone: ZoneId,
   onPrev: () -> Unit,
   onNext: () -> Unit,
 ) {
@@ -286,12 +284,11 @@ private fun DayHeader(
       } else {
         DigestLine(DayDigests.of(timeline))
       }
-      // 祝日・天気・日の出と日の入りは、取れたものだけを並べる
+      // 祝日と天気は、取れたものだけを並べる。日の出と日の入りはタイムラインの行に添える
       val about =
         listOfNotNull(
           Holidays.nameOf(date),
           day.weather?.let(Weathers::dayText),
-          day.sun?.let { SunTimes.text(it, date, zone) },
         )
       if (about.isNotEmpty()) DotLine(about, Modifier.padding(top = 2.dp), center = true)
       // Open-Meteo の利用条件で、天気を出すところに出典を添える
@@ -301,23 +298,29 @@ private fun DayHeader(
   }
 }
 
-/** 「8,432歩 · 移動 12km · 電車 45分 · 4か所」。歩数だけを目立たせ、残りは小さく添える。 */
+/**
+ * 「8,432歩 · 移動 12km · 電車 45分 · 4か所」。歩数だけを目立たせ、残りは小さく添える。
+ * [DotLine] と同じく「 · 」の後ろでだけ折り返し、読み上げとテストには元の文を渡す。
+ */
 @Composable
 private fun DigestLine(digest: DayDigest) {
-  val steps = Format.steps(digest.steps)
-  val rest = DayDigests.text(digest).removePrefix(steps)
+  val parts = DayDigests.parts(digest)
   Text(
     buildAnnotatedString {
-      withStyle(SpanStyle(color = Palette.accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)) { append(steps) }
-      withStyle(SpanStyle(color = Palette.sub, fontSize = 12.sp)) { append(rest) }
+      withStyle(SpanStyle(color = Palette.accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)) { append(Format.unbreakable(parts.first())) }
+      withStyle(SpanStyle(color = Palette.sub, fontSize = 12.sp)) { parts.drop(1).forEach { append(DOT_GLUE + Format.unbreakable(it)) } }
     },
     textAlign = TextAlign.Center,
+    modifier = Modifier.clearAndSetSemantics { text = AnnotatedString(DayDigests.text(digest)) },
   )
 }
 
+/** 項目の区切り。「·」が行の頭に来ないよう、前の空白は折り返さない字にし、後ろの空白でだけ折り返す。 */
+private const val DOT_GLUE = "\u00A0· "
+
 /**
  * 「A · B · C」を小さく 1 つの文に並べる。幅が足りなければ「 · 」の後ろで次の行へ送り、「日の入り」や「小雨 12℃」の途中では折り返さない。
- * 項目の中の字は、折り返しを禁じる字（WORD JOINER と NO-BREAK SPACE）でつなぐ。FlowRow は行の縦線を合わせる高さの測り方に対応せず、中身が切れるので使わない。
+ * 項目の中の字は、折り返しを禁じる字でつなぐ（[Format.unbreakable]）。FlowRow は行の縦線を合わせる高さの測り方に対応せず、中身が切れるので使わない。
  * 読み上げとテストには、つなぐ字を入れない元の文を渡す。
  */
 @Composable
@@ -328,7 +331,7 @@ private fun DotLine(
 ) {
   val plain = parts.joinToString(" · ")
   Text(
-    parts.joinToString(" · ") { part -> part.replace(' ', '\u00A0').toList().joinToString("\u2060") },
+    parts.joinToString(DOT_GLUE, transform = Format::unbreakable),
     fontSize = 12.sp,
     color = Palette.sub,
     textAlign = if (center) TextAlign.Center else TextAlign.Start,
@@ -545,12 +548,7 @@ private fun StayRow(
   Rail(Format.clock(stay.startMs, date, zone), Palette.stay, dashed = false, onClick = onClick) {
     Card {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        // 名前は残りの幅いっぱいまで使い、「はじめて」は名前のすぐ後ろに添える。
-        // 重みを持つのは名前だけにして、「はじめて」を先に測る。長い名前でも押し出されて消えない
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-          Text(name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink, modifier = Modifier.weight(1f, fill = false))
-          if (first) Text("はじめて", fontSize = 11.sp, color = Palette.sub, modifier = Modifier.padding(start = 6.dp))
-        }
+        StayName(name, first, Modifier.weight(1f))
         if (ongoing) Text("いまここ", fontSize = 11.sp, color = Palette.accent, fontWeight = FontWeight.Bold)
       }
       // Places API から引いた名前には、規約どおり帰属を添える
@@ -563,13 +561,44 @@ private fun StayRow(
           weather?.let(Weathers::hourText),
         )
       DotLine(parts, Modifier.padding(top = 2.dp))
-      SleepLine(row.sleep, date, zone, Modifier.padding(top = 2.dp))
+      MarkLine(row.marks, date, zone, Modifier.padding(top = 2.dp))
       // その時刻にあったカレンダーの予定
       EventLines(events, eventsOpen, date, zone, onToggleEvents)
       Extras(row.photos, row.notes)
     }
   }
 }
+
+/**
+ * 滞在の名前。「はじめて」は同じ文の中に小さく続け、名前が折り返しても最後の行のすぐ後ろに出す。
+ * 「はじめて」の途中では折り返さない。名前の最後の行に入らなければ、名前の語を割らずに「はじめて」だけを次の行へ送る。
+ * 名前は語の切れ目で折り返し、漢字の語の途中で割れにくくする（[gluedWords]）。
+ */
+@Composable
+private fun StayName(
+  name: String,
+  first: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val plain = if (first) "$name $FIRST_VISIT" else name
+  val glued = remember(name) { gluedWords(name) }
+  Text(
+    buildAnnotatedString {
+      append(glued)
+      if (first) {
+        withStyle(SpanStyle(fontSize = 11.sp, fontWeight = FontWeight.Normal, color = Palette.sub)) {
+          append("\u00A0 " + Format.unbreakable(FIRST_VISIT))
+        }
+      }
+    },
+    fontSize = 16.sp,
+    fontWeight = FontWeight.Bold,
+    color = Palette.ink,
+    modifier = modifier.clearAndSetSemantics { text = AnnotatedString(plain) },
+  )
+}
+
+private const val FIRST_VISIT = "はじめて"
 
 @Composable
 private fun MoveRow(
@@ -594,7 +623,7 @@ private fun MoveRow(
           LegLine(leg.mode, leg.rail, moveParts(durations[i], leg.distanceM, leg.steps), Format.clock(leg.startMs, date, zone))
         }
       }
-      SleepLine(row.sleep, date, zone, Modifier.padding(top = 4.dp))
+      MarkLine(row.marks, date, zone, Modifier.padding(top = 4.dp))
       Extras(row.photos, row.notes)
     }
   }
@@ -602,7 +631,7 @@ private fun MoveRow(
 
 /**
  * 記録なし。位置が分からなかった時間を控えめに出す。時刻と文字は薄く小さくし、縦線は細かい点線にして、点は打たない。
- * 添えるできごと（写真・一言・就寝と起床）があれば、ほかの行と同じく下に並べる。
+ * 添えるできごと（写真・一言・時刻の点）があれば、ほかの行と同じく下に並べる。
  */
 @Composable
 private fun GapRow(
@@ -642,22 +671,23 @@ private fun GapRow(
         .padding(start = 4.dp, top = 8.dp, bottom = 8.dp),
     ) {
       Text("記録なし · ${Format.duration(Format.span(row.startMs, row.endMs))}", fontSize = 12.sp, color = Palette.faint)
-      SleepLine(row.sleep, date, zone, Modifier.padding(top = 2.dp))
+      MarkLine(row.marks, date, zone, Modifier.padding(top = 2.dp))
       Extras(row.photos, row.notes)
     }
   }
 }
 
-/** 就寝と起床の時刻を、控えめな 1 行で出す。点がなければ何も出さない。 */
+/** 就寝と起床、日の出と日の入りの時刻を、控えめな 1 行で出す。幅が足りなければ点と点の間で折り返す。点がなければ何も出さない。 */
 @Composable
-private fun SleepLine(
-  marks: List<SleepMark>,
+private fun MarkLine(
+  marks: List<TimeMark>,
   date: LocalDate,
   zone: ZoneId,
   modifier: Modifier = Modifier,
 ) {
   if (marks.isEmpty()) return
-  Text(Format.sleep(marks, date, zone), fontSize = 12.sp, color = Palette.sub, modifier = modifier)
+  // 点の中では折り返さず、「 · 」の後ろでだけ次の行へ送る。行の頭に「·」が来ない
+  DotLine(marks.map { Format.mark(it, date, zone) }, modifier)
 }
 
 private fun moveParts(
@@ -763,12 +793,16 @@ private fun Thumbnail(
 ) {
   val context = LocalContext.current
   val px = with(LocalDensity.current) { 152.dp.roundToPx() }
+  // 画面のテストでは NikkiApp がなく MediaStore も読めないので、読まずに灰色の枠のままにする
+  val app = context.applicationContext as? NikkiApp
   val bitmap by produceState<ImageBitmap?>(null, id) {
     value =
-      withContext(Dispatchers.IO) {
-        context.nikki.photos
-          .thumbnail(id, px)
-          ?.asImageBitmap()
+      app?.let {
+        withContext(Dispatchers.IO) {
+          it.photos
+            .thumbnail(id, px)
+            ?.asImageBitmap()
+        }
       }
   }
   Box(modifier.clip(RoundedCornerShape(10.dp)).background(Palette.line)) {

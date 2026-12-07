@@ -11,6 +11,9 @@ import kotlin.math.roundToLong
 object Format {
   private const val MINUTE_MS = 60_000L
 
+  /** 書記素 1 つ。 */
+  private val GRAPHEME = Regex("\\X")
+
   /** 「9:05」。4 時区切りの日の夜中は「25:30」のように 24 を足す。 */
   fun clock(
     timeMs: Long,
@@ -59,19 +62,42 @@ object Format {
     return "${(meters / 1000).roundToLong()}km"
   }
 
-  /** 「起床 7:10（6時間30分） · 就寝 24:40」。点がなければ空。 */
-  fun sleep(
-    marks: List<SleepMark>,
+  /** 「日の出 6:41 · 起床 7:10（6時間30分）」。渡した順に並べる。点がなければ空。 */
+  fun marks(
+    marks: List<TimeMark>,
     date: LocalDate,
     zone: ZoneId,
-  ): String =
-    marks.joinToString(" · ") { mark ->
-      val time = clock(mark.timeMs, date, zone)
-      when (mark.kind) {
-        SleepMarkKind.BED -> "就寝 $time"
-        SleepMarkKind.WAKE -> "起床 $time" + (mark.sleptMs?.let { "（${duration(it)}）" } ?: "")
+  ): String = marks.joinToString(" · ") { mark(it, date, zone) }
+
+  /** 点 1 つ。「日の出 6:41」「起床 7:10（6時間30分）」。 */
+  fun mark(
+    mark: TimeMark,
+    date: LocalDate,
+    zone: ZoneId,
+  ): String {
+    val time = clock(mark.timeMs, date, zone)
+    return when (mark) {
+      is SleepMark -> {
+        when (mark.kind) {
+          SleepMarkKind.BED -> "就寝 $time"
+          SleepMarkKind.WAKE -> "起床 $time" + (mark.sleptMs?.let { "（${duration(it)}）" } ?: "")
+        }
+      }
+
+      is SunMark -> {
+        when (mark.kind) {
+          SunMarkKind.SUNRISE -> "日の出 $time"
+          SunMarkKind.SUNSET -> "日の入り $time"
+        }
       }
     }
+  }
+
+  /**
+   * 途中で折り返さない文字列にする。空白を NO-BREAK SPACE に替え、字と字の間に WORD JOINER（U+2060）を挟む。
+   * 挟むのは書記素（画面で 1 字に見える単位）の間だけにする。サロゲートペアや、ZWJ でつないだ絵文字・異体字セレクタ・国旗の間に挟むと、字が壊れる。
+   */
+  fun unbreakable(text: String): String = GRAPHEME.findAll(text.replace(' ', '\u00A0')).joinToString("\u2060") { it.value }
 
   /** 「12月6日（日）」。 */
   fun date(date: LocalDate): String = "${date.monthValue}月${date.dayOfMonth}日（${date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.JAPAN)}）"

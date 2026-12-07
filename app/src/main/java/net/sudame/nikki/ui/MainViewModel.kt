@@ -47,7 +47,8 @@ import net.sudame.nikki.core.Sleep
 import net.sudame.nikki.core.SleepMark
 import net.sudame.nikki.core.StartTrigger
 import net.sudame.nikki.core.Stay
-import net.sudame.nikki.core.SunTimes
+import net.sudame.nikki.core.SunMark
+import net.sudame.nikki.core.SunMarks
 import net.sudame.nikki.core.Timeline
 import net.sudame.nikki.core.Weathers
 import net.sudame.nikki.core.YearsAgo
@@ -99,8 +100,8 @@ data class DayState(
   val eventsLoading: Boolean = false,
   /** 滞在の始まりの時刻の天気。鍵は滞在の始まりの時刻。 */
   val stayWeather: Map<Long, HourWeather> = emptyMap(),
-  /** いちばん長くいた滞在の地点での、日の出と日の入り。 */
-  val sun: SunTimes? = null,
+  /** 窓の中の日の出と日の入り。その時刻にいた地点で求める。時刻を含むタイムラインの行に添える。 */
+  val sun: List<SunMark> = emptyList(),
   /** その日の就寝と起床の点。時刻を含むタイムラインの行に添える。 */
   val sleep: List<SleepMark> = emptyList(),
   /** はじめて来た場所の滞在。滞在の始まりの時刻で引く。 */
@@ -374,7 +375,7 @@ class MainViewModel(
             return@launch
           }
         val stays = timeline.stays.map { it.trace }
-        val sun = Weathers.mainStay(stays)?.let { SunTimes.of(date, it.latitude, it.longitude, zone) }
+        val sun = SunMarks.of(date, zone, timeline.traces.map { it.trace }, nowMs = clock())
         _state.update {
           it.copy(
             day = it.day.copy(timeline = timeline, sun = sun, weatherLoading = it.day.weatherLoading && Weathers.spots(stays).isNotEmpty()),

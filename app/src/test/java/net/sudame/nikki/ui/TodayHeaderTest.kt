@@ -25,7 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** 「きょう」の画面の見出しに出す、まとめ・天気・祝日・日の出と日の入り。 */
+/** 「きょう」の画面の見出しに出す、まとめ・天気・祝日。 */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = Application::class, qualifiers = SCREEN_QUALIFIERS)
@@ -43,13 +43,14 @@ class TodayHeaderTest {
   }
 
   @Test
-  fun weatherAndSunAreShownInHeader() {
+  fun weatherIsShownInHeader() {
     show(HeaderDays.weatherDay)
 
     compose.onNodeWithText("小雨 最高15℃ 最低8℃", substring = true).assertIsDisplayed()
-    compose.onNodeWithText("日の出 5:", substring = true).assertIsDisplayed()
-    compose.onNodeWithText("日の入り 18:", substring = true).assertIsDisplayed()
     compose.onNodeWithText("天気 Open-Meteo.com").assertIsDisplayed()
+    // 日の出と日の入りは見出しに出さず、タイムラインの行に添える
+    assertEquals(0, compose.onAllNodesWithTextCount("日の出"))
+    assertEquals(0, compose.onAllNodesWithTextCount("日の入り"))
   }
 
   @Test
@@ -109,7 +110,7 @@ class TodayHeaderTest {
   fun holidayNameComesFirst() {
     show(HeaderDays.holidayDay)
 
-    compose.onNodeWithText("振替休日 · 快晴 最高22℃ 最低13℃ · 日の出", substring = true).assertIsDisplayed()
+    compose.onNodeWithText("振替休日 · 快晴 最高22℃ 最低13℃").assertIsDisplayed()
   }
 
   @Test

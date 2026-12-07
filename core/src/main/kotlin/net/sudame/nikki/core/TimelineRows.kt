@@ -8,7 +8,8 @@ data class TraceRow(
   val trace: DayTrace,
   val photos: List<Photo> = emptyList(),
   val notes: List<Note> = emptyList(),
-  val sleep: List<SleepMark> = emptyList(),
+  /** 就寝・起床と日の出・日の入り。時刻の順。 */
+  val marks: List<TimeMark> = emptyList(),
 ) {
   val startMs: Long get() = trace.startMs
   val endMs: Long get() = trace.endMs
@@ -25,7 +26,7 @@ data class DayRows(
   val rows: List<TraceRow>,
   val loosePhotos: List<Photo> = emptyList(),
   val looseNotes: List<Note> = emptyList(),
-  val looseSleep: List<SleepMark> = emptyList(),
+  val looseMarks: List<TimeMark> = emptyList(),
 )
 
 /**
@@ -47,17 +48,21 @@ object TimelineRows {
     return traces.subList(first, last + 1).filter { it !is DayGap || it.endMs - it.startMs >= MIN_GAP_SHOWN_MS }
   }
 
-  /** その日の行。写真・一言・就寝と起床を、時刻を含む行に添える（[attach]）。 */
+  /**
+   * その日の行。写真・一言・時刻の点（就寝と起床、日の出と日の入り）を、時刻を含む行に添える（[attach]）。
+   * 点のできごとは行の中に添えるだけで、滞在の途中にあっても滞在を 2 行に割らない。
+   */
   fun of(
     timeline: DayTimeline,
-    sleep: List<SleepMark>,
+    marks: List<TimeMark>,
   ): DayRows {
+    val sorted = marks.sortedBy { it.timeMs }
     val shown = shown(timeline.traces)
-    if (shown.isEmpty()) return DayRows(emptyList(), timeline.photos, timeline.notes, sleep)
+    if (shown.isEmpty()) return DayRows(emptyList(), timeline.photos, timeline.notes, sorted)
     val photos = attach(shown, timeline.photos)
     val notes = attach(shown, timeline.notes)
-    val marks = attach(shown, sleep)
-    return DayRows(shown.indices.map { TraceRow(shown[it], photos[it], notes[it], marks[it]) })
+    val placed = attach(shown, sorted)
+    return DayRows(shown.indices.map { TraceRow(shown[it], photos[it], notes[it], placed[it]) })
   }
 
   /**

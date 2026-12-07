@@ -63,7 +63,7 @@ class TimelineRowsTest {
     assertTrue(rows.rows.isEmpty())
     assertEquals(photos, rows.loosePhotos)
     assertEquals(notes, rows.looseNotes)
-    assertEquals(sleep, rows.looseSleep)
+    assertEquals(sleep, rows.looseMarks)
   }
 
   @Test
@@ -78,9 +78,24 @@ class TimelineRowsTest {
 
     assertEquals(listOf(emptyList(), listOf(1L), listOf(2L)), rows.map { row -> row.photos.map { it.id } })
     assertEquals(listOf(listOf(1L), emptyList(), emptyList()), rows.map { row -> row.notes.map { it.id } })
-    assertEquals(sleep, rows[0].sleep)
+    assertEquals(sleep, rows[0].marks)
     assertEquals(home.startMs, rows[0].startMs)
     assertEquals(home.endMs, rows[0].endMs)
+  }
+
+  @Test
+  fun `滞在の途中の日の出や起床は、滞在を 2 行に割らずに添え、時刻の順に並べる`() {
+    val home = stay(dayStart, at(9))
+    val walk = move(at(9), at(9, 20))
+    val office = stay(at(9, 20), dayEnd)
+    val wake = SleepMark(at(7), SleepMarkKind.WAKE, 6 * 60 * MINUTE)
+    val sunrise = SunMark(at(6, 30), SunMarkKind.SUNRISE)
+    val sunset = SunMark(at(16, 30), SunMarkKind.SUNSET)
+    val rows = TimelineRows.of(timeline(home, walk, office), listOf(wake, sunset, sunrise)).rows
+
+    assertEquals(listOf(home, walk, office), rows.map { it.trace })
+    assertEquals(listOf(sunrise, wake), rows[0].marks)
+    assertEquals(listOf(sunset), rows[2].marks)
   }
 
   @Test

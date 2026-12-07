@@ -3,12 +3,103 @@ package net.sudame.nikki.core
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.tan
+
+enum class SunMarkKind {
+  SUNRISE,
+  SUNSET,
+}
+
+/** 日の出か日の入り。点のできごと。 */
+data class SunMark(
+  override val timeMs: Long,
+  val kind: SunMarkKind,
+) : TimeMark
+
+/**
+ * 1 日の窓（4 時から翌 4 時）にある日の出と日の入りを、その時刻にいた地点で求める。
+ * 地点は足どりから決める（[Traces.spotAt]）。時刻の前後で地点が変わる日は、その時刻を含む滞在か移動の地点を使う。
+ */
+object SunMarks {
+  /** 地点を決め直す回数の上限。これまでに落ち着かなければ、その日の出（日の入り）は出さない。 */
+  private const val MAX_TRIES = 5
+
+  /** 求め直した時刻のずれがこれ以下なら、落ち着いたとみなす。移動中は経路の隣の点に移るだけで、ずれは数秒になる。 */
+  private const val SETTLED_MS = 60_000L
+
+  /** 同じ種類の点がこれより近ければ、同じ日の出（日の入り）を 2 回求めたとみなす。 */
+  private const val SAME_EVENT_MS = 12 * 3_600_000L
+
+  /**
+   * [date] の窓にある日の出と日の入りを、時刻の順に返す。[traces] は時刻順の足どり。
+   * 4 時より前の日の出や、夜中の 0 時を過ぎた日の入りもあるので、前の日・その日・次の日の分を求め、窓の中の時刻だけを残す。
+   * [zone] は、窓の端と暦の日を決めるのにだけ使う。
+   * [nowMs] より後の点は、そのころいる地点がまだ分からないので出さない。
+   * 白夜や極夜で日の出か日の入りがない日の分は出さない。地点が分からなければ何も出さない。
+   * 滞在も移動もない日（記録のない日）は、前後の日の点から地点が分かっても出さない。画面に添える行がないためである。
+   */
+  fun of(
+    date: LocalDate,
+    zone: ZoneId,
+    traces: List<Trace>,
+    nowMs: Long = Long.MAX_VALUE,
+  ): List<SunMark> {
+    if (traces.all { it is Gap }) return emptyList()
+    val start = DayClock.startOf(date, zone)
+    val end = DayClock.endOf(date, zone)
+    val found =
+      listOf(date.minusDays(1), date, date.plusDays(1))
+        .flatMap { day -> SunMarkKind.entries.mapNotNull { kind -> timeOf(day, kind, zone, traces)?.let { SunMark(it, kind) } } }
+        .filter { it.timeMs in start until end && it.timeMs <= nowMs }
+    return distinct(found)
+  }
+
+  /**
+   * 時刻の順に並べ、同じ種類の点が [SAME_EVENT_MS] より近ければ先の 1 つだけを残す。
+   * 端末の時刻帯と地点の経度が 12 時間ほどずれると、隣り合う 2 日の計算が同じ南中を選び、同じ日の出を 2 回求めることがある。
+   */
+  internal fun distinct(marks: List<SunMark>): List<SunMark> {
+    val kept = mutableListOf<SunMark>()
+    for (mark in marks.sortedBy { it.timeMs }) {
+      if (kept.none { it.kind == mark.kind && mark.timeMs - it.timeMs < SAME_EVENT_MS }) kept += mark
+    }
+    return kept
+  }
+
+  /**
+   * [day] の日の出か日の入りの時刻。いた地点で求め、求めた時刻にいた地点で求め直す。
+   * 求め直しても時刻が [SETTLED_MS] より動かなくなったら、その時刻を採る。求めた時刻に、その地点にいたことになるからである。
+   * 夜明けに記録なしの間に東へ移ると、西にいた間はまだ日が出ず、東に着いたときにはもう出ていて、2 つの地点の時刻を行き来する。
+   * どちらの地点でも、そこにいた間に日の出がないので、落ち着かなければ null にする。
+   */
+  private fun timeOf(
+    day: LocalDate,
+    kind: SunMarkKind,
+    zone: ZoneId,
+    traces: List<Trace>,
+  ): Long? {
+    var timeMs =
+      day
+        .atTime(12, 0)
+        .atZone(zone)
+        .toInstant()
+        .toEpochMilli()
+    repeat(MAX_TRIES) {
+      val spot = Traces.spotAt(traces, timeMs) ?: return null
+      val sun = SunTimes.of(day, spot.latitude, spot.longitude, zone) ?: return null
+      val next = if (kind == SunMarkKind.SUNRISE) sun.sunriseMs else sun.sunsetMs
+      if (abs(next - timeMs) <= SETTLED_MS) return next
+      timeMs = next
+    }
+    return null
+  }
+}
 
 /** 日の出と日の入りの時刻（Unix 時刻のミリ秒）。日の入りは、夜中の 0 時を過ぎて翌日になることがある。 */
 data class SunTimes(
@@ -45,13 +136,6 @@ data class SunTimes(
       val sunset = event(midnightUtcMs, noonMs, latitude, longitude, rising = false) ?: return null
       return SunTimes(sunrise, sunset)
     }
-
-    /** 「日の出 6:41 · 日の入り 16:28」。夜中の 0 時を過ぎた日の入りは「24:05」のように書く。 */
-    fun text(
-      sun: SunTimes,
-      date: LocalDate,
-      zone: ZoneId,
-    ): String = "日の出 ${Format.clock(sun.sunriseMs, date, zone)} · 日の入り ${Format.clock(sun.sunsetMs, date, zone)}"
 
     private fun event(
       midnightUtcMs: Long,
