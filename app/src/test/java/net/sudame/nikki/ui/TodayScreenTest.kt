@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import net.sudame.nikki.core.DayGap
+import net.sudame.nikki.core.DayMove
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.TraceRow
 import org.junit.Assert.assertEquals
@@ -321,6 +322,20 @@ class TodayScreenTest {
     val rain = compose.onNodeWithText("17時ごろ 雨（18時ごろまで）").top()
     val sunset = compose.onNode(hasText("日の入り", substring = true)).top()
     assertTrue("$rain $sunset", rain < sunset)
+  }
+
+  /** 乗り換えのある移動の途中の雨は、降り出した時刻に進んでいた区切りの後ろ、次の区切りの前に並べる。どちらの区切りを押しても移動のシートを開く。 */
+  @Test
+  fun marksInsideAMoveStandBetweenItsLegs() {
+    var opened: TraceRow? = null
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.legMarksDay), noTodayActions.copy(onRow = { opened = it })) }
+
+    val walk = compose.onNodeWithText("13分 · 860m · 1,100歩").top()
+    val rain = compose.onNodeWithText("13時ごろ 雨が降り出す").top()
+    val train = compose.onNodeWithText("13:03").top()
+    assertTrue("$walk $rain $train", walk < rain && rain < train)
+    compose.onNodeWithText("13:03").performClick()
+    assertTrue(opened?.trace is DayMove)
   }
 
   /** 記録が始まる前の日の出は、最初の行の上に並べる。時刻の順を崩さない。 */
