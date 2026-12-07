@@ -25,7 +25,8 @@ class MainViewModelNavigationTest {
   private val today = LocalDate.of(2030, 4, 6)
   private var nowMs = DayClock.endOf(today, zone) - 10 * 60_000L
 
-  private val viewModel = MainViewModel(ApplicationProvider.getApplicationContext<NikkiApp>()) { nowMs }
+  private val app = ApplicationProvider.getApplicationContext<NikkiApp>()
+  private val viewModel = MainViewModel(app) { nowMs }
   private val date get() = viewModel.state.value.day.date
 
   @Test
@@ -59,6 +60,46 @@ class MainViewModelNavigationTest {
     assertTrue(viewModel.back())
     assertEquals(today.plusDays(1), date)
     assertFalse(viewModel.back())
+  }
+
+  @Test
+  fun resumingAfterFourOClockMovesToNewToday() {
+    // 画面を消している間に 4 時を過ぎ、戻ってきた（ON_RESUME）
+    nowMs += 20 * 60_000L
+    viewModel.refresh()
+
+    assertEquals(today.plusDays(1), viewModel.state.value.today)
+    assertEquals(today.plusDays(1), date)
+    assertFalse(viewModel.back())
+  }
+
+  @Test
+  fun resumingAfterFourOClockOnPastDayKeepsThatDay() {
+    viewModel.selectDate(today.minusDays(2))
+    nowMs += 20 * 60_000L
+    viewModel.refresh()
+
+    assertEquals(today.plusDays(1), viewModel.state.value.today)
+    assertEquals(today.minusDays(2), date)
+  }
+
+  @Test
+  fun openSheetHoldsDayUntilClosed() {
+    // 1 日の一言を書いている途中で 4 時を過ぎた
+    viewModel.setEditing(true)
+    nowMs += 20 * 60_000L
+    viewModel.reloadToday()
+    viewModel.refresh()
+    assertEquals(today, date)
+
+    // 書いた一言は、書き始めた日に保存する
+    viewModel.saveDayNote("夜ふかしした")
+    viewModel.setEditing(false)
+    assertEquals(today.plusDays(1), date)
+    assertEquals(today.plusDays(1), viewModel.state.value.today)
+    waitUntil { app.repository.dayNote(today) == "夜ふかしした" }
+    assertEquals("夜ふかしした", app.repository.dayNote(today))
+    assertEquals("", app.repository.dayNote(today.plusDays(1)))
   }
 
   @Test

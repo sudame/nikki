@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import net.sudame.nikki.core.AutoPlace
 import net.sudame.nikki.core.CalendarEvents
 import net.sudame.nikki.core.CalendarSelection
 import net.sudame.nikki.core.DayClock
@@ -223,15 +224,42 @@ class MainViewModel(
   private val yearsAgoNameMemo = TimedMemo<DayStay, PlaceName>(YEARS_AGO_NAME_TTL_MS, System::currentTimeMillis)
 
   /**
-   * 名前を引きにいった滞在。日付と滞在の始まりの時刻で持つ。
+   * 名前を引きにいった滞在。日付・滞在の始まりの時刻・引いたときに続いていたかで持つ。
    * 定期の読み直し（[reloadToday]）では、まだ引きにいっていない滞在だけに名前を付ける。Places API や Jev へ 5 分おきに問い直さないためである。
+   * 続いている滞在には仮の名前しか付かないので、終わったら別の鍵になり、1 回だけ引き直す。
    */
-  private val namingTried = ConcurrentHashMap.newKeySet<Pair<LocalDate, Long>>()
+  private val namingTried = ConcurrentHashMap.newKeySet<NamingKey>()
 
-  /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。 */
-  fun refresh() {
+  /** 一言などを書くシートを開いているか。開いている間は、4 時を過ぎてもきょうへ移らない（[advanceToday]）。 */
+  private var editing = false
+
+  /**
+   * シートを開いた・閉じた。開いている間に 4 時を過ぎたら、閉じたときに新しいきょうへ移る。
+   * 打っている途中で日が変わって、打った文が消えたり、別の日に保存したりしないためである。
+   */
+  fun setEditing(editing: Boolean) {
+    this.editing = editing
+    if (!editing) advanceToday()
+  }
+
+  /**
+   * きょうの日付をいまの時刻に合わせる。4 時を過ぎていて前のきょうを開いていたら、新しいきょうへ移って true を返す。
+   * 過去の日を開いていたら、きょうの日付だけを進め、開いている日はそのままにする。シートを開いている間は何もしない。
+   */
+  private fun advanceToday(): Boolean {
+    if (editing) return false
+    val state = _state.value
     val now = DayClock.dateOf(clock(), zone)
+    if (now == state.today) return false
     _state.update { it.copy(today = now) }
+    if (state.day.date != state.today) return false
+    history.clear()
+    loadDay(now)
+    return true
+  }
+
+  /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。4 時を過ぎていたら、新しいきょうへ移る。 */
+  fun refresh() {
     // 画面にいるうちに始める。Health Connect の応答を待つと、その間に裏へ回ることがある
     Tracker.start(app, StartTrigger.APP_OPENED)
     SleepWatcher.register(app)
@@ -239,7 +267,7 @@ class MainViewModel(
       val setup = readSetup()
       _state.update { it.copy(setup = setup) }
     }
-    loadDay(_state.value.day.date)
+    if (!advanceToday()) loadDay(_state.value.day.date)
     loadMonth(_state.value.month.month)
     loadPlaces()
     loadCalendars()
@@ -248,24 +276,13 @@ class MainViewModel(
   /**
    * 「きょう」のタブできょうを開いている間に、ときどき呼ぶ。きょうを読み直して、新しい点を「〜いま」に入れる。
    * 読み直さないと、いまも続いている滞在が最後に読んだ点のまま古くなり、「いまここ」が消えてしまう。
-   * 4 時を過ぎていたら、新しいきょうへ移る。過去の日を開いていたら、きょうの日付だけを進め、開いている日はそのままにする。
-   * 名前は、まだ引きにいっていない滞在にだけ付ける（[namingTried]）。
+   * 4 時を過ぎていたら、新しいきょうへ移る（[advanceToday]）。新しい日なので、名前もすべて引く。
+   * きょうのままなら、まだ引きにいっていない滞在にだけ名前を付ける（[namingTried]）。
    */
   fun reloadToday() {
+    if (advanceToday()) return
     val state = _state.value
-    val now = DayClock.dateOf(clock(), zone)
-    _state.update { it.copy(today = now) }
-    when (state.day.date) {
-      now -> {
-        loadDay(now, periodic = true)
-      }
-
-      state.today -> {
-        // 前のきょうを開いていたので、新しいきょうを開く。新しい日なので名前もすべて引く
-        history.clear()
-        loadDay(now)
-      }
-    }
+    if (state.day.date == state.today) loadDay(state.today, periodic = true)
   }
 
   private fun loadCalendars() {
@@ -560,14 +577,16 @@ class MainViewModel(
     timeline: DayTimeline,
     periodic: Boolean,
   ) {
-    // 定期の読み直しでは、まだ引きにいっていない滞在（新しく始まった滞在）だけに名前を付ける
-    val stays = if (periodic) timeline.stays.filter { (date to it.startMs) !in namingTried } else timeline.stays
+    // 定期の読み直しでは、まだ引きにいっていない滞在（新しく始まった滞在と、続いていて終わった滞在）だけに名前を付ける
+    val nowMs = clock()
+    val keys = timeline.stays.associateWith { NamingKey(date, it.startMs, AutoPlace.isOngoing(it.endMs, nowMs)) }
+    val stays = if (periodic) timeline.stays.filter { keys.getValue(it) !in namingTried } else timeline.stays
     if (stays.isEmpty()) return
     // 取り込んだ日なら、Google の滞在の場所 ID から施設の名前を引ける
     val visits = withContext(Dispatchers.IO) { app.repository.importedVisits(timeline.startMs, timeline.endMs) }
     stays.forEach { stay ->
       // 引き終えてから覚える。途中で取り消された滞在は、次の読み直しで引き直す
-      val name = withContext(Dispatchers.IO) { autoName(stay, visits) }.also { namingTried += date to stay.startMs } ?: return@forEach
+      val name = withContext(Dispatchers.IO) { autoName(stay, visits) }.also { namingTried += keys.getValue(stay) } ?: return@forEach
       _state.update {
         if (it.day.date != date) it else it.copy(day = it.day.copy(names = it.day.names + (stay.startMs to name)))
       }
@@ -810,6 +829,13 @@ private const val MAX_HISTORY = 50
 
 /** 1 年前の滞在に引いた名前を覚える長さ。失敗した滞在を問い直すまでの間でもある。 */
 private const val YEARS_AGO_NAME_TTL_MS = 5 * 60_000L
+
+/** [MainViewModel] で名前を引きにいった滞在の鍵。[ongoing] は引いたときに続いていたか。 */
+private data class NamingKey(
+  val date: LocalDate,
+  val startMs: Long,
+  val ongoing: Boolean,
+)
 
 /** 1 年前の今日の覚えの鍵。写真を読める範囲が変わったら、組み立て直す。 */
 private data class YearsAgoKey(

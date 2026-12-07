@@ -181,6 +181,9 @@ private fun App(
   var openRow by remember { mutableStateOf<TraceRow?>(null) }
   var openNote by remember { mutableStateOf<Note?>(null) }
   var editingDayNote by remember { mutableStateOf(false) }
+  // シートで書いている間は、4 時を過ぎても日を移さない。閉じたら移る
+  val editing = openRow != null || openNote != null || editingDayNote
+  LaunchedEffect(editing) { viewModel.setEditing(editing) }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
   // 「きょう」のタブできょうを開いたまま置いておいても、新しい点と日付の変わり目を拾う
   val lifecycle = LocalLifecycleOwner.current.lifecycle
