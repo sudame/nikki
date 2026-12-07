@@ -67,6 +67,19 @@ class TimelineRowsTest {
   }
 
   @Test
+  fun `運動は時刻の重なる行に添え、行のない日はどこにも出さない`() {
+    val home = stay(dayStart, at(7))
+    val walk = move(at(7), at(8))
+    val gym = stay(at(8), dayEnd)
+    val yoga = Exercise(ExerciseKind.YOGA, null, at(9), at(10))
+    val rows = TimelineRows.of(timeline(home, walk, gym), emptyList(), listOf(yoga)).rows
+    assertEquals(listOf(emptyList(), emptyList(), listOf(PlacedExercise(yoga))), rows.map { it.exercises })
+
+    val empty = TimelineRows.of(timeline(gap(dayStart, dayEnd)), emptyList(), listOf(yoga))
+    assertTrue(empty.rows.isEmpty())
+  }
+
+  @Test
   fun `写真と一言と就寝起床を、時刻を含む行に添える`() {
     val home = stay(dayStart, at(9))
     val walk = move(at(9), at(9, 20))

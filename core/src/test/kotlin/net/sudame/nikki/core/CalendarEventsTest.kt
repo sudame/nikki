@@ -214,7 +214,7 @@ class CalendarEventsTest {
     val events = (1..3).map { event("会議$it", at(9 + it), at(10 + it)) }
     assertEquals(FoldedEvents(events, hidden = 0, toggle = null), CalendarEvents.fold(events))
     assertEquals(FoldedEvents(events, hidden = 0, toggle = null), CalendarEvents.fold(events, open = true))
-    assertEquals(FoldedEvents(emptyList(), hidden = 0, toggle = null), CalendarEvents.fold(emptyList()))
+    assertEquals(FoldedEvents(emptyList<CalendarEvent>(), hidden = 0, toggle = null), CalendarEvents.fold(emptyList<CalendarEvent>()))
   }
 
   @Test
@@ -354,5 +354,18 @@ class CalendarEventsTest {
     assertFalse(CalendarEvents.isHolidayCalendar("someone@example.com"))
     assertFalse(CalendarEvents.isHolidayCalendar("holiday@example.com"))
     assertFalse(CalendarEvents.isHolidayCalendar(null))
+  }
+
+  @Test
+  fun `予定と運動を混ぜても、合わせて 3 件を超えたら畳む`() {
+    val mixed =
+      listOf(
+        event("朝会", at(9), at(9, 30)),
+        Exercise(ExerciseKind.STRENGTH, null, at(9, 30), at(10, 15)),
+        event("体験レッスン", at(10, 30), at(11, 30)),
+        Exercise(ExerciseKind.YOGA, null, at(12), at(12, 30)),
+      )
+    assertEquals(FoldedEvents(mixed.take(3), hidden = 1, toggle = "ほか 1 件"), CalendarEvents.fold(mixed))
+    assertEquals(FoldedEvents(mixed, hidden = 1, toggle = "たたむ"), CalendarEvents.fold(mixed, open = true))
   }
 }

@@ -87,11 +87,14 @@ import net.sudame.nikki.core.DayGap
 import net.sudame.nikki.core.DayMove
 import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.DayTrace
+import net.sudame.nikki.core.ExerciseLine
+import net.sudame.nikki.core.Exercises
 import net.sudame.nikki.core.Format
 import net.sudame.nikki.core.Holidays
 import net.sudame.nikki.core.MoveMode
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
+import net.sudame.nikki.core.PlacedExercise
 import net.sudame.nikki.core.RailRoute
 import net.sudame.nikki.core.TimeMark
 import net.sudame.nikki.core.TimelineRows
@@ -183,8 +186,8 @@ fun TodayScreen(
   val onRow: (TraceRow) -> Unit = if (stale != null) ({}) else actions.onRow
   val onToggleEvents: (Long) -> Unit = if (stale != null) ({}) else actions.onToggleEvents
   val timeline = body.timeline
-  // どの足どりを行にするか、写真と一言をどの行に添え、時刻の点（就寝と起床、日の出と日の入り、雨の降り始めとやみ）をどの行の上下に並べるかは、画面の側で決める
-  val dayRows = timeline?.let { TimelineRows.of(it, body.sleep + body.sun + body.rain) }
+  // どの足どりを行にするか、写真・一言・運動をどの行に添え、時刻の点（就寝と起床、日の出と日の入り、雨の降り始めとやみ）をどの行の上下に並べるかは、画面の側で決める
+  val dayRows = timeline?.let { TimelineRows.of(it, body.sleep + body.sun + body.rain, body.exercises) }
   val rows = dayRows?.rows.orEmpty()
   val listState = rememberLazyListState()
   val scope = rememberCoroutineScope()
@@ -427,21 +430,37 @@ private fun HeaderEvents(
   }
 }
 
+/** 滞在の行に添える予定と運動を、時刻の順に混ぜた並び。中身は [CalendarEvent] か [ExerciseLine]。出さない運動は入れない。 */
+private fun stayLines(
+  events: List<CalendarEvent>,
+  exercises: List<PlacedExercise>,
+  date: LocalDate,
+  zone: ZoneId,
+): List<Any> =
+  (events.map { it.startMs to it } + exercises.mapNotNull { p -> Exercises.line(p, date, zone)?.let { p.exercise.startMs to it } })
+    .sortedBy { it.first }
+    .map { it.second }
+
 /**
- * 予定を [CalendarEvents.MAX_SHOWN] 件まで並べ、残りは「ほか n 件」と畳む。押すと残りも出し、もう一度押すと畳む。
- * 開いたかどうかは ViewModel が日ごとに持つので、一覧の外へ流れても畳まれない。
+ * 予定と運動（[CalendarEvent] か [ExerciseLine]）を渡した順に [CalendarEvents.MAX_SHOWN] 件まで並べ、残りは「ほか n 件」と畳む。
+ * 押すと残りも出し、もう一度押すと畳む。開いたかどうかは ViewModel が日ごとに持つので、一覧の外へ流れても畳まれない。
  */
 @Composable
 private fun EventLines(
-  events: List<CalendarEvent>,
+  lines: List<Any>,
   open: Boolean,
   date: LocalDate,
   zone: ZoneId,
   onToggle: () -> Unit,
   align: TextAlign = TextAlign.Start,
 ) {
-  val folded = CalendarEvents.fold(events, open)
-  folded.shown.forEach { EventLine(it, date, zone, align) }
+  val folded = CalendarEvents.fold(lines, open)
+  folded.shown.forEach {
+    when (it) {
+      is CalendarEvent -> EventLine(it, date, zone, align)
+      is ExerciseLine -> ExerciseText(it, align)
+    }
+  }
   val toggle = folded.toggle ?: return
   Text(
     toggle,
@@ -626,8 +645,8 @@ private fun StayRow(
           stay.steps.takeIf { it > 0 }?.let(Format::steps),
         )
       DotLine(parts, Modifier.padding(top = 2.dp))
-      // その時刻にあったカレンダーの予定
-      EventLines(events, eventsOpen, date, zone, onToggleEvents)
+      // その時刻にあったカレンダーの予定と運動を、時刻の順に混ぜて並べる
+      EventLines(stayLines(events, row.exercises, date, zone), eventsOpen, date, zone, onToggleEvents)
       Extras(row.photos, row.notes)
     }
   }
@@ -682,6 +701,7 @@ private fun MoveRow(
     Rail(Format.clock(move.startMs, date, zone), color, line, top, bottom, onClick) {
       Column(Modifier.padding(start = 4.dp, top = 10.dp, bottom = 10.dp)) {
         LegLine(single.mode, single.rail, total, clock = null)
+        ExerciseLines(row.exercises, date, zone)
         Extras(row.photos, row.notes)
       }
     }
@@ -702,7 +722,10 @@ private fun MoveRow(
           Spacer(Modifier.height(6.dp))
           LegLine(leg.mode, leg.rail, moveParts(durations[i], leg.distanceM, leg.steps), Format.clock(leg.startMs, date, zone))
         }
-        if (last) Extras(row.photos, row.notes)
+        if (last) {
+          ExerciseLines(row.exercises, date, zone)
+          Extras(row.photos, row.notes)
+        }
       }
     }
     MarkRows(marks, line, move.startMs..move.endMs, date, zone, top = false, bottom = false)
@@ -732,7 +755,7 @@ private fun legChunks(
 
 /**
  * 記録なし。位置が分からなかった時間を控えめに出す。時刻と文字は薄く小さくし、縦線は細かい点線にして、点は打たない。
- * 添えるできごと（写真・一言）があれば、ほかの行と同じく下に並べる。
+ * 添えるできごと（写真・一言・運動）があれば、ほかの行と同じく下に並べる。
  */
 @Composable
 private fun GapRow(
@@ -763,6 +786,7 @@ private fun GapRow(
         .padding(start = 4.dp, top = 8.dp, bottom = 8.dp),
     ) {
       Text("記録なし · ${Format.duration(Format.span(row.startMs, row.endMs))}", fontSize = 12.sp, color = Palette.faint)
+      ExerciseLines(row.exercises, date, zone)
       Extras(row.photos, row.notes)
     }
   }
@@ -850,6 +874,39 @@ private fun MarkRows(
       )
     }
   }
+}
+
+/** 移動と記録なしの行に添える運動。移動で言い尽くされた運動は、題名があれば題名だけを出す（[Exercises.line]）。 */
+@Composable
+private fun ExerciseLines(
+  exercises: List<PlacedExercise>,
+  date: LocalDate,
+  zone: ZoneId,
+) {
+  exercises.forEach { placed -> Exercises.line(placed, date, zone)?.let { ExerciseText(it) } }
+}
+
+/**
+ * 運動 1 件を、予定と同じ小さな 1 行で出す。「7:00〜7:40 ランニング · 朝の一周」。
+ * 予定と見分けられるよう、種類の名前だけを歩数と同じ色にする。太字や印は付けない。
+ */
+@Composable
+private fun ExerciseText(
+  line: ExerciseLine,
+  align: TextAlign = TextAlign.Start,
+) {
+  Text(
+    buildAnnotatedString {
+      line.span?.let { append("$it ") }
+      line.kind?.let { withStyle(SpanStyle(color = Palette.accent)) { append(it) } }
+      line.title?.let { append(if (line.kind == null) it else " · $it") }
+    },
+    fontSize = 12.sp,
+    color = Palette.sub,
+    textAlign = align,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+  )
 }
 
 /**

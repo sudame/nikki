@@ -26,7 +26,9 @@
     <uses-permission android:name="android.permission.health.READ_STEPS" />
     <!-- 睡眠 -->
     <uses-permission android:name="android.permission.health.READ_SLEEP" />
-    <!-- 取り込んだ過去の日にも歩数と睡眠を出すため。許可した日より 30 日以上前の記録を読む -->
+    <!-- 運動。種類と時刻と題名だけを読み、経路（READ_EXERCISE_ROUTES）は求めない -->
+    <uses-permission android:name="android.permission.health.READ_EXERCISE" />
+    <!-- 取り込んだ過去の日にも歩数・睡眠・運動を出すため。許可した日より 30 日以上前の記録を読む -->
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />
 
     <queries>

@@ -2,7 +2,7 @@ package net.sudame.nikki.core
 
 /**
  * できごと。足どり（[Trace]）の上に重なり、いくつあってもよい。
- * 予定（[CalendarEvent]）、就寝・起床（[SleepMark]）、日の出・日の入り（[SunMark]）、雨の降り始めとやみ（[RainMark]）、写真（[Photo]）、一言（[Note]）がある。
+ * 予定（[CalendarEvent]）、運動（[Exercise]）、就寝・起床（[SleepMark]）、日の出・日の入り（[SunMark]）、雨の降り始めとやみ（[RainMark]）、写真（[Photo]）、一言（[Note]）がある。
  * 点のできごとは [startMs] と [endMs] が同じ。
  * できごとは足どりを指さない。どの足どりに添えるか、どの行の上下に並べるかは画面の側で決める（[TimelineRows]）。
  */

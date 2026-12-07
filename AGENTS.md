@@ -7,7 +7,7 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 
 ## 構成
 
-- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。足どりの判定（`StayDetector`）、ある時刻にいた地点（`Traces.spotAt`）、タイムラインの組み立て（`Timeline`）、足どりとできごとの画面の行への並べ方（`TimelineRows`）、歩数の割り当て（`Steps`）、移動の区切り（`MoveLegs`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、取り込んだ日の乗り換えの滞在のまとめ（`TransferStays`）、記録の間隔（`Tracking`）、記録を始めるかどうか（`TrackingStart`）、地名の選び方（`PlaceNames`）、はじめて来た場所の判定（`FirstVisit`）、名前付きの場所を訪れた日（`PlaceVisits`）、1 年前の今日の日付と中身の選び方（`YearsAgo`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、就寝と起床の点（`Sleep`）、カレンダーの予定と滞在の対応づけ（`CalendarEvents`）、1 日のまとめ（`DayDigests`）、祝日（`Holidays`）、日の出と日の入り（`SunTimes`・`SunMarks`）、雨の降り始めとやみ（`RainMarks`）、天気の言葉・座標の丸め・保存の判断（`Weathers`）、画面に出す書き方（`Format`）を置く。
+- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。足どりの判定（`StayDetector`）、ある時刻にいた地点（`Traces.spotAt`）、タイムラインの組み立て（`Timeline`）、足どりとできごとの画面の行への並べ方（`TimelineRows`）、歩数の割り当て（`Steps`）、移動の区切り（`MoveLegs`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、取り込んだ日の乗り換えの滞在のまとめ（`TransferStays`）、記録の間隔（`Tracking`）、記録を始めるかどうか（`TrackingStart`）、地名の選び方（`PlaceNames`）、はじめて来た場所の判定（`FirstVisit`）、名前付きの場所を訪れた日（`PlaceVisits`）、1 年前の今日の日付と中身の選び方（`YearsAgo`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、就寝と起床の点（`Sleep`）、カレンダーの予定と滞在の対応づけ（`CalendarEvents`）、運動のまとめ方と行への添え方（`Exercises`）、1 日のまとめ（`DayDigests`）、祝日（`Holidays`）、日の出と日の入り（`SunTimes`・`SunMarks`）、雨の降り始めとやみ（`RainMarks`）、天気の言葉・座標の丸め・保存の判断（`Weathers`）、画面に出す書き方（`Format`）を置く。
 - **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・カレンダー・Geocoder の読み取り、天気の問い合わせ（`WeatherClient`）、Sleep API の受け取りを受け持ち、判断は `:core` に任せる。
 
 外への問い合わせ（Open-Meteo・Places API・Jev）は、どれも `openHttp`（`sources/Http.kt`）で接続を開く。
@@ -73,7 +73,7 @@ PR は CI が通ったら自動でマージしてよい。
 - **足どり**（`Trace`）：滞在（`Stay`）・移動（`Move`）・記録なし（`Gap`）のどれか（sealed）。時間順に並び、重ならず、1 日をすき間なく埋める。この決まりは足どりにだけかける。`android.os.Trace` と名前がぶつかるので、同じファイルで両方を使わない。
   - 点から判定したままの足どりが `Trace`、1 日の窓で切り取って場所・歩数・手段ごとの区切りを添えたものが `DayTrace`（`DayStay`・`DayMove`・`DayGap`）。`DayTimeline` は作るときに、足どりが窓を埋めているかを確かめる。
 - **記録なし**（`Gap`）：位置が分からない時間。画面の言葉も「記録なし」。
-- **できごと**（`Happening`）：足どりの上に重なり、いくつあってもよい。予定（`CalendarEvent`）、就寝・起床（`SleepMark`）、日の出・日の入り（`SunMark`）、雨の降り始めとやみ（`RainMark`）、写真（`Photo`）、一言（`Note`）。時刻だけの点のうち、就寝・起床と日の出・日の入り、雨の降り始めとやみは `TimeMark` で、行の中に入れず、時刻と短い言葉だけの細い行として 1 つずつタイムラインに並べる（`Format.markLines`）。できごとは足どりを指さない。どの足どりに添えるか、どの行の上下に並べるかは画面の側で決める（`TimelineRows`）。
+- **できごと**（`Happening`）：足どりの上に重なり、いくつあってもよい。予定（`CalendarEvent`）、運動（`Exercise`）、就寝・起床（`SleepMark`）、日の出・日の入り（`SunMark`）、雨の降り始めとやみ（`RainMark`）、写真（`Photo`）、一言（`Note`）。時刻だけの点のうち、就寝・起床と日の出・日の入り、雨の降り始めとやみは `TimeMark` で、行の中に入れず、時刻と短い言葉だけの細い行として 1 つずつタイムラインに並べる（`Format.markLines`）。できごとは足どりを指さない。どの足どりに添えるか、どの行の上下に並べるかは画面の側で決める（`TimelineRows`）。
 - **一言**（`Note`）：点のできごとで、時刻を 2 つ持つ。指す時刻（`atMs`。タイムラインに置く時刻）と、書いた時刻（`writtenMs`。記録として残す）。
 - **1 日**：連続した時間を 4 時で切り取る窓。1 日の一言（`day_note`）だけが日付に付く。
 - **行**（`TraceRow`）：画面のタイムラインの 1 行。足どりに、添えて見せるできごと（写真・一言）と、行のすぐ上と下に並べる時刻の点（`marksAbove`・`marksBelow`）を付けたもの。画面の言葉で、ドメインの型ではない。
@@ -135,6 +135,7 @@ PR は CI が通ったら自動でマージしてよい。
   - 細い行は、左の時刻の列と縦線にそろえる。時刻も言葉も小さく薄くし、点は小さな灰色の丸にする。縦線は並ぶ先の行の線（滞在は実線、移動は手段の色の破線、記録なしは点線）を続ける。ただし、並ぶ先の行の時間の外にある点（日の頭の記録より前や、行にしない記録なしに落ちたもの）は、記録なしと同じ点線にする。滞在の実線を続けると、記録のない時間もその場所にいたように見えるためである。押しても何も開かない。
   - `LazyColumn` では、点の細い行を並ぶ先の行と同じ item に入れる。時間の棒から飛ぶ先を、行の番号で数えているためである。
 - 予定は、時刻の重なりがいちばん長い滞在に添える（`CalendarEvents.arrange`）。
+- 運動は、時刻の重なりがいちばん長い行（滞在・移動・行にした記録なし）に添え、重なる行がなければ時刻のいちばん近い行に添える（`Exercises.attach`）。移動の行は、運動と同じ手段の区切りが重なる時間だけを数える。同じ手段の移動で言い尽くされる運動は行を足さない（`Exercises.covered`）。
 
 #### 一言の時刻
 

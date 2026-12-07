@@ -32,6 +32,8 @@ import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.DaySummary
 import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.DayWeather
+import net.sudame.nikki.core.Exercise
+import net.sudame.nikki.core.Exercises
 import net.sudame.nikki.core.FirstVisit
 import net.sudame.nikki.core.Format
 import net.sudame.nikki.core.ImportedVisit
@@ -85,6 +87,7 @@ data class Setup(
   val stepsAvailable: Boolean = false,
   val steps: Boolean = false,
   val sleep: Boolean = false,
+  val exercise: Boolean = false,
   val calendar: Boolean = false,
 ) {
   /** 記録そのものに要る許可。欠けていたら「きょう」の画面で知らせる。ほかの許可は設定の画面で扱う。 */
@@ -121,6 +124,8 @@ data class DayState(
   val yearsAgoNamed: Set<YearsAgoGlance> = emptySet(),
   /** 端末のカレンダーの予定。保存せず、開くたびに読む。 */
   val events: DayEvents = DayEvents(),
+  /** その日にかかる Health Connect の運動。時刻の重なる行に添える。保存せず、開くたびに読む。 */
+  val exercises: List<Exercise> = emptyList(),
   /** 「ほか n 件」を開いた予定の並び。滞在の始まりの時刻か [HEADER_EVENTS] で持つ。別の日を開くと畳む。 */
   val openEvents: Set<Long> = emptySet(),
   /** タイムラインを組み立てられなかった。前に見ていた日を薄く残すのをやめる。 */
@@ -446,8 +451,10 @@ class MainViewModel(
             throw e
           } catch (e: Exception) {
             Log.w(TAG, "タイムラインを組み立てられなかった", e)
-            // 前に読んだ予定を残すと、カレンダーで消した予定が出続ける
-            updateDay(date, keep = false) { it.copy(events = DayEvents(), weatherLoading = false, eventsLoading = false, failed = true) }
+            // 前に読んだ予定や運動を残すと、消したものが出続ける
+            updateDay(date, keep = false) {
+              it.copy(events = DayEvents(), exercises = emptyList(), weatherLoading = false, eventsLoading = false, failed = true)
+            }
             return@launch
           }
         val stays = timeline.stays.map { it.trace }
@@ -462,6 +469,8 @@ class MainViewModel(
         updateDay(date) { it.copy(sleep = sleep) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
         updateDay(date) { it.copy(events = events, eventsLoading = false) }
+        val exercises = withContext(Dispatchers.IO) { readExercises(date, timeline) }
+        updateDay(date) { it.copy(exercises = exercises) }
         yearsAgoReady = date
         yearsAgoWaiting.toList().also { yearsAgoWaiting.clear() }.forEach(::nameYearsAgo)
         // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める。
@@ -653,6 +662,18 @@ class MainViewModel(
     val health = app.sleep.read(start - Sleep.MARGIN_MS, end + Sleep.MARGIN_MS)
     val device = app.repository.sleepSegments(start - Sleep.MARGIN_MS, end + Sleep.MARGIN_MS)
     return Sleep.marks(health, device, start, end)
+  }
+
+  /**
+   * その日にかかる Health Connect の運動。読めなければ何も出さない（`ExerciseSource` が空を返す）。
+   * Health Connect が運動を重なりで返すか、範囲に収まるものだけを返すかに左右されないよう、前後の日の分も読んでから日の窓で絞る。
+   */
+  private suspend fun readExercises(
+    date: LocalDate,
+    timeline: DayTimeline,
+  ): List<Exercise> {
+    val exercises = app.exercise.read(timeline.startMs - EXERCISE_MARGIN_MS, timeline.endMs + EXERCISE_MARGIN_MS)
+    return Exercises.forDay(date, zone, exercises)
   }
 
   /** カレンダーの予定を読み、滞在に添える。読めなくても、タイムラインはそのまま出す。 */
@@ -1004,6 +1025,7 @@ class MainViewModel(
       stepsAvailable = app.steps.available(),
       steps = app.steps.grantedAll(),
       sleep = app.sleep.granted(),
+      exercise = app.exercise.granted(),
       calendar = app.calendar.granted(),
     )
   }
@@ -1013,6 +1035,9 @@ private const val TAG = "MainViewModel"
 
 /** 戻るボタンのために覚えておく日の数。 */
 private const val MAX_HISTORY = 50
+
+/** 前の日から続く運動と次の日へ続く運動を拾うため、日の窓の前後に広げて読む幅。 */
+private const val EXERCISE_MARGIN_MS = 24 * 3_600_000L
 
 /** 中身を覚えておく日の数。前後の数日を行き来する分だけ持つ。 */
 private const val MAX_CACHED_DAYS = 7

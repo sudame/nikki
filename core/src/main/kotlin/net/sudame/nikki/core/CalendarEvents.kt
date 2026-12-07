@@ -39,8 +39,8 @@ data class DayEvents(
  * 並べる予定のうち、出すもの（[shown]）と、畳んだ数（[hidden]）。
  * [toggle] は開け閉めの文言で、畳んでいれば「ほか n 件」、開いていれば「たたむ」。畳むほどなければ null。
  */
-data class FoldedEvents(
-  val shown: List<CalendarEvent>,
+data class FoldedEvents<T>(
+  val shown: List<T>,
   val hidden: Int,
   val toggle: String?,
 )
@@ -161,11 +161,11 @@ object CalendarEvents {
    */
   fun isHolidayCalendar(ownerAccount: String?): Boolean = ownerAccount?.endsWith(HOLIDAY_SUFFIX, ignoreCase = true) == true
 
-  /** 並べた予定を、先頭の [MAX_SHOWN] 件と残りの数に分ける。[open] なら畳まずに全部出す。 */
-  fun fold(
-    events: List<CalendarEvent>,
+  /** 並べた予定（滞在の行では、予定と運動を時刻の順に混ぜたもの）を、先頭の [MAX_SHOWN] 件と残りの数に分ける。[open] なら畳まずに全部出す。 */
+  fun <T> fold(
+    events: List<T>,
     open: Boolean = false,
-  ): FoldedEvents {
+  ): FoldedEvents<T> {
     val hidden = (events.size - MAX_SHOWN).coerceAtLeast(0)
     if (hidden == 0) return FoldedEvents(events, 0, null)
     return if (open) FoldedEvents(events, hidden, "たたむ") else FoldedEvents(events.take(MAX_SHOWN), hidden, "ほか $hidden 件")

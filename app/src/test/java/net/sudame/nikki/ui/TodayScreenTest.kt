@@ -28,9 +28,14 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import net.sudame.nikki.core.CalendarEvent
+import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayGap
 import net.sudame.nikki.core.DayMove
+import net.sudame.nikki.core.Exercise
+import net.sudame.nikki.core.ExerciseKind
 import net.sudame.nikki.core.Note
+import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.TraceRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -41,6 +46,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.ZoneOffset
 
 /** 「きょう」の画面を押したときの動き。 */
 @RunWith(RobolectricTestRunner::class)
@@ -347,6 +353,112 @@ class TodayScreenTest {
     val stay = compose.onNodeWithText("7:00").top()
     val wake = compose.onNodeWithText("7:10 起床（6時間30分）").top()
     assertTrue("$sunrise $stay $wake", sunrise < stay && stay < wake)
+  }
+
+  @Test
+  fun exercisesAppearInTheOverlappingRowsWithoutRepeatingTheMove() {
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.exerciseDay), noTodayActions) }
+
+    // ランの移動に重なるランは、題名だけを添える。徒歩に重なるウォーキングは何も出さない
+    compose.onNodeWithText("朝の一周").assertIsDisplayed()
+    compose.onAllNodesWithText("ランニング", substring = true).assertCountEquals(0)
+    compose.onAllNodesWithText("ウォーキング", substring = true).assertCountEquals(0)
+    // 体育館では予定と運動を時刻の順に並べる
+    val list = compose.onNode(hasScrollToIndexAction())
+    list.performScrollToNode(hasText("10:30〜11:30 体験レッスン"))
+    val first =
+      compose
+        .onNodeWithText("9:20〜9:30 受付で会員証を受け取る", useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .positionInRoot.y
+    val gym =
+      compose
+        .onNodeWithText("9:30〜10:15 筋トレ", useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .positionInRoot.y
+    val last =
+      compose
+        .onNodeWithText("10:30〜11:30 体験レッスン", useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .positionInRoot.y
+    assertTrue(first < gym && gym < last)
+    // 夜の水泳は記録なしの行に添える
+    list.performScrollToNode(hasText("20:00〜20:45 水泳"))
+    compose.onNodeWithText("20:00〜20:45 水泳").assertIsDisplayed()
+  }
+
+  /** 見出しでは、終日の予定を時刻のある予定より先に出す。終日の予定は UTC の 0 時を持つので、時刻で並べ直すと間に入ってしまう。 */
+  @Test
+  fun headerKeepsAllDayEventsFirst() {
+    val utcMidnight =
+      FakeDays.date
+        .atStartOfDay(ZoneOffset.UTC)
+        .toInstant()
+        .toEpochMilli()
+    val events =
+      DayEvents(
+        allDay = listOf(CalendarEvent(ShownOnly("町内の清掃"), utcMidnight, utcMidnight + 86_400_000L, allDay = true)),
+        unmatched = listOf(CalendarEvent(ShownOnly("朝の電話"), FakeDays.at(6), FakeDays.at(6, 15))),
+      )
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.eventsDay.copy(events = events)), noTodayActions) }
+
+    val allDay =
+      compose
+        .onNodeWithText("終日 町内の清掃", useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .positionInRoot.y
+    val timed =
+      compose
+        .onNodeWithText("6:00〜6:15 朝の電話", useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .positionInRoot.y
+    assertTrue(allDay < timed)
+  }
+
+  /** 予定と運動を合わせて 4 件になる滞在は、3 件まで出して残りを「ほか 1 件」と畳み、押すと開く。 */
+  @Test
+  fun eventsAndExercisesFoldTogether() {
+    val yoga = Exercise(ExerciseKind.YOGA, null, FakeDays.at(11, 40), FakeDays.at(12, 10))
+    val day = FakeDays.exerciseDay.let { it.copy(exercises = it.exercises + yoga) }
+    val gym = FakeDays.at(9, 15)
+    val toggled = mutableListOf<Long>()
+    var open by mutableStateOf(false)
+    compose.setScreen {
+      val shown = if (open) day.copy(openEvents = setOf(gym)) else day
+      TodayScreen(FakeDays.state(shown), noTodayActions.copy(onToggleEvents = { toggled += it }))
+    }
+    val list = compose.onNode(hasScrollToIndexAction())
+
+    list.performScrollToNode(hasText("ほか 1 件"))
+    compose.onAllNodesWithText("11:40〜12:10 ヨガ").assertCountEquals(0)
+    compose.onNodeWithText("ほか 1 件").performClick()
+    assertEquals(listOf(gym), toggled)
+
+    open = true
+    list.performScrollToNode(hasText("たたむ"))
+    compose.onNodeWithText("11:40〜12:10 ヨガ", useUnmergedTree = true).assertExists()
+  }
+
+  @Test
+  fun exerciseDuringAShownGapAppearsInTheGapRow() {
+    val walk = Exercise(ExerciseKind.WALKING, null, FakeDays.at(11), FakeDays.at(12))
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.gapDay.copy(exercises = listOf(walk))), noTodayActions) }
+
+    compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("11:00〜12:00 ウォーキング"))
+    compose.onNodeWithText("11:00〜12:00 ウォーキング").assertIsDisplayed()
+  }
+
+  /** 乗り換えのある移動に添えた運動は、区切りの間に点の細い行を挟んでも 1 回だけ、最後の区切りの後ろに出す。 */
+  @Test
+  fun exerciseOnAMoveWithMarksBetweenLegsAppearsOnceAfterTheLastLeg() {
+    val walk = Exercise(ExerciseKind.WALKING, null, FakeDays.at(13, 2), FakeDays.at(13, 12))
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.legMarksDay.copy(exercises = listOf(walk))), noTodayActions) }
+
+    compose.onAllNodesWithText("13:02〜13:12 ウォーキング", substring = true).assertCountEquals(1)
+    val rain = compose.onNodeWithText("13時ごろ 雨が降り出す").top()
+    val lastLeg = compose.onNodeWithText("13:10", useUnmergedTree = true).top()
+    val exercise = compose.onNodeWithText("13:02〜13:12 ウォーキング", substring = true, useUnmergedTree = true).top()
+    assertTrue("$rain $lastLeg $exercise", rain < lastLeg && lastLeg < exercise)
   }
 
   @Test

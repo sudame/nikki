@@ -67,6 +67,18 @@ class TodayScreenshotTest {
   @Test
   fun sleepDay() = capture(FakeDays.sleepDay, "sleep_day")
 
+  /** 運動もある全部入りの日の上半分。ランの移動には題名だけを添え、体育館では予定と運動を時刻の順に並べる。 */
+  @Test
+  fun exerciseDayTop() = capture(FakeDays.exerciseDay, "exercise_day_top")
+
+  /** 運動もある全部入りの日の下半分。夜の水泳は記録なしの行に添える。 */
+  @Test
+  fun exerciseDayBottom() {
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.exerciseDay), noTodayActions) }
+    compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("就寝", substring = true))
+    compose.onRoot().captureRoboImage("today/today_exercise_day_bottom.png")
+  }
+
   @Test
   fun sleepOnlyDay() = capture(FakeDays.sleepOnlyDay, "sleep_only_day")
 

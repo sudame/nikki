@@ -9,6 +9,9 @@ import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.DayTrace
 import net.sudame.nikki.core.DayWeather
+import net.sudame.nikki.core.Exercise
+import net.sudame.nikki.core.ExerciseKind
+import net.sudame.nikki.core.Exercises
 import net.sudame.nikki.core.Gap
 import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.KnownPlace
@@ -425,6 +428,62 @@ object FakeDays {
           allDay = listOf(CalendarEvent(ShownOnly("資源ごみの日"), 0, 0, allDay = true)),
           byStay = mapOf(office.startMs to listOf(CalendarEvent(ShownOnly("朝会"), at(9), at(9, 30)))),
         ),
+    )
+  }
+
+  /**
+   * 運動もある全部入りの日。日の出・日の入り・起床・就寝・予定・運動・写真・ランの移動がある。
+   * - 朝のランは、ウォッチとスマホが数秒ずれて同じランを書いたものを 1 つにまとめる。ランの移動で言い尽くされるので、題名だけを添える。
+   * - 駅までの徒歩に重なる自動記録のウォーキングは、徒歩の移動で言い尽くされ、題名もないので何も出さない。
+   * - 体育館では、筋トレと予定を時刻の順に混ぜて並べる。
+   * - 夜の水泳は、行にした記録なしに添える。
+   * 運動の添え方は画面と同じ決まり（`Exercises.forDay`・`TimelineRows`）で決める。
+   */
+  val exerciseDay: DayState by lazy {
+    val morning = stay(at(4), at(7, 20), place = known("自宅"))
+    val run = move(at(7, 20), at(8), MoveMode.RUN, 0.01, steps = 5_200)
+    val back = stay(at(8), at(9), place = known("自宅"))
+    val walk = move(at(9), at(9, 15), MoveMode.WALK, 0.005, steps = 1_300)
+    val gym = stay(at(9, 15), at(12, 30), dLat = 0.005, dLon = 0.005, place = known("体育館"), steps = 400)
+    val bus = move(at(12, 30), at(13), MoveMode.VEHICLE, 0.03)
+    val park = stay(at(13), at(18, 40), dLat = 0.03, dLon = 0.02, steps = 900)
+    val home = move(at(18, 40), at(19, 5), MoveMode.VEHICLE, 0.03)
+    val lost = gap(at(19, 5), at(21))
+    val night = stay(at(21), at(28), place = known("自宅"))
+    val hourly = List(24) { h -> mapOf(3 to 5_200L, 5 to 1_300L, 6 to 400L, 10 to 900L)[h] ?: 0L }
+    val day =
+      timeline(
+        listOf(morning, run, back, walk, gym, bus, park, home, lost, night),
+        hourly,
+        photos = listOf(Photo(21, at(10, 20)), Photo(22, at(17, 30))),
+      )
+    val exercises =
+      listOf(
+        Exercise(ExerciseKind.RUNNING, null, at(7, 22), at(7, 58)),
+        Exercise(ExerciseKind.RUNNING, "朝の一周", at(7, 22) + 4_000, at(7, 58) + 3_000),
+        Exercise(ExerciseKind.WALKING, null, at(9, 1), at(9, 14)),
+        Exercise(ExerciseKind.STRENGTH, null, at(9, 30), at(10, 15)),
+        Exercise(ExerciseKind.SWIMMING, null, at(20), at(20, 45)),
+      )
+    DayState(
+      date = date,
+      timeline = day,
+      dayNoteLoaded = true,
+      sleep = listOf(SleepMark(at(6, 50), SleepMarkKind.WAKE, sleptMs = 420 * 60_000L), bed),
+      sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
+      events =
+        DayEvents(
+          allDay = listOf(CalendarEvent(ShownOnly("資源ごみの日"), 0, 0, allDay = true)),
+          byStay =
+            mapOf(
+              gym.startMs to
+                listOf(
+                  CalendarEvent(ShownOnly("受付で会員証を受け取る"), at(9, 20), at(9, 30)),
+                  CalendarEvent(ShownOnly("体験レッスン"), at(10, 30), at(11, 30)),
+                ),
+            ),
+        ),
+      exercises = Exercises.forDay(date, zone, exercises),
     )
   }
 

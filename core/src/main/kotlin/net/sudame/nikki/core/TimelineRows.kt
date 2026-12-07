@@ -20,6 +20,8 @@ data class TraceRow(
    * 最後の区切りより後のものは [marksBelow] に入る。乗り換えのない移動と、移動でない行では空。
    */
   val marksBetweenLegs: List<List<TimeMark>> = emptyList(),
+  /** 時刻の重なる運動。時刻の順。 */
+  val exercises: List<PlacedExercise> = emptyList(),
 ) {
   val startMs: Long get() = trace.startMs
   val endMs: Long get() = trace.endMs
@@ -31,7 +33,10 @@ data class TraceRow(
   val ownNote: Note? get() = notes.firstOrNull { it.atMs == startMs }
 }
 
-/** 画面に並べる行と、どの行にも添えられなかったできごと。行が 1 つもない日だけ、できごとが残る。 */
+/**
+ * 画面に並べる行と、どの行にも添えられなかったできごと。行が 1 つもない日だけ、できごとが残る。
+ * 運動は残さない。行がなければ時刻を重ねる足どりがなく、見出しの下に並べると 1 日のまとめの一部に見えるためである。
+ */
 data class DayRows(
   val rows: List<TraceRow>,
   val loosePhotos: List<Photo> = emptyList(),
@@ -61,10 +66,12 @@ object TimelineRows {
   /**
    * その日の行。写真と一言は、時刻を含む行に添える（[attach]）。
    * 時刻の点（就寝と起床、日の出と日の入り、雨の降り始めとやみ）は、行の上下に時刻の順に並べる（[arrange]）。滞在の途中にあっても滞在を 2 行に割らない。
+   * 運動は、時刻の重なりがいちばん長い行に添える（[Exercises.attach]）。
    */
   fun of(
     timeline: DayTimeline,
     marks: List<TimeMark>,
+    exercises: List<Exercise> = emptyList(),
   ): DayRows {
     val sorted = marks.sortedBy { it.timeMs }
     val shown = shown(timeline.traces)
@@ -72,10 +79,11 @@ object TimelineRows {
     val photos = attach(shown, timeline.photos)
     val notes = attach(shown, timeline.notes)
     val (above, below) = arrange(shown, sorted)
+    val moving = Exercises.attach(shown, exercises.sortedBy { it.startMs }, timeline.startMs, timeline.endMs)
     return DayRows(
       shown.indices.map {
         val (between, rest) = betweenLegs(shown[it], below[it])
-        TraceRow(shown[it], photos[it], notes[it], if (it == 0) above else emptyList(), rest, between)
+        TraceRow(shown[it], photos[it], notes[it], if (it == 0) above else emptyList(), rest, between, moving[it])
       },
     )
   }

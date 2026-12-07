@@ -48,5 +48,5 @@ val noTodayActions =
     onToggleEvents = {},
     onDate = {},
     onYearsAgoShown = {},
-    setup = SetupActions({}, {}, {}, {}, {}, {}, {}, {}),
+    setup = SetupActions({}, {}, {}, {}, {}, {}, {}, {}, {}),
   )
