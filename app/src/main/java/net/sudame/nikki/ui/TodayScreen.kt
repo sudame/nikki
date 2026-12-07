@@ -523,7 +523,8 @@ private fun StayRow(
 
 /**
  * 滞在の名前。「はじめて」は同じ文の中に小さく続け、名前が折り返しても最後の行のすぐ後ろに出す。
- * 「はじめて」の途中と、名前との間では折り返さない。名前は語の切れ目で折り返し、漢字の語の途中で割れにくくする（[gluedWords]）。
+ * 「はじめて」の途中では折り返さない。名前の最後の行に入らなければ、名前の語を割らずに「はじめて」だけを次の行へ送る。
+ * 名前は語の切れ目で折り返し、漢字の語の途中で割れにくくする（[gluedWords]）。
  */
 @Composable
 private fun StayName(
@@ -538,7 +539,7 @@ private fun StayName(
       append(glued)
       if (first) {
         withStyle(SpanStyle(fontSize = 11.sp, fontWeight = FontWeight.Normal, color = Palette.sub)) {
-          append("\u00A0\u00A0" + Format.unbreakable(FIRST_VISIT))
+          append("\u00A0 " + Format.unbreakable(FIRST_VISIT))
         }
       }
     },

@@ -17,9 +17,8 @@ class WordsTest {
   fun `漢字の続く名前は語の中だけをつなぎ、語の切れ目では折り返せる`() {
     val glued = gluedWords("架空県立中央図書館")
     assertEquals("架空県立中央図書館", plain(glued))
-    assertTrue(glued, glued.contains("図⁠書⁠館"))
-    // 9 字が 1 語にまとまらず、どこかに折り返せる切れ目が残る
-    assertTrue(glued, glued.count { it == '⁠' } < 8)
+    // 「中央」と「図書館」の間では折り返せ、語の中では折り返さない
+    assertTrue(glued, glued.contains("中⁠央図⁠書⁠館"))
   }
 
   @Test
