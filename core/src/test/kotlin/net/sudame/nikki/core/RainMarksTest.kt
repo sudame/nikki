@@ -39,6 +39,13 @@ class RainMarksTest {
     code: Int = RAIN,
   ): List<Int?> = List(24) { i -> if (wet.any { i in it }) code else SUNNY }
 
+  /** [from] から [until] まで降っていた雨。 */
+  private fun span(
+    from: Long,
+    until: Long,
+    snow: Boolean = false,
+  ) = RainMark(from, RainMarkKind.SPAN, snow, until)
+
   private fun marks(
     codes: List<Int?>,
     traces: List<Trace> = allDayHome,
@@ -59,7 +66,7 @@ class RainMarksTest {
     // 17 時の番号だけが雨。16 時から 17 時に降った
     val hours = (5..27).map { h -> HourWeather(late(h), 10.0, if (h == 17) RAIN else SUNNY) }
     assertEquals(
-      listOf(RainMark(at(16), RainMarkKind.START), RainMark(at(17), RainMarkKind.STOP)),
+      listOf(span(at(16), at(17))),
       RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours))),
     )
   }
@@ -70,7 +77,7 @@ class RainMarksTest {
     val traces = listOf(stay(dayStart, at(12, 40), home), stay(at(12, 40), dayEnd, far))
     val weathers = weather(home, day(8..8)) + weather(far, day())
     assertEquals(
-      listOf(RainMark(at(12), RainMarkKind.START), RainMark(at(13), RainMarkKind.STOP)),
+      listOf(span(at(12), at(13))),
       RainMarks.of(DAY, TOKYO, traces, weathers),
     )
   }
@@ -91,15 +98,14 @@ class RainMarksTest {
   }
 
   @Test
-  fun `3 時間の晴れ間があれば、やみと降り始めを分ける`() {
+  fun `3 時間の晴れ間があれば、別の雨に分ける`() {
     assertEquals(
       listOf(
-        RainMark(at(10), RainMarkKind.START),
+        RainMark(at(9), RainMarkKind.START),
         RainMark(at(12), RainMarkKind.STOP),
-        RainMark(at(15), RainMarkKind.START),
-        RainMark(at(16), RainMarkKind.STOP),
+        span(at(15), at(16)),
       ),
-      marks(day(6..7, 11..11)),
+      marks(day(5..7, 11..11)),
     )
   }
 
@@ -112,17 +118,18 @@ class RainMarksTest {
   }
 
   @Test
-  fun `1 時間だけの通り雨も出す`() {
-    assertEquals(
-      listOf(RainMark(at(15), RainMarkKind.START), RainMark(at(16), RainMarkKind.STOP)),
-      marks(day(11..11)),
-    )
+  fun `2 時間以下の短い雨は、降り始めの行に降っていた時間として 1 つで出す`() {
+    assertEquals(listOf(span(at(15), at(16))), marks(day(11..11)))
+    assertEquals(listOf(span(at(15), at(17))), marks(day(11..12)))
+    // 3 時間なら降り始めとやみに分ける
+    assertEquals(listOf(RainMark(at(15), RainMarkKind.START), RainMark(at(18), RainMarkKind.STOP)), marks(day(11..13)))
+    assertEquals("雪 15〜16時ごろ", Format.marks(marks(day(11..11, code = SNOW)), DAY, TOKYO))
   }
 
   @Test
   fun `霧雨・にわか雨・雷雨も雨とみなす`() {
     for (code in listOf(51, 57, 61, 67, 80, 82, 95, 99)) {
-      assertEquals("番号 $code", listOf(RainMarkKind.START, RainMarkKind.STOP), marks(day(6..7, code = code)).map { it.kind })
+      assertEquals("番号 $code", listOf(RainMarkKind.SPAN), marks(day(6..7, code = code)).map { it.kind })
     }
     for (code in listOf(0, 1, 2, 3, 45, 48)) {
       assertEquals("番号 $code", emptyList<RainMark>(), marks(day(6..7, code = code)))
@@ -150,6 +157,9 @@ class RainMarksTest {
   @Test
   fun `窓の始まりからもう降っていたら、降り始めは出さない`() {
     assertEquals(listOf(RainMark(at(7), RainMarkKind.STOP)), marks(day(0..2)))
+    // やみも分からなければ、降っていた時間を出す
+    val codes = day(0..2).toMutableList<Int?>().also { it[3] = null }
+    assertEquals(listOf(span(at(4), at(7))), marks(codes))
   }
 
   @Test
@@ -164,25 +174,33 @@ class RainMarksTest {
   }
 
   @Test
-  fun `天気の値がない時刻をまたいだら、またいだ先の降り始めもやみも出さない`() {
-    // 10 時と 11 時の値がなく、12 時にはもう雨。13 時の値がなく、14 時からは晴れ
+  fun `天気の値がない時刻をまたいだら、またいだ先の雨は降っていた時間として出す`() {
+    // 10 時と 11 時の値がなく、12 時台は雨。13 時の値がなく、14 時からは晴れ
     val codes =
       day(8..8).toMutableList<Int?>().also {
         it[6] = null
         it[7] = null
         it[9] = null
       }
-    assertEquals(emptyList<RainMark>(), marks(codes))
+    assertEquals(listOf(span(at(12), at(13))), marks(codes))
   }
 
   @Test
-  fun `天気の分からない時間の直後から降っていたら、やみも出さない`() {
-    // 10 時から 12 時に降ってやみ、15 時台は分からず、16 時台は雨、その後は晴れ
-    val codes = day(6..7, 12..12).toMutableList<Int?>().also { it[11] = null }
+  fun `天気の分からない時間の直後から降っていたら、降り始めとやみを言い切らず、降っていた時間を出す`() {
+    // 9 時から 12 時に降ってやみ、15 時台は分からず、16 時から 19 時は雨、その後は晴れ
+    val codes = day(5..7, 12..14).toMutableList<Int?>().also { it[11] = null }
     assertEquals(
-      listOf(RainMark(at(10), RainMarkKind.START), RainMark(at(12), RainMarkKind.STOP)),
+      listOf(RainMark(at(9), RainMarkKind.START), RainMark(at(12), RainMarkKind.STOP), span(at(16), at(19))),
       marks(codes),
     )
+    assertEquals("雨 9〜12時ごろ · 雨 16〜19時ごろ", Format.marks(marks(codes), DAY, TOKYO))
+  }
+
+  @Test
+  fun `旅行の日、朝の雨と移動先の雨を、どちらも降っていた時間として出す`() {
+    // 窓の頭から 7 時まで雨、7 時台から 12 時台は分からない（移動中）、13 時から 19 時は雨、その後は晴れ
+    val codes = day(0..2, 9..14).toMutableList<Int?>().also { for (i in 3..8) it[i] = null }
+    assertEquals(listOf(span(at(4), at(7)), span(at(13), at(19))), marks(codes))
   }
 
   @Test
@@ -196,10 +214,10 @@ class RainMarksTest {
   }
 
   @Test
-  fun `やみの分からない雨のあと、晴れが 2 時間しか分からなければ、次の雨の降り始めを出さない`() {
+  fun `やみの分からない雨のあと、晴れが 2 時間しか分からなければ、次の雨は降っていた時間として出す`() {
     // 6 時から 8 時に雨、8 時台は分からず（移動中など）、9 時から 11 時は晴れ、11 時台はまた雨
     val codes = day(2..3, 7..7).toMutableList<Int?>().also { it[4] = null }
-    assertEquals(listOf(RainMark(at(6), RainMarkKind.START)), marks(codes))
+    assertEquals(listOf(RainMark(at(6), RainMarkKind.START), span(at(11), at(12))), marks(codes))
   }
 
   @Test
@@ -213,7 +231,7 @@ class RainMarksTest {
     fun hours(vararg wet: Int) = (4..27).map { h -> HourWeather(late(h), 10.0, if (h in wet) RAIN else SUNNY) }
     val weathers = mapOf(home.key to SpotWeather(home, null, hours(7, 8)), work.key to SpotWeather(work, null, hours(18)))
     assertEquals(
-      listOf(RainMark(at(6), RainMarkKind.START), RainMark(at(17), RainMarkKind.START), RainMark(at(18), RainMarkKind.STOP)),
+      listOf(RainMark(at(6), RainMarkKind.START), span(at(17), at(18))),
       RainMarks.of(DAY, TOKYO, traces, weathers),
     )
     assertEquals("雨 6時ごろから · 雨 17〜18時ごろ", Format.marks(RainMarks.of(DAY, TOKYO, traces, weathers), DAY, TOKYO))
@@ -223,8 +241,8 @@ class RainMarksTest {
   fun `実際に取れる形（4 時から翌 3 時の値）で、窓の頭の雨の降り始めを出す`() {
     // 4 時の値は 3〜4 時の天気。晴れていて、5 時の値（4〜5 時）が雨なら、4 時に降り始めた
     fun hours(vararg wet: Int) = (4..27).map { h -> HourWeather(late(h), 10.0, if (h in wet) RAIN else SUNNY) }
-    val start = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours(5, 6))))
-    assertEquals(listOf(RainMark(at(4), RainMarkKind.START), RainMark(at(6), RainMarkKind.STOP)), start)
+    val start = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours(5, 6, 7))))
+    assertEquals(listOf(RainMark(at(4), RainMarkKind.START), RainMark(at(7), RainMarkKind.STOP)), start)
     // 3〜4 時から降っていたら、降り始めは出さない
     val already = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours(4, 5))))
     assertEquals(listOf(RainMark(at(5), RainMarkKind.STOP)), already)
@@ -268,10 +286,7 @@ class RainMarksTest {
     val traces = listOf(stay(dayStart, at(9), far), move, stay(at(11), dayEnd, far))
     // 10 時に雨だったのは、移動の近くの地点だけ
     val weathers = weather(home, day(6..6)) + weather(far, day())
-    assertEquals(
-      listOf(RainMark(at(10), RainMarkKind.START), RainMark(at(11), RainMarkKind.STOP)),
-      RainMarks.of(DAY, TOKYO, traces, weathers),
-    )
+    assertEquals(listOf(span(at(10), at(11))), RainMarks.of(DAY, TOKYO, traces, weathers))
   }
 
   @Test
@@ -287,6 +302,7 @@ class RainMarksTest {
     assertEquals("雨 14〜16時ごろ · 雪 25〜27時ごろ", Format.marks(marks, DAY, TOKYO))
     val mixed = listOf(RainMark(at(14), RainMarkKind.START), RainMark(at(16), RainMarkKind.STOP, snow = true))
     assertEquals("雨と雪 14〜16時ごろ", Format.marks(mixed, DAY, TOKYO))
+    assertEquals("雨と雪 14〜16時ごろ", Format.marks(listOf(RainMark(at(14), RainMarkKind.SPAN, untilMs = at(16), untilSnow = true)), DAY, TOKYO))
   }
 
   @Test

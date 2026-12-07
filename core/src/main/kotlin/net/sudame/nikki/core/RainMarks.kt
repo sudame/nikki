@@ -4,15 +4,26 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 enum class RainMarkKind {
+  /** 降り始め。 */
   START,
+
+  /** やみ。 */
   STOP,
+
+  /** 降っていた時間。[RainMark.timeMs] から [RainMark.untilMs] まで降っていた。降り始めかやみを言い切れない雨と、短い雨に使う。 */
+  SPAN,
 }
 
-/** 雨の降り始めか、雨がやんだ時刻。点のできごと。[snow] は雨でなく雪のとき。 */
+/**
+ * 雨の降り始めか、雨がやんだ時刻か、降っていた時間。点のできごとで、[timeMs] の行に添える。
+ * [snow] は雨でなく雪のとき。降っていた時間（[RainMarkKind.SPAN]）では、[untilMs] が終わりの時刻、[untilSnow] が終わりの 1 時間が雪だったか。
+ */
 data class RainMark(
   override val timeMs: Long,
   val kind: RainMarkKind,
   val snow: Boolean = false,
+  val untilMs: Long = timeMs,
+  val untilSnow: Boolean = snow,
 ) : TimeMark
 
 /**
@@ -28,13 +39,18 @@ data class RainMark(
  * 晴れ間に天気の分からない時間が混じっていても、長さが [MAX_BREAK_HOURS] 時間以下ならつなぐ。
  * 降り始めは、その直前の 1 時間に降っていなかったと分かっているときだけ出す。
  * やみは、そのあと晴れが [MAX_BREAK_HOURS] 時間を超えて続いたと分かってから出す。
- * 天気の分からない時間の直後から始まった雨は、いつ降り始めたかもいつから降っていたかも分からないので、降り始めもやみも出さない。
- * 降り始めを出してやみを出せなかった雨のあとは、晴れが [MAX_BREAK_HOURS] 時間を超えて続いたと分かるまで、次の雨の降り始めも出さない。
- * 前の雨がまだ続いていたかもしれず、やみをはさまずに降り始めが 2 回並ぶためである。そう分かれば、前の雨はやんだものとして、あとの雨は普通に出す。
+ * 天気の分からない時間の直後から降っていた雨は、いつ降り始めたかが分からないので、降り始めとやみを言い切らず、降っていたと分かる時間（[RainMarkKind.SPAN]）として出す。
+ * 窓の頭から降っていた雨も、やみが分からなければ同じにする。やみが分かれば、やみだけを出す。
+ * 降り始めを出してやみを出せなかった雨のあとは、晴れが [MAX_BREAK_HOURS] 時間を超えて続いたと分かるまで、次の雨も降っていた時間として出す。
+ * 前の雨がまだ続いていたかもしれず、降り始めを出すと、やみをはさまずに降り始めが 2 回並ぶためである。
+ * 降り始めからやみまでが [SHORT_MS] 以下の短い雨は、降り始めの行に降っていた時間として 1 つにまとめる。降り始めとやみが別の行に分かれないためである。
  */
 object RainMarks {
   /** これ以下の晴れ間は、雨の続きとみなす。 */
   const val MAX_BREAK_HOURS = 2
+
+  /** これ以下の長さの雨は、降り始めとやみに分けず、降っていた時間として 1 つにまとめる。 */
+  const val SHORT_MS = 2 * 3_600_000L
 
   /** その時刻にいた地点から、天気を引いた地点までの距離の上限。 */
   const val MAX_SPOT_M = 5_000.0
@@ -71,7 +87,10 @@ object RainMarks {
         .distinct()
         .sorted()
     val hours = fill(times.map { Hour(it, skyAt(it, traces, weathers.values)) })
-    return marksOf(hours).filter { it.timeMs in start until end }
+    // 窓の頭の 1 時間（3〜4 時）から降っていた雨は、窓の頭から降っていたとして書く
+    return marksOf(hours)
+      .map { if (it.kind == RainMarkKind.SPAN && it.timeMs < start) it.copy(timeMs = start) else it }
+      .filter { it.timeMs in start until end }
   }
 
   /** 値の抜けた時刻を、天気の分からない 1 時間で埋める。 */
@@ -111,12 +130,33 @@ object RainMarks {
       val before = hours.getOrNull(spell.first - 1)
       // 直前の 1 時間に降っていなかったと分かれば、降り始めが分かる
       val started = before?.sky == Sky.DRY && !open
-      // 窓の頭から降っていたなら、やみだけは出せる。分からない時間の直後から始まった雨は、やみも出さない
-      val known = started || spell.first == 0
       val after = hours.subList(spell.last + 1, hours.size)
-      val stopped = known && after.size > MAX_BREAK_HOURS && after.take(MAX_BREAK_HOURS + 1).all { it.sky == Sky.DRY }
-      if (started) marks += RainMark(hours[spell.first].endMs - HOUR_MS, RainMarkKind.START, hours[spell.first].sky == Sky.SNOW)
-      if (stopped) marks += RainMark(hours[spell.last].endMs, RainMarkKind.STOP, hours[spell.last].sky == Sky.SNOW)
+      val stopped = after.size > MAX_BREAK_HOURS && after.take(MAX_BREAK_HOURS + 1).all { it.sky == Sky.DRY }
+      val fromMs = hours[spell.first].endMs - HOUR_MS
+      val untilMs = hours[spell.last].endMs
+      val firstSnow = hours[spell.first].sky == Sky.SNOW
+      val lastSnow = hours[spell.last].sky == Sky.SNOW
+      when {
+        // 降り始めもやみも分かる短い雨は、降り始めの行に 1 つで書く
+        started && stopped && untilMs - fromMs <= SHORT_MS -> {
+          marks += RainMark(fromMs, RainMarkKind.SPAN, firstSnow, untilMs, lastSnow)
+        }
+
+        started -> {
+          marks += RainMark(fromMs, RainMarkKind.START, firstSnow)
+          if (stopped) marks += RainMark(untilMs, RainMarkKind.STOP, lastSnow)
+        }
+
+        // 窓の頭から降っていて、やみが分かる
+        spell.first == 0 && stopped -> {
+          marks += RainMark(untilMs, RainMarkKind.STOP, lastSnow)
+        }
+
+        // 降り始めを言い切れない雨は、降っていたと分かる時間を書く
+        else -> {
+          marks += RainMark(fromMs, RainMarkKind.SPAN, firstSnow, untilMs, lastSnow)
+        }
+      }
       open = (started || open) && !stopped
     }
     return marks

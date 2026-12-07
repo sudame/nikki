@@ -87,7 +87,7 @@ object Format {
       val mark = marks[i]
       val next = marks.getOrNull(i + 1)
       if (mark is RainMark && mark.kind == RainMarkKind.START && next is RainMark && next.kind == RainMarkKind.STOP) {
-        parts += "${rainWord(mark, next)} ${hour(mark.timeMs, date, zone)}〜${hour(next.timeMs, date, zone)}時ごろ"
+        parts += rainSpan(mark.timeMs, next.timeMs, mark.snow, next.snow, date, zone)
         i += 2
       } else {
         parts += mark(mark, date, zone)
@@ -121,8 +121,9 @@ object Format {
 
       is RainMark -> {
         when (mark.kind) {
-          RainMarkKind.START -> "${rainWord(mark)} ${hour(mark.timeMs, date, zone)}時ごろから"
-          RainMarkKind.STOP -> "${rainWord(mark)} ${hour(mark.timeMs, date, zone)}時ごろまで"
+          RainMarkKind.START -> "${rainWord(mark.snow)} ${hour(mark.timeMs, date, zone)}時ごろから"
+          RainMarkKind.STOP -> "${rainWord(mark.snow)} ${hour(mark.timeMs, date, zone)}時ごろまで"
+          RainMarkKind.SPAN -> rainSpan(mark.timeMs, mark.untilMs, mark.snow, mark.untilSnow, date, zone)
         }
       }
     }
@@ -134,11 +135,21 @@ object Format {
    */
   fun unbreakable(text: String): String = GRAPHEME.findAll(text.replace(' ', '\u00A0')).joinToString("\u2060") { it.value }
 
+  /** 「雨 17〜18時ごろ」。 */
+  private fun rainSpan(
+    fromMs: Long,
+    untilMs: Long,
+    fromSnow: Boolean,
+    untilSnow: Boolean,
+    date: LocalDate,
+    zone: ZoneId,
+  ): String = "${rainWord(fromSnow, untilSnow)} ${hour(fromMs, date, zone)}〜${hour(untilMs, date, zone)}時ごろ"
+
   /** 「雨」「雪」。降り始めとやみで違えば「雨と雪」。 */
-  private fun rainWord(vararg marks: RainMark): String =
+  private fun rainWord(vararg snow: Boolean): String =
     when {
-      marks.all { it.snow } -> "雪"
-      marks.none { it.snow } -> "雨"
+      snow.all { it } -> "雪"
+      snow.none { it } -> "雨"
       else -> "雨と雪"
     }
 

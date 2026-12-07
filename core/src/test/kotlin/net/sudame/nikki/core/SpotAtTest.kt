@@ -27,6 +27,18 @@ class SpotAtTest {
   }
 
   @Test
+  fun `経路の点から 30 分より離れた移動の途中は、どこにいたか分からない`() {
+    // 出発と到着の 2 点しかない 10 時間の移動
+    val path = listOf(point(at(8), northM = 0.0), point(at(18), northM = 5_000_000.0))
+    val traces = listOf(homeStay, Move(at(8), at(18), path))
+    assertEquals(spotOf(path[0]), Traces.spotAt(traces, at(8, 30)))
+    assertNull(Traces.spotAt(traces, at(8, 31)))
+    assertNull(Traces.spotAt(traces, at(13)))
+    assertNull(Traces.spotAt(traces, at(17, 29)))
+    assertEquals(spotOf(path[1]), Traces.spotAt(traces, at(17, 30)))
+  }
+
+  @Test
   fun `記録なしの間は、前後の足どりのうち時刻の近い方にいる`() {
     val before = point(at(8), northM = 0.0)
     val after = point(at(12), northM = 20_000.0)
