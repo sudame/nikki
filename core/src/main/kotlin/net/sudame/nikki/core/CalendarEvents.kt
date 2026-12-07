@@ -192,6 +192,33 @@ object CalendarEvents {
   }
 
   /**
+   * 保存した選択 [chosen] の鍵を、[distinctKeys] で区別した端末の鍵 [keys] に移す。
+   * 選んだカレンダーと鍵のぶつかるカレンダーがあとから増えると、どちらの鍵にも行 ID が付き、選んだ鍵が端末からなくなる。
+   * そのときは、行 ID のいちばん小さい方（前からある方）へ選択を移す。増えた方は、ほかのあとから足したカレンダーと同じく選ばない。
+   */
+  fun carry(
+    chosen: Set<String>?,
+    keys: List<String>,
+  ): Set<String>? {
+    if (chosen == null) return null
+    val existing = keys.toSet()
+    return chosen
+      .map { key ->
+        if (key in existing) return@map key
+        val prefix = "$key$KEY_SEPARATOR#"
+        keys
+          .mapNotNull { k ->
+            k
+              .takeIf { it.startsWith(prefix) }
+              ?.removePrefix(prefix)
+              ?.toLongOrNull()
+              ?.let { it to k }
+          }.minByOrNull { it.first }
+          ?.second ?: key
+      }.toSet()
+  }
+
+  /**
    * そのカレンダーの予定を読むか。[key] は [calendarKey]（一覧にないカレンダーなら null）。
    * [chosen] は本人が選んだカレンダーの鍵で、まだ一度も選んでいなければ null（すべて読む）。祝日のカレンダーは、選んでいても読まない。
    */
@@ -254,6 +281,7 @@ class CalendarSelection(
    * [existing] は非表示のものも含めた端末のすべてのカレンダーの鍵で、選んだものが端末にあるかはこれで見る。
    * 選んだカレンダーを非表示にしただけなら、ほかのカレンダーを出し始めないためである。
    * まだ選んでいないときにチェックを外したら、[existing] のすべてから外す（[CalendarEvents.choose]）。
+   * 鍵のぶつかるカレンダーが増えて選んだ鍵が変わったら、選択を移して保存する（[CalendarEvents.carry]）。
    */
   fun loaded(
     token: Int,
@@ -262,7 +290,12 @@ class CalendarSelection(
     existing: List<String> = keys,
   ): Set<String>? {
     this.existing = existing
-    if (token == changes) chosen = CalendarEvents.effective(stored, existing)
+    if (token == changes) {
+      // 移した選択は保存しておく。前からある方を消すと増えた方が元の鍵に戻り、移す前の選択のままだと外していた方が出始める
+      val carried = CalendarEvents.carry(stored, existing)
+      if (carried != stored) save(carried)
+      chosen = CalendarEvents.effective(carried, existing)
+    }
     return chosen
   }
 

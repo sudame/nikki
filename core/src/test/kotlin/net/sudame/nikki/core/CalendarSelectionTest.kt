@@ -63,4 +63,32 @@ class CalendarSelectionTest {
     selection.loaded(selection.startLoad(), listOf("a", "b"), stored = null, existing = listOf("a", "b", "h"))
     assertEquals(setOf("a", "h"), selection.set("b", shown = false))
   }
+
+  @Test
+  fun `選んだカレンダーと鍵のぶつかるカレンダーが増えたら、前からある方へ選択を移して保存する`() {
+    val before = CalendarEvents.distinctKeys(listOf(3L to "k", 5L to "b"))
+    selection.loaded(selection.startLoad(), before.values.toList(), stored = setOf("k", "b"))
+    assertEquals(emptyList<Set<String>?>(), saved)
+
+    // 鍵 k のカレンダーが行 ID 8 で増えた
+    val after = CalendarEvents.distinctKeys(listOf(3L to "k", 5L to "b", 8L to "k"))
+    val moved = setOf(after.getValue(3L), "b")
+    assertEquals(moved, selection.loaded(selection.startLoad(), after.values.toList(), stored = setOf("k", "b")))
+    assertEquals(listOf<Set<String>?>(moved), saved)
+
+    // 前からある方を消すと、増えた方が元の鍵 k に戻る。外したままなので出さない
+    val left = CalendarEvents.distinctKeys(listOf(5L to "b", 8L to "k"))
+    assertEquals(moved, selection.loaded(selection.startLoad(), left.values.toList(), stored = moved))
+    assertEquals(false, CalendarEvents.reads(left.getValue(8L), null, selection.chosen))
+  }
+
+  @Test
+  fun `読み込みの途中でチェックを変えたら、選択を移した結果を保存しない`() {
+    selection.loaded(selection.startLoad(), listOf("a"), stored = null)
+    val token = selection.startLoad()
+    selection.set("a", shown = false)
+    val keys = CalendarEvents.distinctKeys(listOf(3L to "k", 8L to "k")).values.toList()
+    selection.loaded(token, keys, stored = setOf("k"))
+    assertEquals(listOf<Set<String>?>(emptySet()), saved)
+  }
 }

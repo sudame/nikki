@@ -248,6 +248,18 @@ class CalendarEventsTest {
   }
 
   @Test
+  fun `選んだ鍵とぶつかるカレンダーが増えたら、選択を行 ID のいちばん小さい方へ移す`() {
+    val keys = CalendarEvents.distinctKeys(listOf(3L to "k", 8L to "k", 12L to "k", 5L to "b"))
+    assertEquals(setOf(keys.getValue(3L), "b"), CalendarEvents.carry(setOf("k", "b"), keys.values.toList()))
+    // 端末にある鍵、ぶつかっていない端末にない鍵、選んでいないこと、空の選択はそのまま
+    assertEquals(setOf("b", "消えた"), CalendarEvents.carry(setOf("b", "消えた"), keys.values.toList()))
+    assertEquals(null, CalendarEvents.carry(null, keys.values.toList()))
+    assertEquals(emptySet<String>(), CalendarEvents.carry(emptySet(), keys.values.toList()))
+    // 区別した鍵を選んでいたら、そのまま
+    assertEquals(setOf(keys.getValue(8L)), CalendarEvents.carry(setOf(keys.getValue(8L)), keys.values.toList()))
+  }
+
+  @Test
   fun `選んだカレンダーだけを読み、選んでいなければすべて読む`() {
     assertTrue(CalendarEvents.reads("a", "someone@example.com", chosen = null))
     assertTrue(CalendarEvents.reads(null, "someone@example.com", chosen = null))
