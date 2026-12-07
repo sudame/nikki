@@ -11,7 +11,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** 「きょう」の画面の、天気・祝日・日の出と日の入りのある見出しのスクリーンショット。 */
+/** 「きょう」の画面の、天気と祝日のある見出しのスクリーンショット。 */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = Application::class, qualifiers = SCREEN_QUALIFIERS)
