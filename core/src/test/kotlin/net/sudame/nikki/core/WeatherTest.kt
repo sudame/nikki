@@ -58,16 +58,14 @@ class WeatherTest {
   }
 
   @Test
-  fun `見出しと滞在に出す書き方`() {
+  fun `見出しに出す書き方`() {
     assertEquals("晴れ 最高18℃ 最低9℃", Weathers.dayText(DayWeather(1, 17.8, 9.2)))
     // 知らない番号なら、気温だけを出す
     assertEquals("最高18℃ 最低9℃", Weathers.dayText(DayWeather(4, 17.8, 9.2)))
-    assertEquals("雨 12℃", Weathers.hourText(HourWeather(0, 12.3, 63)))
-    assertEquals("12℃", Weathers.hourText(HourWeather(0, 12.3, 4)))
   }
 
   @Test
-  fun `滞在の始まりにいちばん近い時刻の天気を使う`() {
+  fun `いちばん近い時刻の天気を使う`() {
     val hours = listOf(HourWeather(at(9), 10.0, 1), HourWeather(at(10), 12.0, 3), HourWeather(at(11), 13.0, 61))
     assertEquals(12.0, Weathers.at(hours, at(10, 20))!!.temperatureC, 0.0)
     assertEquals(13.0, Weathers.at(hours, at(10, 31))!!.temperatureC, 0.0)
@@ -164,7 +162,7 @@ class WeatherTest {
   }
 
   @Test
-  fun `滞在ごとの天気と、見出しの天気を地点から引く`() {
+  fun `見出しの天気を、いちばん長くいた滞在の地点から引く`() {
     val morning = Stay(at(7), at(8), 35.001, 139.001, emptyList())
     val work = Stay(at(9), at(17), 35.201, 139.201, emptyList())
     val far = Stay(at(18), at(19), 36.0, 140.0, emptyList())
@@ -172,12 +170,6 @@ class WeatherTest {
     val office = SpotWeather(WeatherSpot.of(35.2, 139.2), DayWeather(61, 9.0, 3.0), listOf(HourWeather(at(9), 6.0, 61)))
     val weathers = listOf(home, office).associateBy { it.spot.key }
 
-    val byStay = Weathers.forStays(listOf(morning, work, far), weathers)
-    assertEquals(4.0, byStay.getValue(at(7)).temperatureC, 0.0)
-    assertEquals(61, byStay.getValue(at(9)).code)
-    // 天気を引けなかった地点の滞在には出さない
-    assertFalse(byStay.containsKey(at(18)))
-    // 見出しは、いちばん長くいた滞在の地点の天気
     assertEquals(61, Weathers.dayOf(listOf(morning, work, far), weathers)!!.code)
     assertNull(Weathers.dayOf(listOf(far), weathers))
     assertNull(Weathers.dayOf(emptyList(), weathers))

@@ -68,7 +68,7 @@ object Weathers {
   /** Open-Meteo の過去の天気が始まる年。 */
   private const val FIRST_YEAR = 1940
 
-  /** 時刻の天気を使ってよい、滞在の始まりからのずれ。 */
+  /** 時刻の天気を使ってよい、毎時の値の時刻からのずれ。 */
   private const val NEAREST_MS = 30 * 60_000L
 
   private const val HOUR_MS = 3_600_000L
@@ -120,17 +120,6 @@ object Weathers {
   /** いちばん長くいた滞在。見出しの天気と日の出・日の入りの地点に使う。 */
   fun mainStay(stays: List<Stay>): Stay? = stays.maxByOrNull { it.endMs - it.startMs }
 
-  /** 滞在ごとの、始まりの時刻の天気。鍵は滞在の始まりの時刻。[weathers] の鍵は [WeatherSpot.key]。 */
-  fun forStays(
-    stays: List<Stay>,
-    weathers: Map<String, SpotWeather>,
-  ): Map<Long, HourWeather> =
-    stays
-      .mapNotNull { stay ->
-        val hours = weathers[WeatherSpot.of(stay.latitude, stay.longitude).key]?.hours ?: return@mapNotNull null
-        at(hours, stay.startMs)?.let { stay.startMs to it }
-      }.toMap()
-
   /** 見出しに出す天気。いちばん長くいた滞在の地点のもの。 */
   fun dayOf(
     stays: List<Stay>,
@@ -180,7 +169,4 @@ object Weathers {
 
   /** 見出しに出す「晴れ 最高18℃ 最低9℃」。 */
   fun dayText(day: DayWeather): String = listOfNotNull(label(day.code), "最高${temperature(day.maxC)}", "最低${temperature(day.minC)}").joinToString(" ")
-
-  /** 滞在の行に出す「雨 12℃」。 */
-  fun hourText(hour: HourWeather): String = listOfNotNull(label(hour.code), temperature(hour.temperatureC)).joinToString(" ")
 }
