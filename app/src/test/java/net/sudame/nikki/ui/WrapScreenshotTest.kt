@@ -37,7 +37,7 @@ class WrapScreenshotTest {
     capture("wrap_day_large_font")
   }
 
-  /** 日の出・起床・日の入り・就寝が 1 つの滞在に入る日。点と点の間でだけ折り返し、行の頭に「·」が来ないかを見る。 */
+  /** 日の出・起床・日の入り・就寝が 1 つの滞在の途中にある日。滞在の行の下に、時刻の細い行が 4 つ並ぶ。 */
   @Test
   fun marksDay() = capture("marks_day", FakeDays.homeDay)
 
@@ -45,5 +45,19 @@ class WrapScreenshotTest {
   fun marksDayLargeFont() {
     RuntimeEnvironment.setFontScale(1.3f)
     capture("marks_day_large_font", FakeDays.homeDay)
+  }
+
+  /** 全部入りの日の上半分を、文字を大きくして撮る。「6時ごろ」などの時刻が時刻の列に収まるかを見る。 */
+  @Test
+  fun fullDayLargeFont() {
+    RuntimeEnvironment.setFontScale(1.3f)
+    capture("full_day_large_font", FakeDays.fullDay)
+  }
+
+  /** 記録が遅く始まる日を、文字を大きくして撮る。「12時ごろ」が時刻の列に入らなければ「ごろ」の前で折り返すかを見る。 */
+  @Test
+  fun lateStartDayLargeFont() {
+    RuntimeEnvironment.setFontScale(1.3f)
+    capture("late_start_day_large_font", FakeDays.lateStartDay)
   }
 }

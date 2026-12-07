@@ -91,24 +91,62 @@ class TimelineRowsTest {
 
     assertEquals(listOf(emptyList(), listOf(1L), listOf(2L)), rows.map { row -> row.photos.map { it.id } })
     assertEquals(listOf(listOf(1L), emptyList(), emptyList()), rows.map { row -> row.notes.map { it.id } })
-    assertEquals(sleep, rows[0].marks)
+    assertEquals(sleep, rows[0].marksBelow)
     assertEquals(home.startMs, rows[0].startMs)
     assertEquals(home.endMs, rows[0].endMs)
   }
 
   @Test
-  fun `滞在の途中の日の出や起床は、滞在を 2 行に割らずに添え、時刻の順に並べる`() {
+  fun `滞在の途中の日の出や起床は、滞在を 2 行に割らずに、その行のすぐ下に時刻の順に並べる`() {
     val home = stay(dayStart, at(9))
     val walk = move(at(9), at(9, 20))
     val office = stay(at(9, 20), dayEnd)
     val wake = SleepMark(at(7), SleepMarkKind.WAKE, 6 * 60 * MINUTE)
     val sunrise = SunMark(at(6, 30), SunMarkKind.SUNRISE)
     val sunset = SunMark(at(16, 30), SunMarkKind.SUNSET)
-    val rows = TimelineRows.of(timeline(home, walk, office), listOf(wake, sunset, sunrise)).rows
+    val rain = RainMark(at(9, 10), RainMarkKind.START)
+    val rows = TimelineRows.of(timeline(home, walk, office), listOf(wake, sunset, rain, sunrise)).rows
 
     assertEquals(listOf(home, walk, office), rows.map { it.trace })
-    assertEquals(listOf(sunrise, wake), rows[0].marks)
-    assertEquals(listOf(sunset), rows[2].marks)
+    assertEquals(listOf(listOf(sunrise, wake), listOf(rain), listOf(sunset)), rows.map { it.marksBelow })
+    assertTrue(rows.all { it.marksAbove.isEmpty() })
+  }
+
+  @Test
+  fun `境目ちょうどの点は、その時刻に始まる行の下に並べる`() {
+    val home = stay(dayStart, at(9))
+    val walk = move(at(9), at(10))
+    val office = stay(at(10), dayEnd)
+    val sunrise = SunMark(at(9), SunMarkKind.SUNRISE)
+    val sunset = SunMark(at(10), SunMarkKind.SUNSET)
+    val rows = TimelineRows.of(timeline(home, walk, office), listOf(sunrise, sunset)).rows
+    assertEquals(listOf(emptyList(), listOf(sunrise), listOf(sunset)), rows.map { it.marksBelow })
+  }
+
+  @Test
+  fun `行にしなかった記録なしの点は、時刻の順が崩れない側に置く`() {
+    val home = stay(at(7), at(8))
+    val walk = move(at(8), at(8, 30))
+    val office = stay(at(8, 50), at(18))
+    // 日の頭の記録の前は最初の行の上、行と行の間の短い記録なしは前の行の下、日の終わりの記録の後は最後の行の下
+    val sunrise = SunMark(at(5, 30), SunMarkKind.SUNRISE)
+    val wake = SleepMark(at(6, 50), SleepMarkKind.WAKE, null)
+    val rain = RainMark(at(8, 40), RainMarkKind.STOP)
+    val bed = SleepMark(at(23), SleepMarkKind.BED)
+    val traces = listOf(gap(dayStart, at(7)), home, walk, gap(at(8, 30), at(8, 50)), office, gap(at(18), dayEnd))
+    val rows = TimelineRows.of(timeline(*traces.toTypedArray()), listOf(bed, rain, wake, sunrise)).rows
+
+    assertEquals(listOf(home, walk, office), rows.map { it.trace })
+    assertEquals(listOf(listOf(sunrise, wake), emptyList(), emptyList()), rows.map { it.marksAbove })
+    assertEquals(listOf(emptyList(), listOf(rain), listOf(bed)), rows.map { it.marksBelow })
+  }
+
+  @Test
+  fun `行にした記録なしの間の点は、記録なしの行の下に並べる`() {
+    val lost = gap(at(9), at(12))
+    val sunset = SunMark(at(10), SunMarkKind.SUNSET)
+    val rows = TimelineRows.of(timeline(stay(dayStart, at(9)), lost, stay(at(12), dayEnd)), listOf(sunset)).rows
+    assertEquals(listOf(emptyList(), listOf(sunset), emptyList()), rows.map { it.marksBelow })
   }
 
   @Test

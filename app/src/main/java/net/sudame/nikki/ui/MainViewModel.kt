@@ -103,11 +103,11 @@ data class DayState(
   val weatherLoading: Boolean = false,
   /** 予定を読んでいる途中か。見出しの下にも予定を並べるので、読み終えるまでは見出しの高さを前の日のまま保つ。 */
   val eventsLoading: Boolean = false,
-  /** 窓の中の日の出と日の入り。その時刻にいた地点で求める。時刻を含むタイムラインの行に添える。 */
+  /** 窓の中の日の出と日の入り。その時刻にいた地点で求める。タイムラインに細い行で並べる。 */
   val sun: List<SunMark> = emptyList(),
-  /** 窓の中の雨の降り始めとやみ。その時刻にいた地点の毎時の天気から求める。時刻を含むタイムラインの行に添える。 */
+  /** 窓の中の雨の降り始めとやみ。その時刻にいた地点の毎時の天気から求める。タイムラインに細い行で並べる。 */
   val rain: List<RainMark> = emptyList(),
-  /** その日の就寝と起床の点。時刻を含むタイムラインの行に添える。 */
+  /** その日の就寝と起床の点。タイムラインに細い行で並べる。 */
   val sleep: List<SleepMark> = emptyList(),
   /** はじめて来た場所の滞在。滞在の始まりの時刻で引く。 */
   val firstVisits: Set<Long> = emptySet(),

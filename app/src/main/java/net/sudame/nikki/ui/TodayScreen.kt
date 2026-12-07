@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -83,6 +84,7 @@ import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayGap
 import net.sudame.nikki.core.DayMove
 import net.sudame.nikki.core.DayStay
+import net.sudame.nikki.core.DayTrace
 import net.sudame.nikki.core.ExerciseLine
 import net.sudame.nikki.core.Exercises
 import net.sudame.nikki.core.Format
@@ -162,7 +164,7 @@ fun TodayScreen(
 ) {
   val day = state.day
   val timeline = day.timeline
-  // どの足どりを行にするか、写真・一言・時刻の点（就寝と起床、日の出と日の入り、雨の降り始めとやみ）・運動をどの行に添えるかは、画面の側で決める
+  // どの足どりを行にするか、写真・一言・運動をどの行に添え、時刻の点（就寝と起床、日の出と日の入り、雨の降り始めとやみ）をどの行の上下に並べるかは、画面の側で決める
   val dayRows = timeline?.let { TimelineRows.of(it, day.sleep + day.sun + day.rain, day.exercises) }
   val rows = dayRows?.rows.orEmpty()
   val listState = rememberLazyListState()
@@ -202,33 +204,40 @@ fun TodayScreen(
 
       if (dayRows != null) {
         itemsIndexed(rows, key = { _, it -> "${it.trace::class.simpleName}-${it.startMs}" }) { index, row ->
-          when (val trace = row.trace) {
-            is DayStay -> {
-              val ongoing = isToday && index == rows.lastIndex && now - row.endMs < NOW_WINDOW_MS
-              // いまも続いている滞在は、最後の点ではなくいまの時刻まで伸ばす
-              val endMs = if (ongoing) now.coerceIn(row.endMs, timeline.endMs) else row.endMs
-              StayRow(
-                trace,
-                row,
-                endMs,
-                day.names[row.startMs],
-                day.events.byStay[row.startMs].orEmpty(),
-                row.startMs in day.openEvents,
-                row.startMs in day.firstVisits,
-                ongoing,
-                day.date,
-                state.zone,
-                onToggleEvents = { actions.onToggleEvents(row.startMs) },
-              ) { actions.onRow(row) }
-            }
+          // 時刻の点は行の中に入れず、行のすぐ上と下に細い行で並べる。時間の棒から飛ぶ先の数がずれないよう、同じ item に入れる
+          Column {
+            val line = railLine(row.trace)
+            val ongoing = row.trace is DayStay && isToday && index == rows.lastIndex && now - row.endMs < NOW_WINDOW_MS
+            // いまも続いている滞在は、最後の点ではなくいまの時刻まで伸ばす
+            val endMs = if (ongoing) now.coerceIn(row.endMs, timeline.endMs) else row.endMs
+            val inside = row.startMs..endMs
+            MarkRows(row.marksAbove, line, inside, day.date, state.zone, top = false, bottom = false)
+            when (val trace = row.trace) {
+              is DayStay -> {
+                StayRow(
+                  trace,
+                  row,
+                  endMs,
+                  day.names[row.startMs],
+                  day.events.byStay[row.startMs].orEmpty(),
+                  row.startMs in day.openEvents,
+                  row.startMs in day.firstVisits,
+                  ongoing,
+                  day.date,
+                  state.zone,
+                  onToggleEvents = { actions.onToggleEvents(row.startMs) },
+                ) { actions.onRow(row) }
+              }
 
-            is DayMove -> {
-              MoveRow(trace, row, day.date, state.zone) { actions.onRow(row) }
-            }
+              is DayMove -> {
+                MoveRow(trace, row, day.date, state.zone) { actions.onRow(row) }
+              }
 
-            is DayGap -> {
-              GapRow(row, day.date, state.zone) { actions.onRow(row) }
+              is DayGap -> {
+                GapRow(row, day.date, state.zone) { actions.onRow(row) }
+              }
             }
+            MarkRows(row.marksBelow, line, inside, day.date, state.zone, top = false, bottom = true)
           }
         }
         if (rows.isEmpty()) {
@@ -236,7 +245,7 @@ fun TodayScreen(
           val whole = TraceRow(timeline.traces.first(), notes = dayRows.looseNotes)
           item(key = "empty") { EmptyDay(isToday) { actions.onRow(whole) } }
         }
-        if (dayRows.looseMarks.isNotEmpty()) item(key = "marks") { MarkLine(dayRows.looseMarks, day.date, state.zone, Modifier.padding(start = 16.dp)) }
+        if (dayRows.looseMarks.isNotEmpty()) item(key = "marks") { MarkRows(dayRows.looseMarks, null, null, day.date, state.zone, top = false, bottom = false) }
         if (dayRows.loosePhotos.isNotEmpty() || dayRows.looseNotes.isNotEmpty()) {
           item(key = "loose") { LooseCard(dayRows.loosePhotos, dayRows.looseNotes) }
         }
@@ -285,7 +294,7 @@ private fun DayHeader(
       } else {
         DigestLine(DayDigests.of(timeline))
       }
-      // 祝日と天気は、取れたものだけを並べる。日の出と日の入りはタイムラインの行に添える
+      // 祝日と天気は、取れたものだけを並べる。日の出と日の入りはタイムラインの細い行に出す
       val about =
         listOfNotNull(
           Holidays.nameOf(date),
@@ -501,7 +510,8 @@ private fun HourlyBars(
 private fun Rail(
   time: String,
   dotColor: Color,
-  dashed: Boolean,
+  line: RailLine,
+  row: TraceRow,
   onClick: () -> Unit,
   content: @Composable () -> Unit,
 ) {
@@ -520,15 +530,9 @@ private fun Rail(
       modifier = Modifier.width(52.dp).padding(top = 14.dp),
     )
     Canvas(Modifier.width(28.dp).fillMaxHeight()) {
-      val reach = (ROW_GAP / 2).toPx()
-      drawLine(
-        color = if (dashed) dotColor.copy(alpha = 0.6f) else Palette.line,
-        start = Offset(size.width / 2, -reach),
-        end = Offset(size.width / 2, size.height + reach),
-        strokeWidth = if (dashed) 3.dp.toPx() else 2.dp.toPx(),
-        pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())) else null,
-      )
-      if (!dashed) {
+      // 上下に点の細い行が並ぶときは、すき間がないので線を伸ばさない。伸ばすと細い行の線と重なり、破線の刻みが崩れる
+      drawRail(line, top = row.marksAbove.isEmpty(), bottom = row.marksBelow.isEmpty())
+      if (line.dash == null) {
         drawCircle(Palette.paper, radius = 10.dp.toPx(), center = Offset(size.width / 2, 22.dp.toPx()))
         drawCircle(dotColor, radius = 6.dp.toPx(), center = Offset(size.width / 2, 22.dp.toPx()))
       }
@@ -561,7 +565,7 @@ private fun StayRow(
   val own = stay.place?.name?.ifBlank { null }
   val name = own ?: autoName?.text?.forScreen ?: "名前のない場所"
   val end = if (ongoing) "いま" else Format.clock(stay.endMs, date, zone)
-  Rail(Format.clock(stay.startMs, date, zone), Palette.stay, dashed = false, onClick = onClick) {
+  Rail(Format.clock(stay.startMs, date, zone), Palette.stay, railLine(stay), row, onClick = onClick) {
     Card {
       Row(verticalAlignment = Alignment.CenterVertically) {
         StayName(name, first, Modifier.weight(1f))
@@ -576,7 +580,6 @@ private fun StayRow(
           stay.steps.takeIf { it > 0 }?.let(Format::steps),
         )
       DotLine(parts, Modifier.padding(top = 2.dp))
-      MarkLine(row.marks, date, zone, Modifier.padding(top = 2.dp))
       // その時刻にあったカレンダーの予定と運動を、時刻の順に混ぜて並べる
       EventLines(stayLines(events, row.exercises, date, zone), eventsOpen, date, zone, onToggleEvents)
       Extras(row.photos, row.notes)
@@ -624,7 +627,7 @@ private fun MoveRow(
   onClick: () -> Unit,
 ) {
   val total = moveParts(Format.span(move.startMs, move.endMs), move.distanceM, move.steps)
-  Rail(Format.clock(move.startMs, date, zone), move.mode.color(), dashed = true, onClick = onClick) {
+  Rail(Format.clock(move.startMs, date, zone), move.mode.color(), railLine(move), row, onClick = onClick) {
     Column(Modifier.padding(start = 4.dp, top = 10.dp, bottom = 10.dp)) {
       val single = move.legs.singleOrNull()
       if (single != null) {
@@ -638,7 +641,6 @@ private fun MoveRow(
           LegLine(leg.mode, leg.rail, moveParts(durations[i], leg.distanceM, leg.steps), Format.clock(leg.startMs, date, zone))
         }
       }
-      MarkLine(row.marks, date, zone, Modifier.padding(top = 4.dp))
       ExerciseLines(row.exercises, date, zone)
       Extras(row.photos, row.notes)
     }
@@ -647,7 +649,7 @@ private fun MoveRow(
 
 /**
  * 記録なし。位置が分からなかった時間を控えめに出す。時刻と文字は薄く小さくし、縦線は細かい点線にして、点は打たない。
- * 添えるできごと（写真・一言・時刻の点・運動）があれば、ほかの行と同じく下に並べる。
+ * 添えるできごと（写真・一言・運動）があれば、ほかの行と同じく下に並べる。
  */
 @Composable
 private fun GapRow(
@@ -669,16 +671,7 @@ private fun GapRow(
       textAlign = TextAlign.End,
       modifier = Modifier.width(52.dp).padding(top = 8.dp),
     )
-    Canvas(Modifier.width(28.dp).fillMaxHeight()) {
-      val reach = (ROW_GAP / 2).toPx()
-      drawLine(
-        color = Palette.line,
-        start = Offset(size.width / 2, -reach),
-        end = Offset(size.width / 2, size.height + reach),
-        strokeWidth = 2.dp.toPx(),
-        pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 4.dp.toPx())),
-      )
-    }
+    Canvas(Modifier.width(28.dp).fillMaxHeight()) { drawRail(railLine(row.trace), top = row.marksAbove.isEmpty(), bottom = row.marksBelow.isEmpty()) }
     Column(
       Modifier
         .weight(1f)
@@ -687,24 +680,94 @@ private fun GapRow(
         .padding(start = 4.dp, top = 8.dp, bottom = 8.dp),
     ) {
       Text("記録なし · ${Format.duration(Format.span(row.startMs, row.endMs))}", fontSize = 12.sp, color = Palette.faint)
-      MarkLine(row.marks, date, zone, Modifier.padding(top = 2.dp))
       ExerciseLines(row.exercises, date, zone)
       Extras(row.photos, row.notes)
     }
   }
 }
 
-/** 就寝と起床、日の出と日の入りの時刻を、控えめな 1 行で出す。幅が足りなければ点と点の間で折り返す。点がなければ何も出さない。 */
+/** 縦線の描き方。滞在は細い実線、移動は手段の色の破線、記録なしは細かい点線。 */
+private class RailLine(
+  val color: Color,
+  val width: Dp,
+  /** 破線の線と間の長さ。実線なら null。 */
+  val dash: Pair<Dp, Dp>?,
+)
+
+private fun railLine(trace: DayTrace): RailLine =
+  when (trace) {
+    is DayStay -> RailLine(Palette.line, 2.dp, null)
+    is DayMove -> RailLine(trace.mode.color().copy(alpha = 0.6f), 3.dp, 6.dp to 5.dp)
+    is DayGap -> GAP_LINE
+  }
+
+private val GAP_LINE = RailLine(Palette.line, 2.dp, 2.dp to 4.dp)
+
+/** 真ん中に縦線を引く。[top]・[bottom] なら、行と行のすき間（[ROW_GAP]）の半分だけ上・下へ伸ばし、隣の行の線とつなげる。 */
+private fun DrawScope.drawRail(
+  line: RailLine,
+  top: Boolean,
+  bottom: Boolean,
+) {
+  val reach = (ROW_GAP / 2).toPx()
+  drawLine(
+    color = line.color,
+    start = Offset(size.width / 2, if (top) -reach else 0f),
+    end = Offset(size.width / 2, size.height + if (bottom) reach else 0f),
+    strokeWidth = line.width.toPx(),
+    pathEffect = line.dash?.let { (on, off) -> PathEffect.dashPathEffect(floatArrayOf(on.toPx(), off.toPx())) },
+  )
+}
+
+/**
+ * 時刻の点（就寝と起床、日の出と日の入り、雨の降り始めとやみ）を、1 つずつ細い行で並べる。
+ * 左の時刻の列と縦線にそろえ、時刻も言葉も小さく薄くして、滞在などの行より一段控えめにする。点は小さな灰色の丸にする。
+ * [line] はこの点が並ぶ行の縦線で、点の間もその線を続ける。null なら線を引かない（行のない日）。
+ * [inside] はその行の時間。外にある点（日の頭の記録より前や、行にしない記録なしに落ちたもの）は、記録なしと同じ点線にする。
+ * 滞在の実線を続けると、記録のない時間もその場所にいたように見えるためである。
+ * [top]・[bottom] なら、最初の点の上・最後の点の下へ線を伸ばし、隣の item の線とつなげる。
+ */
 @Composable
-private fun MarkLine(
+private fun MarkRows(
   marks: List<TimeMark>,
+  line: RailLine?,
+  inside: LongRange?,
   date: LocalDate,
   zone: ZoneId,
-  modifier: Modifier = Modifier,
+  top: Boolean,
+  bottom: Boolean,
 ) {
   if (marks.isEmpty()) return
-  // 点の中では折り返さず、「 · 」の後ろでだけ次の行へ送る。行の頭に「·」が来ない
-  DotLine(Format.markParts(marks, date, zone), modifier)
+  val lines = Format.markLines(marks, date, zone)
+  lines.forEachIndexed { i, mark ->
+    Row(
+      Modifier
+        .fillMaxWidth()
+        .height(IntrinsicSize.Min)
+        .clearAndSetSemantics { text = AnnotatedString(mark.text) },
+    ) {
+      Text(
+        markTime(mark.time),
+        fontSize = 11.sp,
+        color = Palette.sub,
+        textAlign = TextAlign.End,
+        modifier = Modifier.width(52.dp).padding(vertical = 3.dp),
+      )
+      Canvas(Modifier.width(28.dp).fillMaxHeight()) {
+        val own = if (inside == null || mark.atMs in inside) line else line?.let { GAP_LINE }
+        if (own != null) drawRail(own, top = top && i == 0, bottom = bottom && i == lines.lastIndex)
+        val center = Offset(size.width / 2, 3.dp.toPx() + 8.sp.toPx())
+        drawCircle(Palette.paper, radius = 4.dp.toPx(), center = center)
+        drawCircle(Palette.faint, radius = 2.5.dp.toPx(), center = center)
+      }
+      Text(
+        Format.unbreakable(mark.label),
+        fontSize = 12.sp,
+        color = Palette.sub,
+        modifier = Modifier.weight(1f).padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
+      )
+    }
+  }
 }
 
 /** 移動と記録なしの行に添える運動。移動で言い尽くされた運動は、題名があれば題名だけを出す（[Exercises.line]）。 */
@@ -739,6 +802,14 @@ private fun ExerciseText(
     overflow = TextOverflow.Ellipsis,
   )
 }
+
+/** 点の時刻の文字。文字を大きくして「17時ごろ」が時刻の列に入らなければ、「ごろ」の前でだけ折り返す。 */
+private fun markTime(time: String): String {
+  val head = time.removeSuffix(ABOUT)
+  return if (head == time) Format.unbreakable(time) else Format.unbreakable(head) + "\u200B" + Format.unbreakable(ABOUT)
+}
+
+private const val ABOUT = "ごろ"
 
 private fun moveParts(
   durationMs: Long,

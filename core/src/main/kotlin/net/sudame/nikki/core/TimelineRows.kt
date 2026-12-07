@@ -3,13 +3,18 @@ package net.sudame.nikki.core
 import kotlin.math.abs
 import kotlin.math.min
 
-/** 画面のタイムラインの 1 行。足どりに、その行に添えて見せるできごとを付けたもの。 */
+/**
+ * 画面のタイムラインの 1 行。足どりに、その行に添えて見せるできごとと、行の上下に並べる点のできごとを付けたもの。
+ * 点のできごと（就寝・起床、日の出・日の入り、雨の降り始めとやみ）は行の中に入れず、行のすぐ上か下に、時刻の細い行として 1 つずつ並べる。
+ */
 data class TraceRow(
   val trace: DayTrace,
   val photos: List<Photo> = emptyList(),
   val notes: List<Note> = emptyList(),
-  /** 就寝・起床、日の出・日の入り、雨の降り始めとやみ。時刻の順。 */
-  val marks: List<TimeMark> = emptyList(),
+  /** この行のすぐ上に並べる点のできごと。日の頭の記録より前のものだけで、最初の行にしか入らない。時刻の順。 */
+  val marksAbove: List<TimeMark> = emptyList(),
+  /** この行のすぐ下、次の行の前に並べる点のできごと。時刻の順。 */
+  val marksBelow: List<TimeMark> = emptyList(),
   /** 時刻の重なる運動。時刻の順。 */
   val exercises: List<PlacedExercise> = emptyList(),
 ) {
@@ -54,8 +59,8 @@ object TimelineRows {
   }
 
   /**
-   * その日の行。写真・一言・時刻の点（就寝と起床、日の出と日の入り、雨の降り始めとやみ）を、時刻を含む行に添える（[attach]）。
-   * 点のできごとは行の中に添えるだけで、滞在の途中にあっても滞在を 2 行に割らない。
+   * その日の行。写真と一言は、時刻を含む行に添える（[attach]）。
+   * 時刻の点（就寝と起床、日の出と日の入り、雨の降り始めとやみ）は、行の上下に時刻の順に並べる（[arrange]）。滞在の途中にあっても滞在を 2 行に割らない。
    * 運動は、時刻の重なりがいちばん長い行に添える（[Exercises.attach]）。
    */
   fun of(
@@ -68,9 +73,30 @@ object TimelineRows {
     if (shown.isEmpty()) return DayRows(emptyList(), timeline.photos, timeline.notes, sorted)
     val photos = attach(shown, timeline.photos)
     val notes = attach(shown, timeline.notes)
-    val placed = attach(shown, sorted)
+    val (above, below) = arrange(shown, sorted)
     val moving = Exercises.attach(shown, exercises.sortedBy { it.startMs }, timeline.startMs, timeline.endMs)
-    return DayRows(shown.indices.map { TraceRow(shown[it], photos[it], notes[it], placed[it], moving[it]) })
+    return DayRows(
+      shown.indices.map { TraceRow(shown[it], photos[it], notes[it], if (it == 0) above else emptyList(), below[it], moving[it]) },
+    )
+  }
+
+  /**
+   * 時刻の点を、時刻の順が崩れないように行の間へ並べる。
+   * その時刻以前に始まる最後の行の下に置く。そのため、行の途中のものも、境目ちょうどのもの（その時刻に始まる行）も、
+   * 行にしなかった記録なしに落ちたもの（前の行）も、その行の下、次の行の前に並ぶ。
+   * どの行よりも前のもの（日の頭の記録より前）は、最初の行の上に置く。[rows] は空でないこと。[marks] は時刻の順。
+   */
+  private fun arrange(
+    rows: List<DayTrace>,
+    marks: List<TimeMark>,
+  ): Pair<List<TimeMark>, List<List<TimeMark>>> {
+    val above = mutableListOf<TimeMark>()
+    val below = List(rows.size) { mutableListOf<TimeMark>() }
+    for (mark in marks) {
+      val index = rows.indexOfLast { it.startMs <= mark.timeMs }
+      if (index < 0) above += mark else below[index] += mark
+    }
+    return above to below
   }
 
   /**
