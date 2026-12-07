@@ -1,12 +1,17 @@
 package net.sudame.nikki.ui
 
+import net.sudame.nikki.core.KnownPlace
 import java.time.LocalDate
 
-/** 名前を引く滞在の鍵。[ongoing] は引いたときに続いていたか。 */
+/**
+ * 名前を引く滞在の鍵。[ongoing] は引いたときに続いていたか。[place] は引いたときに当たっていた名前付きの場所。
+ * 本人が場所の名前を外したり、候補から選んだ場所に変えたりすると、別の鍵になって引き直す。
+ */
 internal data class NamingKey(
   val date: LocalDate,
   val startMs: Long,
   val ongoing: Boolean,
+  val place: KnownPlace? = null,
 )
 
 /**

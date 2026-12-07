@@ -1,5 +1,6 @@
 package net.sudame.nikki.ui
 
+import net.sudame.nikki.core.KnownPlace
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.LocalDate
@@ -85,5 +86,29 @@ class StayNamingTest {
     val yesterday = cafe.copy(date = today.minusDays(1))
 
     assertEquals(listOf(yesterday), naming.pending(listOf(yesterday), shown = emptySet()))
+  }
+
+  @Test
+  fun `本人が付けた名前を外したら、名前がなかった滞在でも引き直す`() {
+    // 本人が名前を付けた滞在は、自動の名前を引かないので「名前がなかった」と覚える
+    val home = KnownPlace(1, "架空の家", 35.0, 139.0)
+    val naming = StayNaming()
+    naming.finished(cafe.copy(place = home), named = false)
+    assertEquals(emptyList<NamingKey>(), naming.pending(listOf(cafe.copy(place = home)), shown = emptySet()))
+
+    // 名前を外したあとの読み直しが、引き終える前に定期の読み直しで取り消された
+    val unnamed = cafe.copy(place = home.copy(name = ""))
+    assertEquals(listOf(unnamed), naming.pending(listOf(unnamed), shown = emptySet()))
+  }
+
+  @Test
+  fun `候補から選んだ場所に変えたら、前の自動の名前が入っていても引き直す`() {
+    val naming = StayNaming()
+    naming.finished(cafe, named = true)
+    val shown = setOf(cafe.startMs)
+    assertEquals(emptyList<NamingKey>(), naming.pending(listOf(cafe), shown))
+
+    val picked = cafe.copy(place = KnownPlace(2, "", 35.0, 139.0, placeId = "架空の場所 ID"))
+    assertEquals(listOf(picked), naming.pending(listOf(picked), shown))
   }
 }

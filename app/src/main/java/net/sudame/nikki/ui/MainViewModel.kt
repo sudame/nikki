@@ -249,7 +249,7 @@ class MainViewModel(
   private val yearsAgoNameMemo = TimedMemo<DayStay, PlaceName>(YEARS_AGO_NAME_TTL_MS, System::currentTimeMillis)
 
   /**
-   * 名前を引き終えた滞在。日付・滞在の始まりの時刻・引いたときに続いていたかで持つ。
+   * 名前を引き終えた滞在。日付・滞在の始まりの時刻・引いたときに続いていたか・当たっていた名前付きの場所で持つ。
    * 定期の読み直し（[reloadToday]）では、まだ名前の済んでいない滞在だけを引く。Places API や Jev へ 5 分おきに問い直さないためである。
    * 続いている滞在には仮の名前しか付かないので、終わったら別の鍵になり、1 回だけ引き直す。
    */
@@ -622,7 +622,7 @@ class MainViewModel(
     // 定期の読み直しでは、まだ名前の済んでいない滞在だけに名前を付ける。
     // 新しく始まった滞在、続いていて終わった滞在、名前を引く途中で取り消されたり日を移ったりして名前の入っていない滞在である
     val nowMs = clock()
-    val keys = timeline.stays.associateWith { NamingKey(date, it.startMs, AutoPlace.isOngoing(it.endMs, nowMs)) }
+    val keys = timeline.stays.associateWith { NamingKey(date, it.startMs, AutoPlace.isOngoing(it.endMs, nowMs), it.place) }
     val stays =
       if (periodic) {
         val shown = _state.value.day.let { if (it.date == date) it.names.keys else emptySet() }
