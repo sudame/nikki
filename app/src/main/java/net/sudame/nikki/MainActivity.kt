@@ -1,12 +1,15 @@
 package net.sudame.nikki
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.edit
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
@@ -43,6 +47,7 @@ import net.sudame.nikki.ui.MainViewModel
 import net.sudame.nikki.ui.NikkiTheme
 import net.sudame.nikki.ui.NoteSheet
 import net.sudame.nikki.ui.Palette
+import net.sudame.nikki.ui.PlaceVisitsScreen
 import net.sudame.nikki.ui.PlacesScreen
 import net.sudame.nikki.ui.SETTINGS_TAB
 import net.sudame.nikki.ui.SetupActions
@@ -51,6 +56,7 @@ import net.sudame.nikki.ui.TODAY_TAB
 import net.sudame.nikki.ui.TodayActions
 import net.sudame.nikki.ui.TodayScreen
 import net.sudame.nikki.ui.TraceSheet
+import net.sudame.nikki.ui.VisitsActions
 
 /** 画面を開いている間に、きょうを読み直す間隔。止まっている間の記録の間隔（10 分）より短くする。 */
 private const val RELOAD_TODAY_MS = 5 * 60_000L
@@ -176,6 +182,7 @@ private fun App(
   onPickTimeline: () -> Unit,
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
+  val context = LocalContext.current
   var tab by rememberSaveable { mutableIntStateOf(TODAY_TAB) }
   LaunchedEffect(setupRequest) { if (setupRequest > 0) tab = SETTINGS_TAB }
   var openRow by remember { mutableStateOf<TraceRow?>(null) }
@@ -225,11 +232,39 @@ private fun App(
       }
 
       else -> {
-        PlacesScreen(state.places, state.placeNames, state.placeNamesLoaded, viewModel::renamePlace, viewModel::deletePlace) {
-          Column {
-            SetupCard(state.setup, setupActions)
-            ImportCard(state.importing, onPickTimeline)
-            if (state.setup.calendar) CalendarChoiceCard(state.calendars, state.chosenCalendars, viewModel::showCalendar)
+        val visits = state.visits
+        val visited = visits?.let { v -> state.places.firstOrNull { it.id == v.placeId } }
+        if (visits != null && visited != null) {
+          BackHandler(onBack = viewModel::closeVisits)
+          PlaceVisitsScreen(
+            visited,
+            state.placeNames[visited.id],
+            state.placeNamesLoaded,
+            visits,
+            state.today,
+            state.zone,
+            VisitsActions(
+              onBack = viewModel::closeVisits,
+              onMonth = viewModel::visitsMonth,
+              onDate = {
+                viewModel.selectDate(it)
+                tab = TODAY_TAB
+              },
+              onCopy = { text ->
+                // Android 13 からは、入れたことをシステムが知らせる
+                context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("nikki", text))
+              },
+              onRename = { viewModel.renamePlace(visited, it) },
+              onDelete = { viewModel.deletePlace(visited) },
+            ),
+          )
+        } else {
+          PlacesScreen(state.places, state.placeNames, state.placeNamesLoaded, viewModel::openVisits) {
+            Column {
+              SetupCard(state.setup, setupActions)
+              ImportCard(state.importing, onPickTimeline)
+              if (state.setup.calendar) CalendarChoiceCard(state.calendars, state.chosenCalendars, viewModel::showCalendar)
+            }
           }
         }
       }

@@ -26,7 +26,7 @@ class PlacesScreenshotTest {
     name: String,
   ) {
     compose.setScreen {
-      PlacesScreen(emptyList(), emptyMap(), true, { _, _ -> }, {}) {
+      PlacesScreen(emptyList(), emptyMap(), true, {}) {
         CalendarChoiceCard(calendars, chosen) { _, _ -> }
       }
     }

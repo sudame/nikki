@@ -29,7 +29,7 @@ import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.ShownOnly
 
 /**
- * 設定の画面。上に記録の許可（[header]）、下に名前を付けた場所の一覧を出す。場所は押すと名前を変えたり消したりできる。
+ * 設定の画面。上に記録の許可（[header]）、下に名前を付けた場所の一覧を出す。場所を押すと、その場所を訪れた日の一覧（[PlaceVisitsScreen]）を開く。
  * いちばん下に、同梱したデータの出典を出す。
  */
 @Composable
@@ -37,11 +37,9 @@ fun PlacesScreen(
   places: List<KnownPlace>,
   placeNames: Map<Long, ShownOnly>,
   placeNamesLoaded: Boolean,
-  onRename: (KnownPlace, String) -> Unit,
-  onDelete: (KnownPlace) -> Unit,
+  onOpen: (KnownPlace) -> Unit,
   header: @Composable () -> Unit,
 ) {
-  var editing by remember { mutableStateOf<KnownPlace?>(null) }
   LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     item { header() }
     item {
@@ -59,15 +57,12 @@ fun PlacesScreen(
       item { Card { Text("まだ名前を付けた場所はありません。", fontSize = 14.sp, color = Palette.sub) } }
     }
     items(places, key = { it.id }) { place ->
-      Card(Modifier.clip(RoundedCornerShape(16.dp)).clickable { editing = place }) {
+      Card(Modifier.clip(RoundedCornerShape(16.dp)).clickable { onOpen(place) }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
-            val own = place.name.ifBlank { null }
             val fetched = placeNames[place.id]?.forScreen
-            // 候補から選んだだけの場所で名前が引けないとき（施設が消えた、通信できないなど）は、押して名前を付け直してもらう
-            val fallback = if (placeNamesLoaded) "名前を引けません。押して名前を付けてください" else "（名前を読み込んでいます）"
-            Text(own ?: fetched ?: fallback, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
-            if (own == null && fetched != null) GoogleMapsAttribution()
+            Text(placeTitle(place, fetched, placeNamesLoaded), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
+            if (place.name.isBlank() && fetched != null) GoogleMapsAttribution()
             Text("%.4f, %.4f".format(java.util.Locale.US, place.latitude, place.longitude), fontSize = 11.sp, color = Palette.faint)
           }
           Text("›", fontSize = 20.sp, color = Palette.faint)
@@ -76,22 +71,21 @@ fun PlacesScreen(
     }
     item { DataSources() }
   }
-  editing?.let { place ->
-    PlaceDialog(
-      place,
-      place.name.ifBlank {
-        // 引いた名前を欄に入れるが、変えずに保存しても名前は保存しない（PlaceEdits.rename）
-        placeNames[place.id]?.forScreen.orEmpty()
-      },
-      onDismiss = { editing = null },
-      onRename = { onRename(place, it) },
-      onDelete = { onDelete(place) },
-    )
-  }
 }
 
+/**
+ * 場所の一覧と訪れた日の画面に出す名前。本人が付けた名前、なければ引いた施設の名前（[fetched]）。
+ * 候補から選んだだけの場所で名前が引けないとき（施設が消えた、通信できないなど）は、名前を付け直してもらう。
+ */
+fun placeTitle(
+  place: KnownPlace,
+  fetched: String?,
+  loaded: Boolean,
+): String = place.name.ifBlank { null } ?: fetched ?: if (loaded) "名前を引けません。名前を付け直してください" else "（名前を読み込んでいます）"
+
+/** 場所の名前を変える、または消すダイアログ。[shownName] は欄に最初に入れる名前。 */
 @Composable
-private fun PlaceDialog(
+fun PlaceDialog(
   place: KnownPlace,
   shownName: String,
   onDismiss: () -> Unit,
