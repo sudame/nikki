@@ -82,6 +82,28 @@ class ExercisesTest {
   }
 
   @Test
+  fun `一覧にある種類なら、元の種類が違ってもまとめる`() {
+    val watch = Exercise(ExerciseKind.STRENGTH, null, at(10), at(11), type = 3)
+    val phone = Exercise(ExerciseKind.STRENGTH, null, at(10) + 5_000, at(11), type = 4)
+    assertEquals(listOf(watch), forDay(listOf(watch, phone)))
+  }
+
+  @Test
+  fun `種類の名前と同じ題名は、まとめるときも題名なしとみなす`() {
+    val plain = run(at(7), at(7, 40), title = "ランニング")
+    val titled = run(at(7) + 5_000, at(7, 40), title = "朝の一周")
+    assertEquals(listOf(run(at(7), at(7, 40), title = "朝の一周")), forDay(listOf(plain, titled)))
+  }
+
+  @Test
+  fun `題名のない長い運動に入る題名つきの短い記録は、長い運動にまとめ、早いほうの題名を付ける`() {
+    val long = run(at(7), at(8))
+    val a = run(at(7), at(7, 10), title = "a")
+    val b = run(at(7, 50), at(8), title = "b")
+    assertEquals(listOf(run(at(7), at(8), title = "a")), forDay(listOf(long, a, b)))
+  }
+
+  @Test
   fun `題名がどちらにもあって違えば、同じ種類でもまとめない`() {
     val squat = Exercise(ExerciseKind.STRENGTH, "脚の日", at(10), at(11), type = 3)
     val bench = Exercise(ExerciseKind.STRENGTH, "胸の日", at(10, 10), at(11), type = 3)

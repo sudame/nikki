@@ -44,9 +44,10 @@ data class PlacedExercise(
 object Exercises {
   /**
    * [date]（4 時区切り）にかかる運動を、時刻の順に返す。日をまたぐ運動は、かかるどちらの日にも出す。
-   * 複数のアプリが同じ運動を少しずれた時刻で書くことがあるので、元の種類（[Exercise.type]）が同じで、短いほうの半分以上が重なる運動は 1 つにまとめる。
-   * ただし、どちらにも題名があって違うものは、別の運動とみなしてまとめない。
-   * まとめた運動は、両方を覆う時間にし、題名は最初に見つかったものを使う。
+   * 複数のアプリが同じ運動を少しずれた時刻で書くことがあるので、同じ運動（[same]）は 1 つにまとめる。
+   * まとめるかどうかは、すでにまとめた記録のどれか 1 つと同じ運動かで見る。題名のない長い運動に、題名つきの短い記録が
+   * いくつ入っても、どれも長い運動にまとまり、中に二重に出ない。
+   * まとめた運動は、まとめた記録をすべて覆う時間にし、題名はいちばん早い記録のもの 1 つを使う。
    */
   fun forDay(
     date: LocalDate,
@@ -55,35 +56,42 @@ object Exercises {
   ): List<Exercise> {
     val dayStart = DayClock.startOf(date, zone)
     val dayEnd = DayClock.endOf(date, zone)
-    val merged = mutableListOf<Exercise>()
+    val groups = mutableListOf<MutableList<Exercise>>()
     for (exercise in exercises.filter { it.endMs > it.startMs }.sortedWith(compareBy({ it.startMs }, { it.endMs }))) {
-      val index = merged.indexOfFirst { same(it, exercise) }
-      if (index < 0) {
-        merged += exercise
-        continue
-      }
-      val kept = merged[index]
-      merged[index] =
-        kept.copy(
-          title = kept.title?.takeIf { it.isNotBlank() } ?: exercise.title,
-          startMs = min(kept.startMs, exercise.startMs),
-          endMs = max(kept.endMs, exercise.endMs),
-        )
+      val group = groups.firstOrNull { members -> members.any { same(it, exercise) } }
+      if (group == null) groups += mutableListOf(exercise) else group += exercise
     }
-    return merged.filter { overlap(it, dayStart, dayEnd) > 0 }.sortedWith(compareBy({ it.startMs }, { it.endMs }))
+    return groups
+      .map { members ->
+        members.first().copy(
+          title = members.firstNotNullOfOrNull { titleOf(it) },
+          startMs = members.minOf { it.startMs },
+          endMs = members.maxOf { it.endMs },
+        )
+      }.filter { overlap(it, dayStart, dayEnd) > 0 }
+      .sortedWith(compareBy({ it.startMs }, { it.endMs }))
   }
 
-  /** 同じ運動か。元の種類が同じで、題名がぶつからず、短いほうの半分以上が重なる。 */
+  /**
+   * 同じ運動か。種類が同じで、題名がぶつからず、短いほうの半分以上が重なる。
+   * 一覧にない種類（[ExerciseKind.OTHER]）は、テニスとダンスのように別の運動が同じ「運動」になるので、元の種類（[Exercise.type]）も同じときだけにする。
+   * 一覧にある種類は、ウォッチとスマホが別の元の種類（筋トレとウエイトなど）で同じ運動を書くことがあるので、元の種類は見ない。
+   * 題名は、種類の名前と同じものを題名なしとみなす（[titleOf]）。どちらにも題名があって違えば、別の運動とする。
+   */
   private fun same(
     a: Exercise,
     b: Exercise,
   ): Boolean {
-    if (a.kind != b.kind || a.type != b.type) return false
-    val titles = listOfNotNull(a.title?.trim()?.ifEmpty { null }, b.title?.trim()?.ifEmpty { null })
+    if (a.kind != b.kind) return false
+    if (a.kind == ExerciseKind.OTHER && a.type != b.type) return false
+    val titles = listOfNotNull(titleOf(a), titleOf(b))
     if (titles.size == 2 && titles[0] != titles[1]) return false
     val shorter = min(a.endMs - a.startMs, b.endMs - b.startMs)
     return overlap(a, b.startMs, b.endMs) * 2 >= shorter
   }
+
+  /** 画面に出す題名。空のものと、種類の名前と同じものは題名なしとする。 */
+  private fun titleOf(exercise: Exercise): String? = exercise.title?.trim()?.takeIf { it.isNotEmpty() && it != exercise.kind.label }
 
   /**
    * 運動を画面の行に添える。時刻の重なりがいちばん長い行に添え、同じ長さなら早い行に添える。
@@ -163,7 +171,7 @@ object Exercises {
     zone: ZoneId,
   ): ExerciseLine? {
     val exercise = placed.exercise
-    val title = exercise.title?.trim()?.takeIf { it.isNotEmpty() && it != exercise.kind.label }
+    val title = titleOf(exercise)
     if (placed.covered) return title?.let { ExerciseLine(null, null, it) }
     val start = exercise.startMs.takeIf { it >= DayClock.startOf(date, zone) }?.let { Format.clock(it, date, zone) }
     val end = exercise.endMs.takeIf { it <= DayClock.endOf(date, zone) }?.let { Format.clock(it, date, zone) }
