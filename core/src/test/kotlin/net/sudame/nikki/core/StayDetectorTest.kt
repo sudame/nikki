@@ -339,22 +339,6 @@ class StayDetectorTest {
   }
 
   @Test
-  fun `同じ時刻の点の片方が隣の時刻とまったく同じ位置なら、もう片方を残す`() {
-    // 9:00 に、駅のそばの滞在の位置（精度 20m）と、9:01 の経路の点と同じ位置の点（精度 30m）が並んでいた。
-    // 後の方は 9:01 の点で同じ位置が分かるので、捨てても失うものがない。前後に近いのは後の方だが、駅のそばの点を残す
-    val before = point(at(8, 59), northM = 0.0)
-    val station = point(at(9), northM = 400.0, eastM = 300.0, accuracyM = 20f)
-    val copy = point(at(9), northM = 900.0, accuracyM = 30f)
-    val next = point(at(9, 1), northM = 900.0, accuracyM = 30f)
-    for (group in listOf(listOf(station, copy), listOf(copy, station))) {
-      assertEquals(listOf(before, station, next), StayDetector.oneAtATime(listOf(before) + group + next))
-    }
-    // もう片方が 1km を超える回り道になるほどずれていれば、隣と同じ位置の点を残す
-    val far = point(at(9), northM = 400.0, eastM = 1_500.0, accuracyM = 20f)
-    assertEquals(listOf(before, copy, next), StayDetector.oneAtATime(listOf(before, far, copy, next)))
-  }
-
-  @Test
   fun `滞在の端と同じ時刻に別の位置の点があれば、滞在の点を残す`() {
     // 取り込んだ日は、滞在の終わりの点と移動の始まりの点が同じ時刻に入る。移動の始まりの点が 1km 南にずれている
     val points =

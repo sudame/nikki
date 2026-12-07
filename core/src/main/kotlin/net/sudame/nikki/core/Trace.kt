@@ -287,18 +287,11 @@ object StayDetector {
   }
 
   /**
-   * 隣の時刻とまったく同じ位置の点を捨てて、もう片方を残すときに、許す回り道（メートル）。
-   * 実データで比べると、駅のそばの滞在の位置と経路の点のずれはこれに収まり、時速 8km を超える徒歩を増やさずに駅名を残せた。
-   */
-  private const val MAX_KEEP_DETOUR_M = 1_000.0
-
-  /**
    * 同じ時刻に別の位置の点が並んでいたら、前後の点にいちばん近い 1 つだけを残す。
    * 取り込んだ Google のタイムラインでは、移動の区間の端の点と経路の点が、同じ時刻に数百 m〜数 km ずれて入ることがある。
    * 残すと、ずれた点への行き来が道のりと速さを大きく狂わせ、徒歩を時速 8km 超にしたり、乗る前の駅を見失わせたりする。
    * 書き出しの精度は作り物（滞在と経路で決まった値）なので、精度では選ばない。
    */
-
   internal fun oneAtATime(path: List<LocationPoint>): List<LocationPoint> {
     val groups =
       path.fold(mutableListOf<MutableList<LocationPoint>>()) { groups, p ->
@@ -313,15 +306,8 @@ object StayDetector {
       val score = { p: LocationPoint ->
         (before?.let { Geo.distanceM(it, p) } ?: 0.0) + (after.minOfOrNull { Geo.distanceM(it, p) } ?: 0.0)
       }
-      // 隣の時刻にまったく同じ位置の点がある点は、捨てても位置を失わない。そうでない点があれば、そちらから選ぶ。
-      // 隣と同じ位置の点は、前後との距離が 0 になって選ばれやすく、駅のそばの滞在の位置の方を捨ててしまう
-      val neighbors = groups.getOrNull(i - 1).orEmpty() + after
-      val copied = { p: LocationPoint -> neighbors.any { it.latitude == p.latitude && it.longitude == p.longitude } }
-      val best = group.minOf(score)
-      // ただし、回り道が [MAX_KEEP_DETOUR_M] を超えるほどずれた点は選ばない。大きくずれた点への行き来は、道のりと速さを大きく狂わせる
-      val choices = group.filter { !copied(it) && score(it) <= best + MAX_KEEP_DETOUR_M }.ifEmpty { group }
       // 距離が同じなら位置で決め、並び順によらないようにする
-      kept += choices.minWith(compareBy<LocationPoint>(score).thenBy { it.latitude }.thenBy { it.longitude }.thenBy { it.accuracyM })
+      kept += group.minWith(compareBy<LocationPoint>(score).thenBy { it.latitude }.thenBy { it.longitude }.thenBy { it.accuracyM })
     }
     return kept
   }

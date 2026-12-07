@@ -452,11 +452,9 @@ class RailGuessTest {
 
   @Test
   fun `タイムラインを通ると、同じ時刻に並んだ点は前後に近い 1 つになってから路線を推測する`() {
-    // 直に推測すると当てない並び（乗る前の点と同じ時刻に、相A の上の点がある）でも、前後の点に近い実A の上の点が残り、当てる。
-    // 9:00 の実A の上の点は、8:59 の点から 5m ずらし、隣の時刻とまったく同じ位置の点として捨てられないようにしてある
+    // 直に推測すると当てない並び（乗る前の点と同じ時刻に、相A の上の点がある）でも、前後の点に近い実A の上の点が残り、当てる
     val other = point(at(9), -105000.0 + 150.0, 0.0, accuracyM = 15f)
-    val boarded = point(at(9), -105000.0 + 5.0, 0.0)
-    val move = realHop(0.0, 10.0, seconds = 280).let { m -> m.copy(path = (m.path.filterNot { it.timeMs == at(9) } + boarded + other).sortedBy { it.timeMs }) }
+    val move = realHop(0.0, 10.0, seconds = 280).let { m -> m.copy(path = (m.path + other).sortedBy { it.timeMs }) }
     assertNull(route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L))
     assertEquals(listOf("実線"), throughTimeline(move, at(9, 1), at(9, 4) + 40_000L))
   }
