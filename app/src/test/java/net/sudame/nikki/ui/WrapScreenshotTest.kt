@@ -81,4 +81,14 @@ class WrapScreenshotTest {
     RuntimeEnvironment.setFontScale(1.3f)
     capture("years_ago_long_name_large_font", FakeDays.yearsAgoLongNameDay)
   }
+
+  /** カタカナの続く名前。連なりの途中で折り返さない。 */
+  @Test
+  fun katakanaDay() = capture("katakana_day", WrapDays.katakanaDay)
+
+  @Test
+  fun katakanaDayLargeFont() {
+    RuntimeEnvironment.setFontScale(1.3f)
+    capture("katakana_day_large_font", WrapDays.katakanaDay)
+  }
 }

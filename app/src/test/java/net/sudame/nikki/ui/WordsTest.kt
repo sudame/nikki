@@ -22,6 +22,40 @@ class WordsTest {
   }
 
   @Test
+  fun `端末の ICU がカタカナの連なりを分けても、カタカナの続く部分は割らない`() {
+    // 実機の ICU は辞書でカタカナの連なりを語に分けることがある。その分け方を切れ目で渡す
+    val name = "架空ソラリエ・ノクタン館"
+    val glued = gluedWords(name, listOf(0, 2, 4, 6, 7, 9, 11, 12))
+    assertEquals(name, plain(glued))
+    assertTrue(glued, glued.contains("ソ\u2060ラ\u2060リ\u2060エ\u2060・\u2060ノ\u2060ク\u2060タ\u2060ン"))
+    // 漢字とカタカナの間の切れ目は残す
+    assertTrue(glued, glued.contains("空ソ"))
+    assertTrue(glued, glued.contains("ン館"))
+  }
+
+  @Test
+  fun `1 行に入らないほど長いカタカナの連なりは、ICU の切れ目で折り返せる`() {
+    val name = "ノクタンミルフォレスタ"
+    val glued = gluedWords(name, listOf(0, 4, 6, 11))
+    assertEquals("ノ\u2060ク\u2060タ\u2060ンミ\u2060ルフ\u2060ォ\u2060レ\u2060ス\u2060タ", glued)
+  }
+
+  @Test
+  fun `ラテン文字と数字の続く部分は割らず、空白では折り返せる`() {
+    val name = "Cafe24 ＡＢ12号館"
+    val glued = gluedWords(name, listOf(0, 4, 6, 7, 9, 11, 12, 13))
+    assertEquals(name, plain(glued))
+    assertTrue(glued, glued.contains("C\u2060a\u2060f\u2060e\u20602\u20604 "))
+    assertTrue(glued, glued.contains(" Ａ\u2060Ｂ\u20601\u20602号"))
+  }
+
+  @Test
+  fun `漢字とひらがなは ICU の切れ目のまま分ける`() {
+    val glued = gluedWords("中央のひろば", listOf(0, 2, 3, 6))
+    assertEquals("中\u2060央のひ\u2060ろ\u2060ば", glued)
+  }
+
+  @Test
   fun `空白はそのまま残し、絵文字は壊さない`() {
     val name = "喫茶 ☕️ ひだまり"
     val glued = gluedWords(name)
