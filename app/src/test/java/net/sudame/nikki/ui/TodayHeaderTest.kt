@@ -48,12 +48,12 @@ class TodayHeaderTest {
 
     compose.onNodeWithText("小雨 最高15℃ 最低8℃", substring = true).assertIsDisplayed()
     compose.onNodeWithText("天気 Open-Meteo.com").assertIsDisplayed()
-    // 日の出と日の入りは見出しに出さず、タイムラインの行に添える
+    // 日の出と日の入りは見出しに出さず、タイムラインの細い行に出す
     assertEquals(0, compose.onAllNodesWithTextCount("日の出"))
     assertEquals(0, compose.onAllNodesWithTextCount("日の入り"))
   }
 
-  /** 滞在の行には天気を出さない。雨の移り変わりは、点のできごととして行に添える。 */
+  /** 滞在の行には天気を出さない。雨の移り変わりは、点のできごととしてタイムラインの細い行に出す。 */
   @Test
   fun stayRowHasNoWeather() {
     show(HeaderDays.weatherDay)

@@ -7,6 +7,13 @@ val TOKYO: ZoneId = ZoneId.of("Asia/Tokyo")
 val DAY: LocalDate = LocalDate.of(2026, 12, 6)
 const val MINUTE = 60_000L
 
+/** 点のできごとの行を「時刻 言葉」にして「 · 」でつなぐ。 */
+fun markLines(
+  marks: List<TimeMark>,
+  date: LocalDate = DAY,
+  zone: ZoneId = TOKYO,
+): String = Format.markLines(marks, date, zone).joinToString(" · ") { it.text }
+
 /** [DAY] の [hour] 時 [minute] 分（東京）の Unix 時刻。 */
 fun at(
   hour: Int,
