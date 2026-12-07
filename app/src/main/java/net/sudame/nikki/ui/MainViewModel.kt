@@ -252,7 +252,7 @@ class MainViewModel(
   private val yearsAgoNameMemo = TimedMemo<DayStay, PlaceName>(YEARS_AGO_NAME_TTL_MS, System::currentTimeMillis)
 
   /**
-   * 名前を引き終えた滞在。日付・滞在の始まりの時刻・引いたときに続いていたかで持つ。
+   * 名前を引き終えた滞在。日付・滞在の始まりの時刻・引いたときに続いていたかで持つ。場所を書き換えたり取り込んだりしたら消す。
    * 定期の読み直し（[reloadToday]）では、まだ名前の済んでいない滞在だけを引く。Places API や Jev へ 5 分おきに問い直さないためである。
    * 続いている滞在には仮の名前しか付かないので、終わったら別の鍵になり、1 回だけ引き直す。
    */
@@ -960,6 +960,7 @@ class MainViewModel(
       // 取り込むと過去の点が入れ替わるので、点から確かめた結果を忘れる
       forgetPast(points = true)
       forgetDays()
+      namingDone.forget()
       _state.update { it.copy(importing = ImportState(message = message)) }
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
@@ -984,6 +985,8 @@ class MainViewModel(
       forgetPast(points = false)
       // 一言や場所の名前は、覚えたほかの日にも出ている
       forgetDays()
+      // 滞在の名前も引き直す。消してから loadDay が前の読み直しを止めるまでに待ちを挟むと、止まる前の読み直しが古い場所で引いた結果を覚え直す
+      namingDone.forget()
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
       loadPlaces()
