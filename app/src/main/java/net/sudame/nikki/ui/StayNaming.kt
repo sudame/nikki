@@ -21,7 +21,10 @@ internal data class NamingKey(
  * 名前がなかった滞在は、引き直さない。Places API や Jev へ 5 分おきに問い直さないためである。
  */
 internal class StayNaming {
-  private val found = HashMap<NamingKey, Boolean>()
+  /** 滞在ごとに、最後に引き終えたときの鍵と、名前があったか。場所を前の場所に戻したときに、前の覚えを使わないよう 1 つだけ持つ。 */
+  private val found = HashMap<NamingKey, Pair<NamingKey, Boolean>>()
+
+  private fun NamingKey.stay() = copy(place = null)
 
   /** [key] の滞在を引き終えた。[named] は名前があったか。 */
   @Synchronized
@@ -29,7 +32,7 @@ internal class StayNaming {
     key: NamingKey,
     named: Boolean,
   ) {
-    found[key] = named
+    found[key.stay()] = key to named
   }
 
   /** 定期の読み直しで引く滞在の鍵を、[keys] から選ぶ。[shown] は、いま見ている日の名前に入っている滞在の始まりの時刻。 */
@@ -39,10 +42,11 @@ internal class StayNaming {
     shown: Set<Long>,
   ): List<NamingKey> =
     keys.filter { key ->
-      when (found[key]) {
-        null -> true
-        true -> key.startMs !in shown
-        false -> false
+      val (last, named) = found[key.stay()] ?: return@filter true
+      when {
+        last != key -> true
+        named -> key.startMs !in shown
+        else -> false
       }
     }
 }

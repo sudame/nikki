@@ -111,4 +111,15 @@ class StayNamingTest {
     val picked = cafe.copy(place = KnownPlace(2, "", 35.0, 139.0, placeId = "架空の場所 ID"))
     assertEquals(listOf(picked), naming.pending(listOf(picked), shown))
   }
+
+  @Test
+  fun `場所を変えてから前の場所に戻したら、前の場所で引いた覚えを使わない`() {
+    val y = cafe.copy(place = KnownPlace(2, "", 35.0, 139.0, placeId = "架空の場所 Y"))
+    val z = cafe.copy(place = KnownPlace(2, "", 35.0, 139.0, placeId = "架空の場所 Z"))
+    val naming = StayNaming()
+    naming.finished(y, named = true)
+    naming.finished(z, named = true)
+    // Z の名前が入ったまま Y に戻し、その読み直しが取り消された
+    assertEquals(listOf(y), naming.pending(listOf(y), shown = setOf(cafe.startMs)))
+  }
 }
