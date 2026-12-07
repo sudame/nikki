@@ -1,6 +1,7 @@
 package net.sudame.nikki.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TransferStaysTest {
@@ -28,6 +29,7 @@ class TransferStaysTest {
     withRailways: Boolean = true,
     railways: RailNetwork = this.railways,
     steps: List<StepSample> = emptyList(),
+    places: List<KnownPlace> = emptyList(),
   ): DayTimeline {
     val wait = 9 * 60 + 10 + waitMin
     val segments =
@@ -39,7 +41,7 @@ class TransferStaysTest {
         TimelineSegment.Visit(at(10), at(12), spot(6_000.0).first, spot(6_000.0).second, null),
       )
     val records = GoogleTimeline.convert(segments)
-    val input = DayInput(records.points, steps, emptyList(), emptyList(), emptyList(), records.activities, railways.takeIf { withRailways })
+    val input = DayInput(records.points, steps, emptyList(), emptyList(), places, records.activities, railways.takeIf { withRailways })
     return Timeline.build(DAY, TOKYO, input)
   }
 
@@ -157,5 +159,54 @@ class TransferStaysTest {
     assertEquals(listOf("見本線", "見本支線"), move.legs.map { it.rail?.label })
     assertEquals(listOf(at(9) to at(9, 16), at(9, 16) to at(10)), move.legs.map { it.startMs to it.endMs })
     assertEquals(3_000.0 + 3_000.0, move.distanceM, 10.0)
+  }
+
+  @Test
+  fun `名前付きの場所に当たった滞在はまとめない`() {
+    val shop = KnownPlace(1, "駅の中の見本パン店", spot(3_000.0).first, spot(3_000.0).second)
+    assertEquals(apart, kinds(day(places = listOf(shop))))
+  }
+
+  @Test
+  fun `乗り換えが続けば、1 つの移動にまとめる`() {
+    val stop = { northM: Double -> spot(northM).first to spot(northM).second }
+    val segments =
+      listOf(
+        TimelineSegment.Visit(at(7), at(9), stop(0.0).first, stop(0.0).second, null),
+        TimelineSegment.Activity(at(9), at(9, 10), spot(0.0), spot(3_000.0), "IN_TRAIN"),
+        TimelineSegment.Visit(at(9, 10), at(9, 22), stop(3_000.0).first, stop(3_000.0).second, null),
+        TimelineSegment.Activity(at(9, 22), at(9, 40), spot(3_000.0), spot(6_000.0), "IN_TRAIN"),
+        TimelineSegment.Visit(at(9, 40), at(9, 52), stop(6_000.0).first, stop(6_000.0).second, null),
+        TimelineSegment.Activity(at(9, 52), at(10, 10), spot(6_000.0), spot(9_000.0), "IN_TRAIN"),
+        TimelineSegment.Visit(at(10, 10), at(12), stop(9_000.0).first, stop(9_000.0).second, null),
+      )
+    val records = GoogleTimeline.convert(segments)
+    val steps = listOf(StepSample(at(9), at(10, 10), 700))
+    val input = DayInput(records.points, steps, emptyList(), emptyList(), emptyList(), records.activities, railways)
+    val timeline = Timeline.build(DAY, TOKYO, input)
+    assertEquals(joined, kinds(timeline))
+    val move = timeline.moves.single()
+    assertEquals(at(9) to at(10, 10), move.startMs to move.endMs)
+    assertEquals(at(9) to at(10, 10), move.legs.first().startMs to move.legs.last().endMs)
+    assertTrue(move.legs.zipWithNext().all { (a, b) -> a.endMs == b.startMs })
+    assertEquals(700L, move.legs.sumOf { it.steps })
+  }
+
+  @Test
+  fun `滞在の間に知らせがなければまとめない`() {
+    val records =
+      GoogleTimeline.convert(
+        listOf(
+          TimelineSegment.Visit(at(7), at(9), spot(0.0).first, spot(0.0).second, null),
+          TimelineSegment.Activity(at(9), at(9, 10), spot(0.0), spot(3_000.0), "IN_TRAIN"),
+          TimelineSegment.Visit(at(9, 10), at(9, 22), spot(3_000.0).first, spot(3_000.0).second, null),
+          TimelineSegment.Activity(at(9, 22), at(10), spot(3_000.0), spot(6_000.0), "IN_TRAIN"),
+          TimelineSegment.Visit(at(10), at(12), spot(6_000.0).first, spot(6_000.0).second, null),
+        ),
+      )
+    // 滞在の始まりの止まっていた知らせを落とす
+    val activities = records.activities.filterNot { it.timeMs == at(9, 10) }
+    val input = DayInput(records.points, emptyList(), emptyList(), emptyList(), emptyList(), activities, railways)
+    assertEquals(apart, kinds(Timeline.build(DAY, TOKYO, input)))
   }
 }

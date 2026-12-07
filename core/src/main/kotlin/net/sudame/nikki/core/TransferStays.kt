@@ -13,6 +13,9 @@ package net.sudame.nikki.core
  * - 滞在の中心から [STATION_M] 以内に駅がある
  * - 前の移動の最後の動きの知らせと、次の移動の最初の動きの知らせが、電車か種類の分からない乗り物。車やバスは店に寄ることがあるので外す
  * - 滞在の間の知らせが、取り込んだ止まっていた知らせだけ。自分で記録した日は Google の区切りではないので、駅で待っていたものとして残す
+ * - 滞在が名前付きの場所に当たっていない。駅の中の店などを自分で登録していれば、そこに寄ったものとして残す
+ *
+ * 乗り換えが続けば、続けてまとめて 1 つの移動にする。
  */
 object TransferStays {
   /** これより長く駅にいたら、乗り換えではなく駅に用があったとみなす。 */
@@ -38,7 +41,7 @@ object TransferStays {
       val before = joined.lastOrNull() as? DayMove
       val stay = traces[i] as? DayStay
       val after = traces.getOrNull(i + 1) as? DayMove
-      if (before != null && stay != null && after != null && transfer(before.trace, stay.trace, after.trace, events, railways)) {
+      if (before != null && stay != null && stay.place == null && after != null && transfer(before.trace, stay.trace, after.trace, events, railways)) {
         joined[joined.lastIndex] = merge(before, stay, after, steps)
         i += 2
       } else {
