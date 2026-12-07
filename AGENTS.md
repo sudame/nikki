@@ -7,7 +7,7 @@ nikki は、位置・写真・歩数から 1 日のタイムラインを自動�
 
 ## 構成
 
-- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。足どりの判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、足どりとできごとの画面の行への並べ方（`TimelineRows`）、歩数の割り当て（`Steps`）、移動の区切り（`MoveLegs`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、記録の間隔（`Tracking`）、記録を始めるかどうか（`TrackingStart`）、地名の選び方（`PlaceNames`）、はじめて来た場所の判定（`FirstVisit`）、1 年前の今日の日付と中身の選び方（`YearsAgo`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、就寝と起床の点（`Sleep`）、カレンダーの予定と滞在の対応づけ（`CalendarEvents`）、1 日のまとめ（`DayDigests`）、祝日（`Holidays`）、日の出と日の入り（`SunTimes`）、天気の言葉・座標の丸め・保存の判断（`Weathers`）、画面に出す書き方（`Format`）を置く。
+- **`:core`**：Android に依存しない Kotlin/JVM のモジュール。足どりの判定（`StayDetector`）、タイムラインの組み立て（`Timeline`）、足どりとできごとの画面の行への並べ方（`TimelineRows`）、歩数の割り当て（`Steps`）、移動の区切り（`MoveLegs`）、移動手段の判定（`MoveModes`）、電車の路線の推測（`RailGuess`・`RailNetwork`）、取り込んだ日の乗り換えの滞在のまとめ（`TransferStays`）、記録の間隔（`Tracking`）、記録を始めるかどうか（`TrackingStart`）、地名の選び方（`PlaceNames`）、はじめて来た場所の判定（`FirstVisit`）、1 年前の今日の日付と中身の選び方（`YearsAgo`）、自動で当てる施設の選び方と Jev への問い（`AutoPlace`）、就寝と起床の点（`Sleep`）、カレンダーの予定と滞在の対応づけ（`CalendarEvents`）、1 日のまとめ（`DayDigests`）、祝日（`Holidays`）、日の出と日の入り（`SunTimes`）、天気の言葉・座標の丸め・保存の判断（`Weathers`）、画面に出す書き方（`Format`）を置く。
 - **`:app`**：Android のモジュール。画面（Compose）、保存（素の SQLite）、位置の記録（`LocationService`）、Health Connect・MediaStore・カレンダー・Geocoder の読み取り、天気の問い合わせ（`WeatherClient`）、Sleep API の受け取りを受け持ち、判断は `:core` に任せる。
 
 外への問い合わせ（Open-Meteo・Places API・Jev）は、どれも `openHttp`（`sources/Http.kt`）で接続を開く。
@@ -151,6 +151,7 @@ Google の施設名（Places API の規約）とカレンダーの予定の中�
 区切りの経路の両端には、境目の時刻の位置を前後の点から補う。ただし、2 分より空いた点の間に境目があれば、その間に進んだ分は乗り物の区切りに入れ、境目を乗り物の側の端の点に寄せる。地下鉄では乗っている間に点が取れないためである。
 区切りの道のりを足すと移動の道のり（`DayMove.distanceM`）になる。日の境目で切った移動では、日の中の分だけを数える。
 区切りの歩数は、和が移動の合計と合うよう最大剰余で端数を配る（`Apportion`）。画面に出す時間は、滞在・移動・記録なし・区切りのどれも、分で切り捨てて出す始まりと終わりの時刻の差とする（`Format.span`）。時刻に時間を足すと次の時刻になり、区切りの時間の和は移動の合計と合う。
+取り込んだ日の乗り物と乗り物の間の駅での短い滞在は、手段の区切りと路線を決めた後に、前後の移動とまとめる（`TransferStays`）。まとめた長い移動で路線を推測し直すと、路線名が落ちる日があるためである。条件は `TransferStays` のコメントにある。
 区切りは開くたびに判定し直し、保存しない。手段を分ける前に取り込んだ日の `IN_VEHICLE` も、そのまま乗り物の区切りになる。
 `DayMove.mode` は、いちばん長い道のりを進んだ区切りの手段で、一覧の色に使う。
 

@@ -139,7 +139,7 @@ object Timeline {
       endMs = dayEnd,
       totalSteps = Steps.between(input.steps, dayStart, dayEnd),
       hourlySteps = Steps.hourly(input.steps, dayStart, dayEnd),
-      traces = days,
+      traces = TransferStays.join(days, input.activities, input.steps, input.railways),
       photos = input.photos.filter { it.takenMs in dayStart until dayEnd }.sortedBy { it.takenMs },
       notes = input.notes.filter { it.atMs in dayStart until dayEnd }.sortedBy { it.atMs },
     )
