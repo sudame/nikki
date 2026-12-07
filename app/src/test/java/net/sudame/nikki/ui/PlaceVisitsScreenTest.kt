@@ -134,6 +134,29 @@ class PlaceVisitsScreenTest {
   }
 
   @Test
+  fun overtimePastFourOClockIsStillOngoing() {
+    // 9 時から職場にいて、いまは翌日の 5 時。4 時区切りのきょうは翌日だが、前の日の行が続いている
+    val day = FakeVisits.month.atDay(15)
+    val visit = FakeVisits.visit(day, 9, 0, 29, 0)
+    show(
+      VisitsState(FakeVisits.place.id, FakeVisits.month, listOf(visit), false, visit.leaveMs + 60_000L, lastPointMs = visit.leaveMs),
+      today = day.plusDays(1),
+    )
+
+    compose.onNodeWithText("9:00〜").assertIsDisplayed()
+  }
+
+  @Test
+  fun failedLoadSaysSoAndHasNoCopy() {
+    show(VisitsState(FakeVisits.place.id, FakeVisits.month, emptyList(), loading = false, failed = true))
+
+    compose.onNodeWithText("読み込めませんでした。開き直すと読み直します。").assertIsDisplayed()
+    compose.onNodeWithText("0日").assertDoesNotExist()
+    compose.onNodeWithText("この月に訪れた日はありません。").assertDoesNotExist()
+    compose.onNodeWithText("コピー").assertDoesNotExist()
+  }
+
+  @Test
   fun leftPlaceTodayShowsLeaveTime() {
     // 出たあとに移動の点がある。最後の点から 20 分たっていなくても、出た時刻を出す
     val today = FakeVisits.month.atDay(15)

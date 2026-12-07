@@ -36,10 +36,33 @@ class PlaceVisitsTest {
   }
 
   @Test
-  fun `同じ日の 2 つの滞在は長さを足して 1 日と数え、最初に着いた時刻と最後に出た時刻を出す`() {
-    val result = visits(stay(at(9), at(9, 20)), stay(at(17), at(17, 20)))
+  fun `1 時間に満たない外出をはさむ滞在は、つないで 1 つの訪れにする`() {
+    val result = visits(stay(at(9), at(9, 20)), stay(at(10), at(10, 20)))
 
-    assertEquals(listOf(PlaceVisit(DAY, at(9), at(17, 20), 40 * MINUTE)), result)
+    assertEquals(listOf(PlaceVisit(DAY, at(9), at(10, 20), 80 * MINUTE)), result)
+  }
+
+  @Test
+  fun `1 時間以上離れた短い滞在は、足しても訪れた日にしない`() {
+    // 30 分に満たない立ち寄りが 1 日に 2 回あっても、行った日とは言えない
+    assertEquals(emptyList<PlaceVisit>(), visits(stay(at(9), at(9, 20)), stay(at(17), at(17, 20))))
+  }
+
+  @Test
+  fun `同じ日の 2 つの訪れは 1 日と数え、最初に着いた時刻と最後に出た時刻を出す`() {
+    val result = visits(stay(at(9), at(12)), stay(at(17), at(18)))
+
+    assertEquals(listOf(PlaceVisit(DAY, at(9), at(18), 4 * 60 * MINUTE)), result)
+  }
+
+  @Test
+  fun `深夜に 4 時をはさんで外へ出て戻った残業も、次の日に数えない`() {
+    val next = DAY.plusDays(1)
+    // 9:00 から 27:45 まで職場、28:05 までコンビニ、28:10 から 29:30 まで職場
+    val result = visits(stay(at(9), at(3, 45, next)), stay(at(4, 10, next), at(5, 30, next)))
+
+    assertEquals(listOf(DAY), result.map { it.date })
+    assertEquals(at(5, 30, next), result.single().leaveMs)
   }
 
   @Test
@@ -81,7 +104,7 @@ class PlaceVisitsTest {
   }
 
   @Test
-  fun `点が 12 時間より空いたところは、いた長さに数えない`() {
+  fun `点が長く空いたところは、いた長さに数えない`() {
     // 金曜の夕方で記録が止まり、月曜の朝に同じ場所で戻ると、1 つの滞在になる
     val friday = LocalDate.of(2026, 12, 4)
     val monday = LocalDate.of(2026, 12, 7)
@@ -110,14 +133,26 @@ class PlaceVisitsTest {
   }
 
   @Test
-  fun `12 時間までの点の空きは、いた長さに数える`() {
-    // 夜の 10 時間の空きは、タイムラインでも滞在のまま
+  fun `夕方に記録が止まり翌朝同じ場所で戻っても、夜通しいたことにしない`() {
     val next = DAY.plusDays(1)
-    val points = still(at(18), at(22)) + still(at(8, 0, next), at(9, 0, next))
+    val points = still(at(9), at(18)) + still(at(8, 30, next), at(18, 0, next))
     val stay = Stay(points.first().timeMs, points.last().timeMs, points.first().latitude, points.first().longitude, points)
 
-    assertEquals(PlaceVisit(DAY, at(18), DayClock.endOf(DAY, TOKYO), 10 * 60 * MINUTE), visits(stay).first())
-    assertEquals(listOf(DAY, next), visits(stay).map { it.date })
+    assertEquals(
+      listOf(
+        PlaceVisit(DAY, at(9), at(18), 9 * 60 * MINUTE),
+        PlaceVisit(next, at(8, 30, next), at(18, 0, next), (9 * 60 + 30) * MINUTE),
+      ),
+      visits(stay),
+    )
+  }
+
+  @Test
+  fun `2 時間までの点の空きは、いた長さに数える`() {
+    val points = still(at(9), at(10)) + still(at(12), at(13))
+    val stay = Stay(points.first().timeMs, points.last().timeMs, points.first().latitude, points.first().longitude, points)
+
+    assertEquals(listOf(PlaceVisit(DAY, at(9), at(13), 4 * 60 * MINUTE)), visits(stay))
   }
 
   @Test

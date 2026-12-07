@@ -153,6 +153,8 @@ data class VisitsState(
   val loading: Boolean = true,
   val nowMs: Long = 0,
   val lastPointMs: Long? = null,
+  /** 読み込みに失敗した。0 日と区別して、失敗したことを出す。 */
+  val failed: Boolean = false,
 )
 
 /** タイムラインの取り込みの進み具合。[message] は終わったあとに出す一文。 */
@@ -777,6 +779,7 @@ class MainViewModel(
     }
     visitsJob =
       viewModelScope.launch {
+        var failed = false
         val (visits, lastPointMs) =
           try {
             withContext(Dispatchers.IO) {
@@ -793,6 +796,7 @@ class MainViewModel(
             throw e
           } catch (e: Exception) {
             Log.w(TAG, "訪れた日を数えられなかった", e)
+            failed = true
             emptyList<PlaceVisit>() to null
           }
         _state.update {
@@ -800,7 +804,7 @@ class MainViewModel(
           if (current == null || current.placeId != placeId || current.month != month) {
             it
           } else {
-            it.copy(visits = VisitsState(placeId, month, visits, loading = false, nowMs = clock(), lastPointMs = lastPointMs))
+            it.copy(visits = VisitsState(placeId, month, visits, loading = false, nowMs = clock(), lastPointMs = lastPointMs, failed = failed))
           }
         }
       }

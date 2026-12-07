@@ -91,7 +91,18 @@ fun PlaceVisitsScreen(
     item { MonthBar(month, YearMonth.from(today), actions.onMonth) }
     item {
       Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-        Text(if (state.loading && state.visits.isEmpty()) "　" else "${state.visits.size}日", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
+        Text(
+          if ((state.loading && state.visits.isEmpty()) ||
+            state.failed
+          ) {
+            "　"
+          } else {
+            "${state.visits.size}日"
+          },
+          fontSize = 16.sp,
+          fontWeight = FontWeight.Bold,
+          color = Palette.ink,
+        )
         Text("  30分以上いた日", fontSize = 12.sp, color = Palette.faint, modifier = Modifier.weight(1f))
         if (state.visits.isNotEmpty()) {
           // 本人が付けた名前だけを入れる。Places API から引いた施設の名前は、端末の外へ持ち出さない
@@ -107,8 +118,12 @@ fun PlaceVisitsScreen(
     }
     item {
       when {
+        state.failed -> {
+          Card { Text("読み込めませんでした。開き直すと読み直します。", fontSize = 14.sp, color = Palette.sub) }
+        }
+
         state.visits.isNotEmpty() -> {
-          VisitList(state, today, zone, actions.onDate)
+          VisitList(state, zone, actions.onDate)
         }
 
         state.loading -> {
@@ -167,15 +182,15 @@ private fun MonthBar(
 @Composable
 private fun VisitList(
   state: VisitsState,
-  today: LocalDate,
   zone: ZoneId,
   onDate: (LocalDate) -> Unit,
 ) {
   Card {
     state.visits.forEachIndexed { i, visit ->
       if (i > 0) HorizontalDivider(color = Palette.line)
-      // きょうのいま続いている滞在は、最後の点の時刻を出た時刻にしない。最後の点がその場所のものでなければ、もう出ている
-      val ongoing = visit.date == today && visit.leaveMs == state.lastPointMs && AutoPlace.isOngoing(visit.leaveMs, state.nowMs)
+      // いま続いている滞在は、最後の点の時刻を出た時刻にしない。日付では決めない（4 時を過ぎた残業中は、前の日の行が続いている）。
+      // 最後の点がその場所のものでなければ、もう出ている
+      val ongoing = visit.leaveMs == state.lastPointMs && AutoPlace.isOngoing(visit.leaveMs, state.nowMs)
       val leave = if (ongoing) "" else Format.clock(visit.leaveMs, visit.date, zone)
       Row(
         verticalAlignment = Alignment.CenterVertically,
