@@ -9,9 +9,13 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.Format
 import org.junit.Assert.assertEquals
@@ -82,6 +86,24 @@ class TodayHeaderTest {
     val loading = compose.onNodeWithText("4時").getUnclippedBoundsInRoot().top
 
     // 見出しの下の歩数の棒が、読み込みの間も上下しない
+    assertEquals(before, loading)
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h640dp-xhdpi")
+  fun headerKeepsItsHeightAfterScrollingAway() {
+    val loaded = HeaderDays.weatherDay.copy(events = DayEvents())
+    var day by mutableStateOf(loaded)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
+    val before = compose.onNodeWithText("4時").getUnclippedBoundsInRoot().top
+
+    // 一覧の下（1 年前の行のあたり）まで送り、見出しが一覧から外れたところで日を移る
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("きょうの一言"))
+    compose.onNodeWithText("天気 Open-Meteo.com").assertDoesNotExist()
+    day = DayState(FakeDays.date.minusYears(1), weatherLoading = true)
+    compose.onNode(hasScrollAction()).performScrollToIndex(0)
+    val loading = compose.onNodeWithText("4時").getUnclippedBoundsInRoot().top
+
     assertEquals(before, loading)
   }
 

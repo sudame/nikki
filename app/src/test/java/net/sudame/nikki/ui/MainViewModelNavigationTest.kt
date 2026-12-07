@@ -1,5 +1,6 @@
 package net.sudame.nikki.ui
 
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import net.sudame.nikki.NikkiApp
 import org.junit.Assert.assertEquals
@@ -8,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** MainViewModel の、日の移り方。「きょう」のタブと戻るボタン。本物の ViewModel を Robolectric の上で動かす。 */
@@ -75,9 +77,33 @@ class MainViewModelNavigationTest {
   }
 
   @Test
-  fun newDayKeepsWeatherLineWhileLoading() {
+  fun weatherLoadingEndsOnDayWithoutStays() {
     viewModel.selectDate(today.minusDays(1))
-    // 天気を引き終えるまで、見出しの天気の行の高さを空けておく
+    // 天気を引き終えるまで、見出しの高さを前の日のまま保つ
     assertTrue(viewModel.state.value.day.weatherLoading)
+
+    // 記録のない日は天気を問う地点がないので、タイムラインを読み終えたところで終わる
+    waitUntil { viewModel.state.value.day.timeline != null }
+    assertFalse(viewModel.state.value.day.weatherLoading)
+  }
+
+  @Test
+  fun reloadTodayKeepsDayAndHistory() {
+    viewModel.selectDate(today.minusDays(1))
+    viewModel.selectDate(today.minusDays(2))
+
+    viewModel.reloadToday()
+
+    assertEquals(today.minusDays(2), date)
+    assertTrue(viewModel.back())
+    assertEquals(today.minusDays(1), date)
+  }
+
+  private fun waitUntil(condition: () -> Boolean) {
+    repeat(500) {
+      shadowOf(Looper.getMainLooper()).idle()
+      if (condition()) return
+      Thread.sleep(10)
+    }
   }
 }

@@ -26,7 +26,10 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.TraceRow
@@ -48,6 +51,9 @@ import net.sudame.nikki.ui.TODAY_TAB
 import net.sudame.nikki.ui.TodayActions
 import net.sudame.nikki.ui.TodayScreen
 import net.sudame.nikki.ui.TraceSheet
+
+/** 画面を開いている間に、きょうを読み直す間隔。止まっている間の記録の間隔（10 分）より短くする。 */
+private const val RELOAD_TODAY_MS = 5 * 60_000L
 
 class MainActivity : ComponentActivity() {
   private val viewModel: MainViewModel by viewModels()
@@ -176,6 +182,16 @@ private fun App(
   var openNote by remember { mutableStateOf<Note?>(null) }
   var editingDayNote by remember { mutableStateOf(false) }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
+  // 開いたまま置いておいても、きょうの新しい点と日付の変わり目を拾う
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  LaunchedEffect(lifecycle) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      while (true) {
+        delay(RELOAD_TODAY_MS)
+        viewModel.reloadToday()
+      }
+    }
+  }
 
   MainScreen(state, tab, onTab = { tab = it }, onToday = viewModel::showToday, onBack = { viewModel.back() }) { shown ->
     when (shown) {

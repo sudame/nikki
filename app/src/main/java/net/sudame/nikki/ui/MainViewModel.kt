@@ -227,6 +227,18 @@ class MainViewModel(
     loadCalendars()
   }
 
+  /**
+   * 画面を開いている間に、ときどき呼ぶ。4 時を過ぎていればきょうの日付を進め、きょうを開いていれば読み直して、新しい点を「〜いま」に入れる。
+   * 読み直さないと、いまも続いている滞在が最後に読んだ点のまま古くなり、「いまここ」が消えてしまう。
+   */
+  fun reloadToday() {
+    val before = _state.value.today
+    val now = DayClock.dateOf(System.currentTimeMillis(), zone)
+    _state.update { it.copy(today = now) }
+    val date = _state.value.day.date
+    if (date == before || date == now) loadDay(date)
+  }
+
   private fun loadCalendars() {
     val token = selection.startLoad()
     viewModelScope.launch {

@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -169,6 +171,8 @@ fun TodayScreen(
   // 時間の棒を押したときに飛ぶ先を数えるため、タイムラインより前に並ぶ行の数を持っておく
   val leading = 3 + (if (showSetup) 1 else 0)
   val now = rememberNow(ticking = isToday, key = timeline)
+  // 見出しが一覧の外へ流れても（1 年前の行から日を移るときなど）、前に読み終えた見出しの高さを覚えておく
+  val headerHeight = remember { mutableStateOf(0.dp) }
 
   CompositionLocalProvider(LocalOnNote provides actions.onNote) {
     LazyColumn(
@@ -178,7 +182,7 @@ fun TodayScreen(
     ) {
       item(key = "header") {
         Column {
-          DayHeader(day, isToday, state.zone, actions.onPrev, actions.onNext)
+          DayHeader(day, isToday, state.zone, headerHeight, actions.onPrev, actions.onNext)
           HeaderEvents(day.events, HEADER_EVENTS in day.openEvents, day.date, state.zone) { actions.onToggleEvents(HEADER_EVENTS) }
         }
       }
@@ -253,6 +257,7 @@ private fun DayHeader(
   day: DayState,
   isToday: Boolean,
   zone: ZoneId,
+  keptHeightState: MutableState<Dp>,
   onPrev: () -> Unit,
   onNext: () -> Unit,
 ) {
@@ -261,7 +266,7 @@ private fun DayHeader(
   // 日を移った直後は、まとめも天気もまだない。読み終えるまでは前に読み終えた見出しの高さを保ち、見出しが縮んでから伸びてちらつかないようにする
   val loading = timeline == null || day.weatherLoading
   val density = LocalDensity.current
-  var keptHeight by remember { mutableStateOf(0.dp) }
+  var keptHeight by keptHeightState
   val keep =
     if (loading) {
       Modifier.heightIn(min = keptHeight)
