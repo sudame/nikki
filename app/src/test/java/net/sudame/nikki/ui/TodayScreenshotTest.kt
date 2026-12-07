@@ -1,8 +1,11 @@
 package net.sudame.nikki.ui
 
 import android.app.Application
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollToNode
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
 import org.junit.Test
@@ -66,4 +69,16 @@ class TodayScreenshotTest {
 
   @Test
   fun sleepOnlyDay() = capture(FakeDays.sleepOnlyDay, "sleep_only_day")
+
+  /** 全部入りの日の上半分。日の出は朝の自宅の行に、起床と同じ 1 行で入る。 */
+  @Test
+  fun fullDayTop() = capture(FakeDays.fullDay, "full_day_top")
+
+  /** 全部入りの日の下半分。日の入りは公園の行に、就寝は夜の自宅の行に入る。 */
+  @Test
+  fun fullDayBottom() {
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.fullDay), noTodayActions) }
+    compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("就寝", substring = true))
+    compose.onRoot().captureRoboImage("today/today_full_day_bottom.png")
+  }
 }
