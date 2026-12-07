@@ -23,7 +23,11 @@ import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import net.sudame.nikki.core.DayGap
+import net.sudame.nikki.core.Exercise
+import net.sudame.nikki.core.ExerciseKind
+import net.sudame.nikki.core.Exercises
 import net.sudame.nikki.core.Note
+import net.sudame.nikki.core.TimelineRows
 import net.sudame.nikki.core.TraceRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -287,6 +291,19 @@ class TodayScreenTest {
     list.performScrollToNode(hasText("9:00〜10:00 筋トレ"))
     compose.onNodeWithText("9:00〜10:00 筋トレ").assertIsDisplayed()
     compose.onNodeWithText("9:00〜9:30 体験レッスン").assertIsDisplayed()
+  }
+
+  @Test
+  fun exerciseDuringAShownGapAppearsInTheGapRow() {
+    val day = FakeDays.gapDay
+    val walk = Exercise(ExerciseKind.WALKING, null, FakeDays.at(11), FakeDays.at(12))
+    val exercises = Exercises.arrange(day.date, FakeDays.zone, listOf(walk), TimelineRows.shown(day.timeline!!.traces))
+    compose.setScreen { TodayScreen(FakeDays.state(day.copy(exercises = exercises)), noTodayActions) }
+
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("11:00〜12:00 ウォーキング"))
+    compose.onNodeWithText("11:00〜12:00 ウォーキング").assertIsDisplayed()
+    // 記録なしの行に添えたので、見出しの下には出ない
+    assertEquals(listOf(FakeDays.at(10, 40)), exercises.byRow.keys.toList())
   }
 
   @Test

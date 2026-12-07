@@ -468,13 +468,13 @@ class MainViewModel(
 
   /**
    * Health Connect の運動を読み、時刻の重なる行に添える。読めなければ何も出さない（`ExerciseSource` が空を返す）。
-   * Health Connect が運動を重なりで返すか始まりで返すかに左右されないよう、前の日の分も読んでから日の窓で絞る。
+   * Health Connect が運動を重なりで返すか始まりで返すかに左右されないよう、前後の日の分も読んでから日の窓で絞る。
    */
   private suspend fun readExercises(
     date: LocalDate,
     timeline: DayTimeline,
   ): DayExercises {
-    val exercises = app.exercise.read(timeline.startMs - EXERCISE_MARGIN_MS, timeline.endMs)
+    val exercises = app.exercise.read(timeline.startMs - EXERCISE_MARGIN_MS, timeline.endMs + EXERCISE_MARGIN_MS)
     return Exercises.arrange(date, zone, exercises, TimelineRows.shown(timeline.traces))
   }
 
@@ -739,7 +739,7 @@ class MainViewModel(
 
 private const val TAG = "MainViewModel"
 
-/** 前の日から続く運動を拾うため、日の始まりより前に読む幅。 */
+/** 前の日から続く運動と次の日へ続く運動を拾うため、日の窓の前後に広げて読む幅。 */
 private const val EXERCISE_MARGIN_MS = 24 * 3_600_000L
 
 /** 1 年前の滞在に引いた名前を覚える長さ。失敗した滞在を問い直すまでの間でもある。 */

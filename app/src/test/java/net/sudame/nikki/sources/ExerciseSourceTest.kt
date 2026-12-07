@@ -1,6 +1,7 @@
 package net.sudame.nikki.sources
 
 import android.app.Application
+import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
@@ -8,6 +9,7 @@ import net.sudame.nikki.core.Exercise
 import net.sudame.nikki.core.ExerciseKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,9 +30,11 @@ class ExerciseSourceTest {
   }
 
   @Test
-  fun `求める許可は運動を読む許可だけで、経路の許可は求めない`() {
+  fun `求める許可は運動を読む許可と過去のデータを読む許可だけで、経路の許可は求めない`() {
     assertEquals(setOf("android.permission.health.READ_EXERCISE"), source.permissions)
-    assertEquals(source.permissions, source.requested())
+    val allowed = source.permissions + HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
+    assertTrue(allowed.containsAll(source.requested()))
+    assertTrue(source.requested().containsAll(source.permissions))
   }
 
   @Test
