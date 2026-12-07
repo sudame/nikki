@@ -15,6 +15,7 @@ package net.sudame.nikki.core
  * - 前の乗り物の知らせから滞在までに止まっていた知らせがなく、次の乗り物の知らせが滞在の終わりのそばにある
  * - 滞在の間の知らせが、取り込んだものだけ。自分で記録した日は Google の区切りではないので、駅で待っていたものとして残す
  * - 名前付きの場所に当たっていれば、その場所が駅そのものである（[stationPlace]）。駅の中の店などを登録していれば、そこに寄ったものとして残す
+ * - 滞在に接する前後の区切りが、鉄道の駅から大きく離れた所を通らない（[alongRails]）
  * - 前の移動の出発点に戻る往復でない（[roundTrip]）。駅で用を済ませて同じ線で戻った日を、家から家への移動にしない
  *
  * 乗り換えが続けば、続けてまとめて 1 つの移動にする。
@@ -32,6 +33,9 @@ object TransferStays {
   /** 候補から選んだ名前付きの場所は、中心が鉄道データの駅からこの距離にあれば駅とみなす。 */
   private const val PLACE_STATION_M = 50.0
 
+  /** 区切りの点からこの距離に鉄道の駅が 1 つもなければ、線路のない所を走ったとみなす。 */
+  private const val OFF_RAIL_M = 3_000.0
+
   /** [traces] のうち、乗り換えとみなせる滞在を前後の移動とまとめる。[railways] がなければ駅が分からないので、そのまま返す。 */
   fun join(
     traces: List<DayTrace>,
@@ -47,7 +51,10 @@ object TransferStays {
       val before = joined.lastOrNull() as? DayMove
       val stay = traces[i] as? DayStay
       val after = traces.getOrNull(i + 1) as? DayMove
-      if (before != null && stay != null && after != null && transfer(before.trace, stay, after.trace, events, railways)) {
+      if (before != null && stay != null && after != null && transfer(before.trace, stay, after.trace, events, railways) &&
+        alongRails(before.legs.last(), railways) &&
+        alongRails(after.legs.first(), railways)
+      ) {
         joined[joined.lastIndex] = merge(before, stay, after, steps)
         i += 2
       } else {
@@ -134,14 +141,23 @@ object TransferStays {
 
   /**
    * 名前付きの場所が駅そのものか。駅の中の店を登録した場所は、そこに寄ったものとして残し、駅を登録した場所だけを乗り換えの対象にする。
-   * 名前が「駅」で終わるか、名前がなく（候補から選んだ施設）、中心が鉄道データの駅から [PLACE_STATION_M] 以内にあるものを駅とみなす。
+   * 名前が「駅」で終わる（「道の駅」は除く）か、名前がなく（候補から選んだ施設）、中心が鉄道データの駅から [PLACE_STATION_M] 以内にあるものを駅とみなす。
    */
   private fun stationPlace(
     place: KnownPlace,
     railways: RailNetwork,
   ): Boolean =
-    place.name.trim().endsWith("駅") ||
+    (place.name.trim().endsWith("駅") && !place.name.contains("道の駅")) ||
       (place.name.isBlank() && railways.stationsNear(place.latitude, place.longitude, PLACE_STATION_M).isNotEmpty())
+
+  /**
+   * 区切りの点が、どれも鉄道の駅から [OFF_RAIL_M] 以内にあるか。線路のない所を走ったバスや車の区切りを、電車の乗り換えとしてまとめないためである。
+   * 手段を分ける前の取り込みでは、バスや車も「乗り物」としか分からない。
+   */
+  private fun alongRails(
+    leg: Leg,
+    railways: RailNetwork,
+  ): Boolean = leg.path.all { railways.stationsNear(it.latitude, it.longitude, OFF_RAIL_M).isNotEmpty() }
 
   /**
    * 前の移動の出発点に戻る往復か。乗り換えなら先へ進むので、次の移動の着いた所は出発点より滞在の側にある。

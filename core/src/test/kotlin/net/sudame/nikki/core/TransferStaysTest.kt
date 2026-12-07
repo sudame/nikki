@@ -273,4 +273,20 @@ class TransferStaysTest {
     assertEquals(listOf(DayMove::class, DayStay::class), kinds(timeline))
     assertEquals(at(4) to at(4, 40), timeline.moves.single().let { it.startMs to it.endMs })
   }
+
+  @Test
+  fun `道の駅を登録した名前付きの場所はまとめない`() {
+    val roadside = KnownPlace(5, "見本の道の駅", spot(3_000.0).first, spot(3_000.0).second)
+    assertEquals(apart, kinds(day(places = listOf(roadside))))
+  }
+
+  @Test
+  fun `前後の区切りが鉄道の駅から大きく離れた所を通れば、電車ではないのでまとめない`() {
+    // 駅を出た後の乗り物が、どの駅からも 3km より離れた東の道を回って北の駅へ着いた。バスか車である
+    val detour = listOf(TimelineSegment.Path(listOf(at(9, 40) to point(0, northM = 4_500.0, eastM = 4_000.0).let { it.latitude to it.longitude })))
+    assertEquals(apart, kinds(day(before = "IN_VEHICLE", after = "IN_VEHICLE", extra = detour)))
+    // 線路のそばを走っていれば、これまでどおりまとめる
+    val along = listOf(TimelineSegment.Path(listOf(at(9, 40) to point(0, northM = 4_500.0, eastM = 200.0).let { it.latitude to it.longitude })))
+    assertEquals(joined, kinds(day(before = "IN_VEHICLE", after = "IN_VEHICLE", extra = along)))
+  }
 }
