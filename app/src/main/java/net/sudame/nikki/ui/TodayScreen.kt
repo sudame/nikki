@@ -159,6 +159,9 @@ data class TodayActions(
 /** 添えた一言を押したときの動き。行の中の深いところで使うので、引数で渡さずにここから取る。 */
 private val LocalOnNote = staticCompositionLocalOf<(Note) -> Unit> { {} }
 
+/** 薄く残した前の日の中身か。写真を押しても開かない。 */
+private val LocalInert = staticCompositionLocalOf { false }
+
 @Composable
 fun TodayScreen(
   state: UiState,
@@ -168,7 +171,12 @@ fun TodayScreen(
   // 日を移った直後は、新しい日を読み終えるまで、前に読み終えた日の中身を薄く残す。地図や一覧が消えて空の画面にならないようにする。
   // 見出しはすぐ新しい日にする。薄く残した中身は押しても何もしない（前の日のシートを新しい日の画面から開かない）
   val lastLoaded = remember { mutableStateOf<DayState?>(null) }
-  SideEffect { if (day.timeline != null) lastLoaded.value = day }
+  // 天気まで読み終えた日。見出しの天気の行の場所を空けるかを、この日に合わせる
+  val lastHeader = remember { mutableStateOf<DayState?>(null) }
+  SideEffect {
+    if (day.timeline != null) lastLoaded.value = day
+    if (day.timeline != null && !day.weatherLoading) lastHeader.value = day
+  }
   val stale = lastLoaded.value?.takeIf { day.timeline == null && !day.failed }
   val body = stale ?: day
   val fade = if (stale != null) Modifier.alpha(STALE_ALPHA) else Modifier
@@ -190,7 +198,7 @@ fun TodayScreen(
   val headerHeight = remember { mutableStateOf(0.dp) }
   val density = LocalDensity.current
 
-  CompositionLocalProvider(LocalOnNote provides if (stale != null) ({}) else actions.onNote) {
+  CompositionLocalProvider(LocalOnNote provides if (stale != null) ({}) else actions.onNote, LocalInert provides (stale != null)) {
     LazyColumn(
       state = listState,
       contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
@@ -199,7 +207,7 @@ fun TodayScreen(
       item(key = "header") {
         // 日を移った直後は、まとめも天気も予定もまだない。読み終えるまでは前に読み終えた見出しの高さを保ち、見出しが縮んでから伸びてちらつかないようにする
         Column(Modifier.keepHeight(day.headerLoading, headerHeight, density)) {
-          DayHeader(day, isToday, actions.onPrev, actions.onNext)
+          DayHeader(day, isToday, lastHeader.value, actions.onPrev, actions.onNext)
           HeaderEvents(day.events, HEADER_EVENTS in day.openEvents, day.date, state.zone) { actions.onToggleEvents(HEADER_EVENTS) }
         }
       }
@@ -293,6 +301,7 @@ private fun Modifier.keepHeight(
 private fun DayHeader(
   day: DayState,
   isToday: Boolean,
+  kept: DayState?,
   onPrev: () -> Unit,
   onNext: () -> Unit,
 ) {
@@ -314,21 +323,28 @@ private fun DayHeader(
           Holidays.nameOf(date),
           day.weather?.let(Weathers::dayText),
         )
-      // 天気を引いている間は、天気の行と出典の行の場所を空けておく。中身が上に詰まって「‹」「›」が上下に跳ね、続けて押すと外れるためである
+      // 天気を引いている間は、前に読み終えた日に出ていた天気の行と出典の行の場所を空けておく。
+      // 中身が上に詰まったり下に伸びたりして「‹」「›」が上下に跳ね、続けて押すと外れるためである
       val waiting = day.weatherLoading && day.weather == null
       when {
         about.isNotEmpty() -> DotLine(about, Modifier.padding(top = 2.dp), center = true)
-        waiting -> Text(" ", fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+        waiting && kept?.hasAboutLine == true -> Text(" ", fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
       }
       // Open-Meteo の利用条件で、天気を出すところに出典を添える
       when {
-        day.weather != null || day.rain.isNotEmpty() -> OpenMeteoAttribution()
-        waiting -> Text(" ", fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
+        day.hasAttribution -> OpenMeteoAttribution()
+        waiting && kept?.hasAttribution == true -> Text(" ", fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
       }
     }
     NavButton("›", enabled = !isToday, onNext)
   }
 }
+
+/** 見出しに祝日か天気の行を出すか。 */
+private val DayState.hasAboutLine: Boolean get() = Holidays.nameOf(date) != null || weather != null
+
+/** 見出しに天気の出典を添えるか。 */
+private val DayState.hasAttribution: Boolean get() = weather != null || rain.isNotEmpty()
 
 /**
  * 「8,432歩 · 移動 12km · 電車 45分 · 4か所」。歩数だけを目立たせ、残りは小さく添える。
@@ -863,11 +879,12 @@ fun PhotoStrip(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val inert = LocalInert.current
   Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
     photos.forEach { photo ->
       Thumbnail(
         photo.id,
-        Modifier.size(76.dp).clickable {
+        Modifier.size(76.dp).clickable(enabled = !inert) {
           val intent =
             Intent(Intent.ACTION_VIEW)
               .setDataAndType(PhotoSource.uri(photo.id), "image/*")

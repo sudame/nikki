@@ -408,7 +408,8 @@ class MainViewModel(
       viewModelScope.launch {
         // 1 日の一言は端末の DB だけから読むので、時間のかかるタイムラインより先に出す
         val dayNote = withContext(Dispatchers.IO) { app.repository.dayNote(date) }
-        updateDay(date) { it.copy(dayNote = dayNote, dayNoteLoaded = true) }
+        // 一言やタイムラインを書き換えた直後に読み直すときは、まだ前の中身が出ている。組み直すまでは覚えない
+        updateDay(date, keep = false) { it.copy(dayNote = dayNote, dayNoteLoaded = true) }
         // 日の出と日の入りも、タイムラインと一緒に IO で求める。メインスレッドで計算しない
         val (timeline, sun) =
           try {
@@ -421,7 +422,7 @@ class MainViewModel(
           } catch (e: Exception) {
             Log.w(TAG, "タイムラインを組み立てられなかった", e)
             // 前に読んだ予定を残すと、カレンダーで消した予定が出続ける
-            updateDay(date) { it.copy(events = DayEvents(), weatherLoading = false, eventsLoading = false, failed = true) }
+            updateDay(date, keep = false) { it.copy(events = DayEvents(), weatherLoading = false, eventsLoading = false, failed = true) }
             return@launch
           }
         val stays = timeline.stays.map { it.trace }
@@ -429,29 +430,34 @@ class MainViewModel(
         updateDay(date) {
           it.copy(timeline = timeline, sun = sun, failed = false, weatherLoading = it.weatherLoading && Weathers.spots(stays).isNotEmpty())
         }
-        // 天気の問い合わせと名前引きを、睡眠や予定を読むのと並べて走らせる。どれかが遅くても、ほかを待たせない
+        // 天気の問い合わせを、予定を読んだり名前を引いたりするのと並べて走らせる。どれかが遅くても、ほかを待たせない
         launch { loadWeather(date, stays, traces) }
-        launch { nameStays(date, timeline, periodic) }
         val sleep = withContext(Dispatchers.IO) { readSleep(date) }
         updateDay(date) { it.copy(sleep = sleep) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
         updateDay(date) { it.copy(events = events, eventsLoading = false) }
+        // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める。
         // 判定やふり返りが失敗しても、印やふり返りを出さないだけにし、タイムラインはそのまま出す
-        extra("はじめて来た場所を確かめられなかった") { markFirstVisits(date, timeline) }
-        extra("1 年前の今日を組み立てられなかった") { loadYearsAgo(date) }
+        launch {
+          extra("はじめて来た場所を確かめられなかった") { markFirstVisits(date, timeline) }
+          extra("1 年前の今日を組み立てられなかった") { loadYearsAgo(date) }
+        }
+        // 名前引きは、睡眠と予定を読み終えてから始める。「‹」を続けて押して素通りした日には、Places API へ問い合わせないためである
+        nameStays(date, timeline, periodic)
       }
   }
 
   /**
-   * いま見ている日が [date] のときだけ、その中身を [block] で変え、変えた中身を覚える（[dayCache]）。
+   * いま見ている日が [date] のときだけ、その中身を [block] で変える。[keep] なら、変えた中身を覚える（[dayCache]）。
    * 日を移ったあとに届いた前の日の結果を、新しい日の画面に入れないためである。
    */
   private fun updateDay(
     date: LocalDate,
+    keep: Boolean = true,
     block: (DayState) -> DayState,
   ) {
     val updated = _state.updateAndGet { if (it.day.date != date) it else it.copy(day = block(it.day)) }
-    if (updated.day.date == date) dayCache.put(updated.day)
+    if (keep && updated.day.date == date) dayCache.put(updated.day)
   }
 
   private suspend fun extra(

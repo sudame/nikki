@@ -109,6 +109,17 @@ class TodayHeaderTest {
     assertEquals(before, compose.onNodeWithText("‹").getUnclippedBoundsInRoot())
   }
 
+  /** 天気のない日から移ったときは、天気の行の場所を空けない。空けると矢印が下へずれる。 */
+  @Test
+  fun arrowsStayPutWhenComingFromDayWithoutWeather() {
+    var day by mutableStateOf(FakeDays.normalDay)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
+    val before = compose.onNodeWithText("‹").getUnclippedBoundsInRoot()
+
+    day = loadingDay(FakeDays.date.minusDays(1))
+    assertEquals(before, compose.onNodeWithText("‹").getUnclippedBoundsInRoot())
+  }
+
   /** #76：日を移ったら見出しはすぐ新しい日にし、中身は読み終えるまで前の日のものを薄く残す。 */
   @Test
   fun previousDayStaysUntilNewDayLoads() {
