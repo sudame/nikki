@@ -1,6 +1,5 @@
 package net.sudame.nikki.ui
 
-import net.sudame.nikki.core.KnownPlace
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.LocalDate
@@ -89,61 +88,17 @@ class StayNamingTest {
   }
 
   @Test
-  fun `本人が名前を付けた場所を消したら、名前がなかった滞在でも引き直す`() {
-    // 本人が名前を付けた滞在は、自動の名前を引かないので「名前がなかった」と覚える
-    val home = KnownPlace(1, "架空の家", 35.0, 139.0)
+  fun `場所を書き換えて覚えを消したら、名前がなかった滞在も名前が入っていた滞在も引き直す`() {
+    // 本人が名前を付けた場所にいる滞在は、自動の名前を引かないので「名前がなかった」と覚える
     val naming = StayNaming()
-    naming.finished(cafe.copy(place = home), named = false)
-    assertEquals(emptyList<NamingKey>(), naming.pending(listOf(cafe.copy(place = home)), shown = emptySet()))
+    naming.finished(cafe, named = false)
+    naming.finished(park.copy(ongoing = true), named = false)
+    naming.finished(bench, named = true)
+    val shown = setOf(bench.startMs)
+    assertEquals(emptyList<NamingKey>(), naming.pending(listOf(cafe, park.copy(ongoing = true), bench), shown))
 
-    // 場所を消したあとの読み直しが、引き終える前に定期の読み直しで取り消された
-    assertEquals(listOf(cafe), naming.pending(listOf(cafe), shown = emptySet()))
-  }
-
-  @Test
-  fun `本人が名前を付けた場所を候補から選んだ場所に変えたら、名前がなかった滞在でも引き直す`() {
-    val home = KnownPlace(1, "架空の家", 35.0, 139.0)
-    val naming = StayNaming()
-    naming.finished(cafe.copy(place = home), named = false)
-
-    // 候補を選ぶと、同じ場所の名前を空にして場所 ID を覚える
-    val picked = cafe.copy(place = home.copy(name = "", placeId = "架空の場所 ID"))
-    assertEquals(listOf(picked), naming.pending(listOf(picked), shown = emptySet()))
-  }
-
-  @Test
-  fun `続いている滞在は、場所が変わっても定期の読み直しで引き直さない`() {
-    // 続いている滞在は点が増えるたびに中心が動き、名前付きの場所の半径を出入りする。そのたびに Places を引かない
-    val home = KnownPlace(1, "架空の家", 35.0, 139.0)
-    val ongoing = cafe.copy(ongoing = true)
-    val naming = StayNaming()
-    naming.finished(ongoing.copy(place = home), named = false)
-
-    assertEquals(emptyList<NamingKey>(), naming.pending(listOf(ongoing), shown = emptySet()))
-    assertEquals(emptyList<NamingKey>(), naming.pending(listOf(ongoing.copy(place = home)), shown = emptySet()))
-    // 終わったら、1 回だけ引き直す
-    assertEquals(listOf(cafe), naming.pending(listOf(cafe), shown = emptySet()))
-  }
-
-  @Test
-  fun `候補から選んだ場所に変えたら、前の自動の名前が入っていても引き直す`() {
-    val naming = StayNaming()
-    naming.finished(cafe, named = true)
-    val shown = setOf(cafe.startMs)
-    assertEquals(emptyList<NamingKey>(), naming.pending(listOf(cafe), shown))
-
-    val picked = cafe.copy(place = KnownPlace(2, "", 35.0, 139.0, placeId = "架空の場所 ID"))
-    assertEquals(listOf(picked), naming.pending(listOf(picked), shown))
-  }
-
-  @Test
-  fun `場所を変えてから前の場所に戻したら、前の場所で引いた覚えを使わない`() {
-    val y = cafe.copy(place = KnownPlace(2, "", 35.0, 139.0, placeId = "架空の場所 Y"))
-    val z = cafe.copy(place = KnownPlace(2, "", 35.0, 139.0, placeId = "架空の場所 Z"))
-    val naming = StayNaming()
-    naming.finished(y, named = true)
-    naming.finished(z, named = true)
-    // Z の名前が入ったまま Y に戻し、その読み直しが取り消された
-    assertEquals(listOf(y), naming.pending(listOf(y), shown = setOf(cafe.startMs)))
+    // 場所を消した・候補から選んだ場所に変えたあとの読み直しが、引き終える前に定期の読み直しで取り消された
+    naming.forget()
+    assertEquals(listOf(cafe, park.copy(ongoing = true), bench), naming.pending(listOf(cafe, park.copy(ongoing = true), bench), shown))
   }
 }
