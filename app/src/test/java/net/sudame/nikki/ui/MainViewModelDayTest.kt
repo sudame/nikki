@@ -184,6 +184,103 @@ class MainViewModelDayTest {
     assertTrue(glance in day.yearsAgoNamed)
   }
 
+  /** 1 年前の同じ日に、本人が名前を付けた場所にいた点を入れる。 */
+  private fun stayYearAgo(daysAgo: Int) {
+    val past = today.minusDays(daysAgo.toLong()).minusYears(1)
+    app.repository.addPlace("架空の公園", 35.5, 139.5)
+    val start = DayClock.startOf(past, zone) + 6 * 3_600_000L
+    for (i in 0..12) app.repository.addPoint(LocationPoint(start + i * 10 * 60_000L, 35.5, 139.5, 10f))
+  }
+
+  @Test
+  fun yearsAgoNamingIsDroppedWhenPassingThrough() {
+    stayOn(1)
+    stayYearAgo(1)
+    viewModel.selectDate(today.minusDays(1))
+    waitUntil { day.yearsAgo.isNotEmpty() && !day.eventsLoading }
+    val glance = day.yearsAgo.single()
+    viewModel.selectDate(today.minusDays(2))
+    waitUntil { day.timeline != null && !day.eventsLoading }
+
+    // 覚えた日へ戻り、ふり返りの行が出た。名前引きは、その日を読み終えるまで待つ
+    viewModel.selectDate(today.minusDays(1))
+    viewModel.nameYearsAgo(glance)
+    stepUntil(rounds = 2) { false }
+    assertTrue(glance !in day.yearsAgoNamed)
+
+    // 読み終える前に、まだ開いていない日へ移る
+    viewModel.selectDate(today.minusDays(3))
+    waitUntil { day.timeline != null && !day.eventsLoading }
+    assertNotNull(day.timeline)
+    waitUntil { false }
+
+    // 素通りした日のふり返りは、移った先で名前を引かない
+    assertTrue(day.yearsAgoNamed.isEmpty())
+  }
+
+  @Test
+  fun dayIsNotKeptBeforeRebuiltTimelineArrives() {
+    stayOn(1)
+    stayYearAgo(1)
+    stayOn(2)
+    viewModel.selectDate(today.minusDays(1))
+    waitUntil { day.yearsAgo.isNotEmpty() && !day.eventsLoading }
+    // ふり返りの行はまだ画面に出ていないので、名前は引いていない
+    waitUntil { false }
+    val glance = day.yearsAgo.single()
+    assertTrue(glance !in day.yearsAgoNamed)
+    val place = app.repository.places().single { it.name == "架空の場所 1" }
+
+    // ふり返りの行が出たのと同時に、場所の名前を変えた。組み直したタイムラインが届く前に、ふり返りの名前を引き終える
+    viewModel.nameYearsAgo(glance)
+    viewModel.renamePlace(place, "架空の場所 新")
+    stepUntil { glance in day.yearsAgoNamed }
+    assertTrue(glance in day.yearsAgoNamed)
+    assertEquals(listOf("架空の場所 1"), shownStays())
+
+    // 届く前に別の日へ移って戻っても、名前を変える前の中身は出ない
+    viewModel.selectDate(today.minusDays(2))
+    viewModel.selectDate(today.minusDays(1))
+    assertNull(day.timeline)
+  }
+
+  @Test
+  fun rebuiltDayIsNotKeptBeforeEventsAreRead() {
+    stayOn(1)
+    stayOn(2)
+    viewModel.selectDate(today.minusDays(1))
+    waitUntil { day.timeline != null && !day.eventsLoading }
+    waitUntil { false }
+    val place = app.repository.places().single { it.name == "架空の場所 1" }
+
+    // 場所の名前を変えた。組み直したタイムラインが届いた直後、予定を読み終える前に別の日へ移る
+    viewModel.renamePlace(place, "架空の場所 新")
+    stepUntil { shownStays() == listOf("架空の場所 新") }
+    assertEquals(listOf("架空の場所 新"), shownStays())
+    viewModel.selectDate(today.minusDays(2))
+
+    // 予定は選び直す前のものが残っているかもしれないので、戻ったときに覚えから出さない
+    viewModel.selectDate(today.minusDays(1))
+    assertNull(day.timeline)
+  }
+
+  /**
+   * 裏の読み込みが終わるのを待ってから、メインのスレッドにたまった仕事を 1 つずつ回し、[condition] になったらすぐ止める。
+   * 待って回すのを 1 回として、[rounds] 回まで繰り返す。
+   * 名前引きと組み直しのどちらが先に画面へ届くかを、テストの側で決めるためである。
+   */
+  private fun stepUntil(
+    rounds: Int = 30,
+    condition: () -> Boolean,
+  ) {
+    val looper = shadowOf(Looper.getMainLooper())
+    repeat(rounds) {
+      Thread.sleep(200)
+      while (!condition() && !looper.isIdle) looper.runOneTask()
+      if (condition()) return
+    }
+  }
+
   private fun waitUntil(condition: () -> Boolean) {
     repeat(300) {
       shadowOf(Looper.getMainLooper()).idle()
