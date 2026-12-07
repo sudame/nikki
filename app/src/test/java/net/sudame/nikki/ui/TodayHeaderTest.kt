@@ -89,6 +89,59 @@ class TodayHeaderTest {
     assertEquals(before, loading)
   }
 
+  /** #65：天気の行がまだないうちも、見出しの中身の位置を保つ。「‹」を続けて押しても外れない。 */
+  @Test
+  fun arrowsStayPutWhileWeatherLoads() {
+    var day by mutableStateOf(HeaderDays.weatherDay)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
+    val before = compose.onNodeWithText("‹").getUnclippedBoundsInRoot()
+
+    val previous = FakeDays.date.minusDays(1)
+    day = loadingDay(previous)
+    assertEquals(before, compose.onNodeWithText("‹").getUnclippedBoundsInRoot())
+
+    // タイムラインを読み終え、天気はまだ引いている
+    day = FakeDays.normalDay.copy(date = previous, weatherLoading = true)
+    assertEquals(before, compose.onNodeWithText("‹").getUnclippedBoundsInRoot())
+
+    // 天気が届いても動かない
+    day = HeaderDays.weatherDay.copy(date = previous)
+    assertEquals(before, compose.onNodeWithText("‹").getUnclippedBoundsInRoot())
+  }
+
+  /** #76：日を移ったら見出しはすぐ新しい日にし、中身は読み終えるまで前の日のものを薄く残す。 */
+  @Test
+  fun previousDayStaysUntilNewDayLoads() {
+    var rowTaps = 0
+    val actions = noTodayActions.copy(onRow = { rowTaps++ })
+    var day by mutableStateOf(FakeDays.normalDay)
+    compose.setScreen { TodayScreen(FakeDays.state(day), actions) }
+    compose.onNodeWithText("喫茶こもれび").assertIsDisplayed()
+
+    val previous = FakeDays.date.minusDays(1)
+    day = loadingDay(previous)
+    compose.onNodeWithText(Format.date(previous)).assertIsDisplayed()
+    compose.onNodeWithText(Format.date(FakeDays.date)).assertDoesNotExist()
+    // 前の日の行は残すが、押しても前の日のシートを開かない
+    compose.onNodeWithText("喫茶こもれび").assertIsDisplayed().performClick()
+    assertEquals(0, rowTaps)
+
+    // 読み終えたら、新しい日の中身に差し替える
+    day = HeaderDays.holidayDay.copy(date = previous)
+    compose.onNodeWithText("喫茶こもれび").assertDoesNotExist()
+    compose.onNodeWithText("川沿いの広場").assertIsDisplayed().performClick()
+    assertEquals(1, rowTaps)
+  }
+
+  @Test
+  fun previousDayIsDroppedWhenNewDayFails() {
+    var day by mutableStateOf(FakeDays.normalDay)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
+
+    day = loadingDay(FakeDays.date.minusDays(1)).copy(failed = true, weatherLoading = false, eventsLoading = false)
+    compose.onNodeWithText("喫茶こもれび").assertDoesNotExist()
+  }
+
   @Test
   @Config(qualifiers = "w360dp-h640dp-xhdpi")
   fun headerKeepsItsHeightAfterScrollingAway() {

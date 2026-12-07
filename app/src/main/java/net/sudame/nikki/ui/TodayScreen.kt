@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -42,6 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -132,6 +134,9 @@ private fun rememberNow(
 
 private val ROW_GAP = 12.dp
 
+/** 日を移って読み終えるまで、前の日の中身を残す薄さ。 */
+private const val STALE_ALPHA = 0.4f
+
 private const val OPEN_METEO_URL = "https://open-meteo.com/"
 
 data class TodayActions(
@@ -160,22 +165,32 @@ fun TodayScreen(
   actions: TodayActions,
 ) {
   val day = state.day
-  val timeline = day.timeline
+  // 日を移った直後は、新しい日を読み終えるまで、前に読み終えた日の中身を薄く残す。地図や一覧が消えて空の画面にならないようにする。
+  // 見出しはすぐ新しい日にする。薄く残した中身は押しても何もしない（前の日のシートを新しい日の画面から開かない）
+  val lastLoaded = remember { mutableStateOf<DayState?>(null) }
+  SideEffect { if (day.timeline != null) lastLoaded.value = day }
+  val stale = lastLoaded.value?.takeIf { day.timeline == null && !day.failed }
+  val body = stale ?: day
+  val fade = if (stale != null) Modifier.alpha(STALE_ALPHA) else Modifier
+  val onRow: (TraceRow) -> Unit = if (stale != null) ({}) else actions.onRow
+  val onToggleEvents: (Long) -> Unit = if (stale != null) ({}) else actions.onToggleEvents
+  val timeline = body.timeline
   // どの足どりを行にするか、写真と一言をどの行に添え、時刻の点（就寝と起床、日の出と日の入り、雨の降り始めとやみ）をどの行の上下に並べるかは、画面の側で決める
-  val dayRows = timeline?.let { TimelineRows.of(it, day.sleep + day.sun + day.rain) }
+  val dayRows = timeline?.let { TimelineRows.of(it, body.sleep + body.sun + body.rain) }
   val rows = dayRows?.rows.orEmpty()
   val listState = rememberLazyListState()
   val scope = rememberCoroutineScope()
   val isToday = day.date == state.today
+  val bodyIsToday = body.date == state.today
   val showSetup = isToday && !state.setup.essential
   // 時間の棒を押したときに飛ぶ先を数えるため、タイムラインより前に並ぶ行の数を持っておく
   val leading = 3 + (if (showSetup) 1 else 0)
-  val now = rememberNow(ticking = isToday, key = timeline)
+  val now = rememberNow(ticking = bodyIsToday, key = timeline)
   // 見出しが一覧の外へ流れても（1 年前の行から日を移るときなど）、前に読み終えた見出しの高さを覚えておく
   val headerHeight = remember { mutableStateOf(0.dp) }
   val density = LocalDensity.current
 
-  CompositionLocalProvider(LocalOnNote provides actions.onNote) {
+  CompositionLocalProvider(LocalOnNote provides if (stale != null) ({}) else actions.onNote) {
     LazyColumn(
       state = listState,
       contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
@@ -189,62 +204,64 @@ fun TodayScreen(
         }
       }
       item(key = "bars") {
-        HourlyBars(timeline?.hourlySteps.orEmpty()) { hour ->
-          val t = timeline ?: return@HourlyBars
+        HourlyBars(timeline?.hourlySteps.orEmpty(), fade) { hour ->
+          val t = timeline?.takeIf { stale == null } ?: return@HourlyBars
           val at = t.startMs + hour * 3_600_000L
           val index = rows.indexOfFirst { it.endMs > at }
           if (index >= 0) scope.launch { listState.animateScrollToItem(leading + index) }
         }
       }
-      item(key = "map") { DayMap(timeline) }
+      item(key = "map") { Box(fade) { DayMap(timeline) } }
       if (showSetup) item(key = "setup") { SetupCard(state.setup, actions.setup) }
 
       if (dayRows != null) {
         itemsIndexed(rows, key = { _, it -> "${it.trace::class.simpleName}-${it.startMs}" }) { index, row ->
           // 時刻の点は行の中に入れず、行のすぐ上と下に細い行で並べる。時間の棒から飛ぶ先の数がずれないよう、同じ item に入れる
-          Column {
+          Column(fade) {
             val line = railLine(row.trace)
-            val ongoing = row.trace is DayStay && isToday && index == rows.lastIndex && now - row.endMs < NOW_WINDOW_MS
+            val ongoing = row.trace is DayStay && bodyIsToday && index == rows.lastIndex && now - row.endMs < NOW_WINDOW_MS
             // いまも続いている滞在は、最後の点ではなくいまの時刻まで伸ばす
             val endMs = if (ongoing) now.coerceIn(row.endMs, timeline.endMs) else row.endMs
             val inside = row.startMs..endMs
-            MarkRows(row.marksAbove, line, inside, day.date, state.zone, top = false, bottom = false)
+            MarkRows(row.marksAbove, line, inside, body.date, state.zone, top = false, bottom = false)
             when (val trace = row.trace) {
               is DayStay -> {
                 StayRow(
                   trace,
                   row,
                   endMs,
-                  day.names[row.startMs],
-                  day.events.byStay[row.startMs].orEmpty(),
-                  row.startMs in day.openEvents,
-                  row.startMs in day.firstVisits,
+                  body.names[row.startMs],
+                  body.events.byStay[row.startMs].orEmpty(),
+                  row.startMs in body.openEvents,
+                  row.startMs in body.firstVisits,
                   ongoing,
-                  day.date,
+                  body.date,
                   state.zone,
-                  onToggleEvents = { actions.onToggleEvents(row.startMs) },
-                ) { actions.onRow(row) }
+                  onToggleEvents = { onToggleEvents(row.startMs) },
+                ) { onRow(row) }
               }
 
               is DayMove -> {
-                MoveRow(trace, row, day.date, state.zone) { actions.onRow(row) }
+                MoveRow(trace, row, body.date, state.zone) { onRow(row) }
               }
 
               is DayGap -> {
-                GapRow(row, day.date, state.zone) { actions.onRow(row) }
+                GapRow(row, body.date, state.zone) { onRow(row) }
               }
             }
-            MarkRows(row.marksBelow, line, inside, day.date, state.zone, top = false, bottom = true)
+            MarkRows(row.marksBelow, line, inside, body.date, state.zone, top = false, bottom = true)
           }
         }
         if (rows.isEmpty()) {
           // 行のない日も、1 日まるごとの記録なしを押せば一言を書ける
           val whole = TraceRow(timeline.traces.first(), notes = dayRows.looseNotes)
-          item(key = "empty") { EmptyDay(isToday) { actions.onRow(whole) } }
+          item(key = "empty") { Column(fade) { EmptyDay(bodyIsToday) { onRow(whole) } } }
         }
-        if (dayRows.looseMarks.isNotEmpty()) item(key = "marks") { MarkRows(dayRows.looseMarks, null, null, day.date, state.zone, top = false, bottom = false) }
+        if (dayRows.looseMarks.isNotEmpty()) {
+          item(key = "marks") { Column(fade) { MarkRows(dayRows.looseMarks, null, null, body.date, state.zone, top = false, bottom = false) } }
+        }
         if (dayRows.loosePhotos.isNotEmpty() || dayRows.looseNotes.isNotEmpty()) {
-          item(key = "loose") { LooseCard(dayRows.loosePhotos, dayRows.looseNotes) }
+          item(key = "loose") { Column(fade) { LooseCard(dayRows.loosePhotos, dayRows.looseNotes) } }
         }
       }
       item(key = "dayNote") { DayNoteCard(day.dayNote, day.dayNoteLoaded, actions.onDayNote) }
@@ -297,9 +314,17 @@ private fun DayHeader(
           Holidays.nameOf(date),
           day.weather?.let(Weathers::dayText),
         )
-      if (about.isNotEmpty()) DotLine(about, Modifier.padding(top = 2.dp), center = true)
+      // 天気を引いている間は、天気の行と出典の行の場所を空けておく。中身が上に詰まって「‹」「›」が上下に跳ね、続けて押すと外れるためである
+      val waiting = day.weatherLoading && day.weather == null
+      when {
+        about.isNotEmpty() -> DotLine(about, Modifier.padding(top = 2.dp), center = true)
+        waiting -> Text(" ", fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+      }
       // Open-Meteo の利用条件で、天気を出すところに出典を添える
-      if (day.weather != null || day.rain.isNotEmpty()) OpenMeteoAttribution()
+      when {
+        day.weather != null || day.rain.isNotEmpty() -> OpenMeteoAttribution()
+        waiting -> Text(" ", fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
+      }
     }
     NavButton("›", enabled = !isToday, onNext)
   }
@@ -449,9 +474,10 @@ private fun NavButton(
 @Composable
 private fun HourlyBars(
   hourly: List<Long>,
+  modifier: Modifier = Modifier,
   onHour: (Int) -> Unit,
 ) {
-  Card {
+  Card(modifier) {
     val max = (hourly.maxOrNull() ?: 0L).coerceAtLeast(1L)
     val count = hourly.size.coerceAtLeast(24)
     Canvas(

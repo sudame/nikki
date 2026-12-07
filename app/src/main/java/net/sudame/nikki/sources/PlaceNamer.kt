@@ -3,6 +3,8 @@ package net.sudame.nikki.sources
 import android.content.Context
 import android.location.Address
 import android.location.Geocoder
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import net.sudame.nikki.core.AddressParts
 import net.sudame.nikki.core.AutoPick
@@ -57,6 +59,10 @@ class PlaceNamer(
   /**
    * 滞在の名前と、それが Places API から引いたもの（帰属の表示が要る）かどうか。
    * [stay] があれば、近くの施設を規則で決めにくいときに Jev に選ばせる。
+   *
+   * 呼んだ側が取り消されたら（日を移ったときなど）、次の問い合わせを始める前にやめる。
+   * 名前を引くのは 1 つずつなので、取り消した名前引きが続くと、次の日の名前がその後ろで待たされる。
+   * 引いた結果を覚える（`names` や `place_ref` に入れる）前にはやめない。やめると、次に開いたときに同じ問い合わせをし直すことになる。
    */
   suspend fun name(
     latitude: Double,
@@ -64,10 +70,13 @@ class PlaceNamer(
     placeId: String? = null,
     stay: Stay? = null,
   ): PlaceName? {
+    stopIfCancelled()
     if (places.available() && !denied) {
       if (placeId != null) (lookupName(placeId) as? Lookup.Found)?.let { return PlaceName(it.value, fromGoogle = true) }
+      stopIfCancelled()
       val key = PlaceNames.placeKey(latitude, longitude)
       nearestPlaceId(key, latitude, longitude, stay)?.let { id ->
+        stopIfCancelled()
         when (val result = lookupName(id)) {
           is Lookup.Found -> return PlaceName(result.value, fromGoogle = true)
 
@@ -78,8 +87,11 @@ class PlaceNamer(
         }
       }
     }
+    stopIfCancelled()
     return geocoded(latitude, longitude)?.let { PlaceName(ShownOnly(it), fromGoogle = false) }
   }
+
+  private suspend fun stopIfCancelled() = currentCoroutineContext().ensureActive()
 
   /** 名前付きの場所に覚えた場所 ID から、施設の名前を引く。引けなければ null。 */
   fun nameOf(placeId: String): ShownOnly? {
