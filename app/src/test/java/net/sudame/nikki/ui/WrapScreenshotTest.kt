@@ -1,6 +1,7 @@
 package net.sudame.nikki.ui
 
 import android.app.Application
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -90,5 +91,23 @@ class WrapScreenshotTest {
   fun katakanaDayLargeFont() {
     RuntimeEnvironment.setFontScale(1.3f)
     capture("katakana_day_large_font", WrapDays.katakanaDay)
+  }
+
+  /** 今いる滞在のカタカナの名前。「いまここ」の分だけ狭い欄でも、連なりの途中で折り返さない。 */
+  private fun captureNow(name: String) {
+    val state = FakeDays.state(WrapDays.katakanaNowDay).copy(today = FakeDays.date, setup = Setup(location = true, background = true, notifications = true))
+    compose.setScreen {
+      CompositionLocalProvider(LocalClock provides { FakeDays.at(10, 5) }) { TodayScreen(state, noTodayActions) }
+    }
+    compose.onRoot().captureRoboImage("today/today_$name.png")
+  }
+
+  @Test
+  fun katakanaNow() = captureNow("katakana_now")
+
+  @Test
+  fun katakanaNowLargeFont() {
+    RuntimeEnvironment.setFontScale(1.3f)
+    captureNow("katakana_now_large_font")
   }
 }

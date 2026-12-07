@@ -56,4 +56,16 @@ object WrapDays {
       dayNoteLoaded = true,
     )
   }
+
+  /** [katakanaDay] の最後の滞在が、いまも続いている日。名前の右に「いまここ」が並び、名前の欄が狭くなる。 */
+  val katakanaNowDay: DayState by lazy {
+    val home = stay(at(4), at(9), place = known("自宅"))
+    val walk = move(at(9), at(9, 30), MoveMode.WALK, 0.01)
+    val hall = stay(at(9, 30), at(10), dLat = 0.01, place = known("架空ソラリエ・ノクタン館"))
+    DayState(
+      date = FakeDays.date,
+      timeline = FakeDays.timeline(listOf(home, walk, hall)),
+      dayNoteLoaded = true,
+    )
+  }
 }

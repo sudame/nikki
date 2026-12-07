@@ -645,7 +645,8 @@ private fun StayName(
   modifier: Modifier = Modifier,
 ) {
   val plain = if (first) "$name $FIRST_VISIT" else name
-  val glued = remember(name) { gluedWords(name) }
+  val fit = rememberLineFit(16.sp, FontWeight.Bold)
+  val glued = remember(name, fit, fit.key) { gluedWords(name, fit::fits) }
   Text(
     buildAnnotatedString {
       append(glued)
@@ -658,7 +659,7 @@ private fun StayName(
     fontSize = 16.sp,
     fontWeight = FontWeight.Bold,
     color = Palette.ink,
-    modifier = modifier.clearAndSetSemantics { text = AnnotatedString(plain) },
+    modifier = modifier.then(fit.modifier).clearAndSetSemantics { text = AnnotatedString(plain) },
   )
 }
 
@@ -1013,12 +1014,16 @@ private fun YearsAgoRow(
     if (labels.isNotEmpty()) {
       val plain = labels.joinToString("、")
       // 名前は語の切れ目で折り返し、長い施設名が語の途中で割れないようにする。「、」は前の名前に付けて、行の頭に来ないようにする
-      val glued = remember(labels) { labels.mapIndexed { i, name -> gluedWords(name) + if (i < labels.lastIndex) "\u2060、" else "" }.joinToString("") }
+      val fit = rememberLineFit(14.sp)
+      val glued =
+        remember(labels, fit, fit.key) {
+          labels.mapIndexed { i, name -> gluedWords(name, fit::fits) + if (i < labels.lastIndex) "\u2060、" else "" }.joinToString("")
+        }
       Text(
         glued,
         fontSize = 14.sp,
         color = Palette.ink,
-        modifier = Modifier.padding(top = 2.dp).clearAndSetSemantics { text = AnnotatedString(plain) },
+        modifier = Modifier.padding(top = 2.dp).then(fit.modifier).clearAndSetSemantics { text = AnnotatedString(plain) },
       )
     }
     // Places API から引いた名前があれば、規約どおり帰属を添える
