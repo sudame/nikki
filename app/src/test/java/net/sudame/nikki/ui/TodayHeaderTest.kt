@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -48,12 +49,12 @@ class TodayHeaderTest {
 
     compose.onNodeWithText("小雨 最高15℃ 最低8℃", substring = true).assertIsDisplayed()
     compose.onNodeWithText("天気 Open-Meteo.com").assertIsDisplayed()
-    // 日の出と日の入りは見出しに出さず、タイムラインの行に添える
+    // 日の出と日の入りは見出しに出さず、タイムラインの細い行に出す
     assertEquals(0, compose.onAllNodesWithTextCount("日の出"))
     assertEquals(0, compose.onAllNodesWithTextCount("日の入り"))
   }
 
-  /** 滞在の行には天気を出さない。雨の移り変わりは、点のできごととして行に添える。 */
+  /** 滞在の行には天気を出さない。雨の移り変わりは、点のできごととしてタイムラインの細い行に出す。 */
   @Test
   fun stayRowHasNoWeather() {
     show(HeaderDays.weatherDay)
@@ -87,6 +88,114 @@ class TodayHeaderTest {
 
     // 見出しの下の歩数の棒が、読み込みの間も上下しない
     assertEquals(before, loading)
+  }
+
+  /** #65：天気の行がまだないうちも、見出しの中身の位置を保つ。「‹」を続けて押しても外れない。 */
+  @Test
+  fun arrowsStayPutWhileWeatherLoads() {
+    var day by mutableStateOf(HeaderDays.weatherDay)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
+    val before = compose.onNodeWithText("‹").getUnclippedBoundsInRoot()
+
+    val previous = FakeDays.date.minusDays(1)
+    day = loadingDay(previous)
+    assertEquals(before, compose.onNodeWithText("‹").getUnclippedBoundsInRoot())
+
+    // タイムラインを読み終え、天気はまだ引いている
+    day = FakeDays.normalDay.copy(date = previous, weatherLoading = true)
+    assertEquals(before, compose.onNodeWithText("‹").getUnclippedBoundsInRoot())
+
+    // 天気が届いても動かない
+    day = HeaderDays.weatherDay.copy(date = previous)
+    assertEquals(before, compose.onNodeWithText("‹").getUnclippedBoundsInRoot())
+  }
+
+  /** 天気のない日から移ったときは、天気の行の場所を空けない。空けると矢印が下へずれる。 */
+  @Test
+  fun arrowsStayPutWhenComingFromDayWithoutWeather() {
+    var day by mutableStateOf(FakeDays.normalDay)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
+    val before = compose.onNodeWithText("‹").getUnclippedBoundsInRoot()
+
+    day = loadingDay(FakeDays.date.minusDays(1))
+    assertEquals(before, compose.onNodeWithText("‹").getUnclippedBoundsInRoot())
+  }
+
+  /** 下まで送ったまま日を移ったら、一覧を一番上へ戻し、新しい日の見出しを出す。 */
+  @Test
+  @Config(qualifiers = "w360dp-h640dp-xhdpi")
+  fun movingToAnotherDayScrollsBackToTop() {
+    var day by mutableStateOf(HeaderDays.weatherDay)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("きょうの一言"))
+    compose.onNodeWithText(Format.date(FakeDays.date)).assertDoesNotExist()
+
+    val previous = FakeDays.date.minusDays(1)
+    day = loadingDay(previous)
+    compose.onNodeWithText(Format.date(previous)).assertIsDisplayed()
+
+    // 読み終えて中身が替わっても、一番上のまま
+    day = HeaderDays.holidayDay.copy(date = previous)
+    compose.onNodeWithText(Format.date(previous)).assertIsDisplayed()
+  }
+
+  /** 同じ日を読み直しただけ（天気が届いた、定期の読み直し）なら、スクロールの位置を保つ。 */
+  @Test
+  @Config(qualifiers = "w360dp-h640dp-xhdpi")
+  fun reloadingSameDayKeepsScroll() {
+    var day by mutableStateOf(FakeDays.normalDay)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("きょうの一言"))
+
+    day = HeaderDays.weatherDay
+    compose.onNodeWithText("きょうの一言").assertIsDisplayed()
+    compose.onNodeWithText(Format.date(FakeDays.date)).assertDoesNotExist()
+  }
+
+  /** 画面を回して描き直したときは、戻したスクロールの位置を消さない。 */
+  @Test
+  @Config(qualifiers = "w360dp-h640dp-xhdpi")
+  fun restoredScrollIsKept() {
+    val restoration = StateRestorationTester(compose)
+    restoration.setContent { ScreenContent { TodayScreen(FakeDays.state(FakeDays.normalDay), noTodayActions) } }
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("きょうの一言"))
+
+    restoration.emulateSavedInstanceStateRestore()
+    compose.onNodeWithText("きょうの一言").assertIsDisplayed()
+    compose.onNodeWithText(Format.date(FakeDays.date)).assertDoesNotExist()
+  }
+
+  /** #76：日を移ったら見出しはすぐ新しい日にし、中身は読み終えるまで前の日のものを薄く残す。 */
+  @Test
+  fun previousDayStaysUntilNewDayLoads() {
+    var rowTaps = 0
+    val actions = noTodayActions.copy(onRow = { rowTaps++ })
+    var day by mutableStateOf(FakeDays.normalDay)
+    compose.setScreen { TodayScreen(FakeDays.state(day), actions) }
+    compose.onNodeWithText("喫茶こもれび").assertIsDisplayed()
+
+    val previous = FakeDays.date.minusDays(1)
+    day = loadingDay(previous)
+    compose.onNodeWithText(Format.date(previous)).assertIsDisplayed()
+    compose.onNodeWithText(Format.date(FakeDays.date)).assertDoesNotExist()
+    // 前の日の行は残すが、押しても前の日のシートを開かない
+    compose.onNodeWithText("喫茶こもれび").assertIsDisplayed().performClick()
+    assertEquals(0, rowTaps)
+
+    // 読み終えたら、新しい日の中身に差し替える
+    day = HeaderDays.holidayDay.copy(date = previous)
+    compose.onNodeWithText("喫茶こもれび").assertDoesNotExist()
+    compose.onNodeWithText("川沿いの広場").assertIsDisplayed().performClick()
+    assertEquals(1, rowTaps)
+  }
+
+  @Test
+  fun previousDayIsDroppedWhenNewDayFails() {
+    var day by mutableStateOf(FakeDays.normalDay)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
+
+    day = loadingDay(FakeDays.date.minusDays(1)).copy(failed = true, weatherLoading = false, eventsLoading = false)
+    compose.onNodeWithText("喫茶こもれび").assertDoesNotExist()
   }
 
   @Test

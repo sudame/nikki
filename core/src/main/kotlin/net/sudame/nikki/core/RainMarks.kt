@@ -10,13 +10,27 @@ enum class RainMarkKind {
   /** やみ。 */
   STOP,
 
-  /** 降っていた時間。[RainMark.timeMs] から [RainMark.untilMs] まで降っていた。降り始めかやみを言い切れない雨と、短い雨に使う。 */
+  /** 降り始めとやみが分かる短い雨。[RainMark.timeMs] に降り出し、[RainMark.untilMs] にやんだ。 */
   SPAN,
+
+  /**
+   * 降り始めかやみを言い切れない雨。[RainMark.timeMs] から [RainMark.untilMs] までは降っていたと分かる。
+   * その前後に降っていたかは分からないので、降り出した・やんだとは書かない。
+   * 終わりは「（19時ごろまでは）」と、少なくともそこまでは降っていたと書く。やみが分からなくても終わりは捨てない。
+   * 通勤の移動中はたいてい天気が分からないので、捨てると 1 日じゅう降っていた雨が朝の 1 点に縮む。
+   */
+  SEEN,
+
+  /**
+   * 降り始めが分からず、いまも降っているかもしれない雨。降り始めもやみも分からない。
+   * [RainMark.timeMs] は降っていたと分かる最初の時刻で、窓の頭より前から降っていれば窓の頭。
+   */
+  ONGOING,
 }
 
 /**
- * 雨の降り始めか、雨がやんだ時刻か、降っていた時間。点のできごとで、[timeMs] の行に添える。
- * [snow] は雨でなく雪のとき。降っていた時間（[RainMarkKind.SPAN]）では、[untilMs] が終わりの時刻、[untilSnow] が終わりの 1 時間が雪だったか。
+ * 雨の降り始めか、雨がやんだ時刻か、降っていた時間。点のできごとで、タイムラインの [timeMs] のところに細い行で出す。
+ * [snow] は雨でなく雪のとき。時間の幅のある雨（[RainMarkKind.SPAN]・[RainMarkKind.SEEN]）では、[untilMs] が終わりの時刻、[untilSnow] が終わりの 1 時間が雪だったか。
  */
 data class RainMark(
   override val timeMs: Long,
@@ -41,10 +55,10 @@ data class RainMark(
  * 晴れ間に天気の分からない時間が混じっていても、長さが [MAX_BREAK_HOURS] 時間以下ならつなぐ。
  * 降り始めは、その直前の 1 時間に降っていなかったと分かっているときだけ出す。
  * やみは、そのあと晴れが [MAX_BREAK_HOURS] 時間を超えて続いたと分かってから出す。
- * 天気の分からない時間の直後から降っていた雨は、いつ降り始めたかが分からないので、降り始めとやみを言い切らず、降っていたと分かる時間（[RainMarkKind.SPAN]）として出す。
+ * 天気の分からない時間の直後から降っていた雨は、いつ降り始めたかが分からないので、降り始めとやみを言い切らず、降っていたと分かる時間（[RainMarkKind.SEEN]）として出す。
  * 窓の頭から降っていた雨も、やみが分からなければ同じにする。やみが分かれば、やみだけを出す。
- * 窓の頭から降っていて、いまも降っているかもしれない雨（最後の値まで降っていて、次の 1 時間がまだ来ていない）は、窓の頭からの降り始めとして書く。
- * 「雨 4時ごろまで」と書くと、やんだと読めるためである。
+ * 窓の頭から降っていて、いまも降っているかもしれない雨（最後の値まで降っていて、次の 1 時間がまだ来ていない）は、窓の頭に降っているとして書く（[RainMarkKind.ONGOING]）。
+ * 降り始めは窓の頭より前で分からず、やみもまだ来ていないので、降り出した・やんだのどちらとも書かない。
  * 降り始めを出してやみを出せなかった雨のあとは、晴れが [MAX_BREAK_HOURS] 時間を超えて続いたと分かるまで、次の雨も降っていた時間として出す。
  * 前の雨がまだ続いていたかもしれず、降り始めを出すと、やみをはさまずに降り始めが 2 回並ぶためである。
  * 晴れが [MAX_BREAK_HOURS] 時間を超えて続いたと分かれば、前の雨はどこかでやんだものとし（やみの時刻は分からないので出さない）、あとの雨は降り始めから普通に出す。
@@ -97,10 +111,12 @@ object RainMarks {
     return marksOf(hours, ongoing)
       .map { mark ->
         when {
-          mark.kind != RainMarkKind.SPAN || mark.timeMs >= start -> mark
+          mark.kind != RainMarkKind.SEEN -> mark
 
-          // 窓の頭より前から降っていて、いまも降っているかもしれない雨は、窓の頭から降っているとして書く
-          mark.ongoing -> RainMark(start, RainMarkKind.START, mark.snow)
+          // いまも降っているかもしれない雨は、降っているとして書く。窓の頭より前から降っていれば窓の頭に置く。降り出したとは言い切らない
+          mark.ongoing -> RainMark(maxOf(mark.timeMs, start), RainMarkKind.ONGOING, mark.snow)
+
+          mark.timeMs >= start -> mark
 
           // 窓の頭の 1 時間（3〜4 時）から降っていた雨は、窓の頭から降っていたとして書く
           else -> mark.copy(timeMs = start)
@@ -174,7 +190,7 @@ object RainMarks {
 
         // 降り始めを言い切れない雨は、降っていたと分かる時間を書く
         else -> {
-          marks += RainMark(fromMs, RainMarkKind.SPAN, firstSnow, untilMs, lastSnow, ongoing = ongoing && spell.last == hours.lastIndex)
+          marks += RainMark(fromMs, RainMarkKind.SEEN, firstSnow, untilMs, lastSnow, ongoing = ongoing && spell.last == hours.lastIndex)
         }
       }
       open = (started || open) && !stopped

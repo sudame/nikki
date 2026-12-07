@@ -19,6 +19,8 @@ import net.sudame.nikki.core.MoveMode
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
 import net.sudame.nikki.core.RailRoute
+import net.sudame.nikki.core.RainMark
+import net.sudame.nikki.core.RainMarkKind
 import net.sudame.nikki.core.RainMarks
 import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.SleepMark
@@ -319,7 +321,7 @@ object FakeDays {
     )
   }
 
-  /** 自宅で起きて出かけ、帰って寝た日。起床は朝の自宅の滞在に、就寝は夜の自宅の滞在に出る。 */
+  /** 自宅で起きて出かけ、帰って寝た日。起床は朝の自宅の滞在の下に、就寝は夜の自宅の滞在の下に、細い行で出る。 */
   val wake = SleepMark(at(7, 10), SleepMarkKind.WAKE, sleptMs = 390 * 60_000L)
   val bed = SleepMark(at(24, 40), SleepMarkKind.BED)
   val sleepDay: DayState by lazy {
@@ -335,7 +337,7 @@ object FakeDays {
     )
   }
 
-  /** 位置の記録はないが、眠りの記録だけある日。添える行がないので、単独の 1 行で出る。 */
+  /** 位置の記録はないが、眠りの記録だけある日。並べる先の行がないので、細い行だけが並ぶ。 */
   val sleepOnlyDay: DayState by lazy {
     DayState(date = date, timeline = timeline(emptyList()), dayNoteLoaded = true, sleep = listOf(wake, bed))
   }
@@ -362,7 +364,7 @@ object FakeDays {
 
   /**
    * 全部入りの日。日の出・日の入り・雨の降り始めとやみ・天気・起床・就寝・予定・写真・一言・電車の移動・記録なしがある。
-   * 日の出は朝の自宅の滞在の途中に、日の入りは公園の滞在の途中に入る。どちらも滞在を割らずに、滞在の行に起床や就寝と同じ 1 行で添える。
+   * 日の出は朝の自宅の滞在の途中に、日の入りは公園の滞在の途中に入る。どちらも滞在を割らずに、滞在の行のすぐ下に、起床や就寝と同じ細い行で並ぶ。
    * 雨は朝の 6 時に降り出し、8 時の 1 時間だけの晴れ間をまたいで 10 時にやむ。夕方は 17 時の 1 時間だけ降る。
    * 日の出と日の入り、雨の降り始めとやみは、足どりの地点と毎時の天気から実際に求める（[SunMarks]・[RainMarks]）。
    * 天気と気温は作りもので、どこかの実際の観測値ではない。
@@ -426,7 +428,7 @@ object FakeDays {
     )
   }
 
-  /** 1 日じゅう家にいた日。日の出・起床・日の入り・就寝の 4 つが、1 つの滞在の行に入る。 */
+  /** 1 日じゅう家にいた日。日の出・起床・日の入り・就寝の 4 つが、1 つの滞在の行の下に並ぶ。 */
   val homeDay: DayState by lazy {
     val day = timeline(listOf(stay(at(4), at(28), place = known("自宅"))))
     DayState(
@@ -435,6 +437,79 @@ object FakeDays {
       dayNoteLoaded = true,
       sleep = listOf(wake, bed),
       sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
+    )
+  }
+
+  /**
+   * 記録が朝の 7 時から始まる日。それより前の日の出は最初の行の上に、起床はその行の下に並ぶ。
+   * 雨の降り出しは移動の行の下に並び、縦線は移動の破線のまま続く。
+   */
+  val lateStartDay: DayState by lazy {
+    val late = stay(at(7), at(12), place = known("自宅"))
+    val out = move(at(12), at(12, 20), MoveMode.WALK, 0.008)
+    val park = stay(at(12, 20), at(15), dLat = 0.008, dLon = 0.008)
+    val day = timeline(listOf(gap(at(4), at(7)), late, out, park, gap(at(15), at(28))))
+    DayState(
+      date = date,
+      timeline = day,
+      dayNoteLoaded = true,
+      sleep = listOf(wake),
+      sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
+      rain = listOf(RainMark(at(12), RainMarkKind.START)),
+    )
+  }
+
+  /**
+   * 乗り換えのある移動の途中に雨が降り出した日。雨の細い行は、移動の下でなく、降り出した時刻に進んでいた区切りの後ろに挟まる。
+   * 1 桁の時（4時ごろ）・2 桁の時（13時ごろ）・夜中（25時ごろ）の点を 1 つずつ並べ、文字を大きくしても時刻の列で折り返さないかを見る。
+   */
+  val legMarksDay: DayState by lazy {
+    val morning = stay(at(4), at(12, 50), place = known("自宅"))
+    val go =
+      trip(
+        at(12, 50),
+        LegSpec(13, MoveMode.WALK, 0.006, steps = 1_100),
+        LegSpec(7, MoveMode.TRAIN, 0.03, rail = RailRoute(listOf("さくら線"), listOf(listOf("みなみ台"), listOf("きた浜")))),
+        LegSpec(20, MoveMode.WALK, 0.008, steps = 1_500),
+      )
+    val office = stay(go.endMs, at(28), dLat = 0.05, dLon = 0.05, place = known("仕事場"))
+    DayState(
+      date = date,
+      timeline = timeline(listOf(morning, go, office)),
+      dayNoteLoaded = true,
+      rain =
+        listOf(
+          RainMark(at(4), RainMarkKind.SEEN),
+          RainMark(at(13), RainMarkKind.START),
+          RainMark(at(25), RainMarkKind.STOP),
+        ),
+    )
+  }
+
+  /**
+   * 位置の記録がない日で、1 年前の同じ日に長い施設名の場所が 2 つの滞在に付いた。
+   * 名前は語の途中で折り返さず、同じ名前は 1 回だけ出る。
+   */
+  val yearsAgoLongNameDay: DayState by lazy {
+    val yearAgo = date.minusYears(1)
+    val shift = DayClock.startOf(yearAgo, zone) - DayClock.startOf(date, zone)
+    val stays =
+      listOf(home, cafe, stay(at(13), at(15), dLat = 0.004))
+        .map { it.copy(trace = it.trace.copy(startMs = it.startMs + shift, endMs = it.endMs + shift), place = null) }
+    val glance = YearsAgoGlance(years = 1, date = yearAgo, stays = stays, photos = emptyList())
+    val tower = PlaceName(ShownOnly("みなみ台セントラルパークサイドビルディング"), fromGoogle = true)
+    DayState(
+      date = date,
+      timeline = timeline(emptyList()),
+      dayNoteLoaded = true,
+      yearsAgo = listOf(glance),
+      yearsAgoNames =
+        mapOf(
+          stays[0].startMs to PlaceName(ShownOnly("喫茶こもれび"), fromGoogle = true),
+          stays[1].startMs to tower,
+          stays[2].startMs to tower,
+        ),
+      yearsAgoNamed = setOf(glance),
     )
   }
 }

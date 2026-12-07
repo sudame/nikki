@@ -164,12 +164,12 @@ class SleepTest {
   }
 
   @Test
-  fun `就寝と起床は時刻と長さを添え、日の出と日の入りと合わせて 1 行に書く`() {
+  fun `就寝と起床は時刻と長さを添え、日の出と日の入りと同じく 1 つずつ時刻と言葉にする`() {
     val marks = listOf(wake(at(7, 10), 390 * MINUTE), bed(at(0, 40, next)))
-    assertEquals("起床 7:10（6時間30分） · 就寝 24:40", Format.marks(marks, DAY, TOKYO))
+    assertEquals("7:10 起床（6時間30分） · 24:40 就寝", markLines(marks))
     val sun = listOf(SunMark(at(6, 41), SunMarkKind.SUNRISE), SunMark(at(16, 28), SunMarkKind.SUNSET))
-    assertEquals("日の出 6:41 · 日の入り 16:28", Format.marks(sun, DAY, TOKYO))
-    assertEquals("日の出 6:41 · 起床 7:10（6時間30分）", Format.marks(listOf(sun[0], marks[0]), DAY, TOKYO))
-    assertEquals("", Format.marks(emptyList(), DAY, TOKYO))
+    assertEquals("6:41 日の出 · 16:28 日の入り", markLines(sun))
+    assertEquals("6:41 日の出 · 7:10 起床（6時間30分）", markLines(listOf(sun[0], marks[0])))
+    assertEquals("", markLines(emptyList()))
   }
 }

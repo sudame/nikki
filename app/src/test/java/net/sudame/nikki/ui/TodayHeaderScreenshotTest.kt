@@ -1,6 +1,9 @@
 package net.sudame.nikki.ui
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -35,4 +38,13 @@ class TodayHeaderScreenshotTest {
 
   @Test
   fun longHolidayDay() = capture(HeaderDays.longHolidayDay, "long_holiday_day")
+
+  /** 日を移った直後。見出しは新しい日で、天気の行の場所を空け、中身は読み終えるまで前の日を薄く残す。 */
+  @Test
+  fun loadingPreviousDay() {
+    var day by mutableStateOf(HeaderDays.weatherDay)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
+    day = loadingDay(FakeDays.date.minusDays(1))
+    compose.onRoot().captureRoboImage("today/today_loading_previous_day.png")
+  }
 }

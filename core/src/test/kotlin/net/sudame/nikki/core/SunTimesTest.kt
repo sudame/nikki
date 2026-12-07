@@ -87,7 +87,7 @@ class SunTimesTest {
     val hours = (sun.sunsetMs - sun.sunriseMs) / 3_600_000.0
     assertTrue("$hours", hours in 22.0..24.0)
     // 夜中の分は 24 を足して書く
-    val text = Format.marks(listOf(SunMark(sun.sunsetMs, SunMarkKind.SUNSET)), date, zone)
-    assertTrue(text, text.matches(Regex("日の入り 2[4-5]:\\d\\d")))
+    val text = markLines(listOf(SunMark(sun.sunsetMs, SunMarkKind.SUNSET)), date, zone)
+    assertTrue(text, text.matches(Regex("2[4-5]:\\d\\d 日の入り")))
   }
 }

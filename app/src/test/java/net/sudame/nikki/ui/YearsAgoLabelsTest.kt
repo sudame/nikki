@@ -41,6 +41,12 @@ class YearsAgoLabelsTest {
   }
 
   @Test
+  fun `同じ名前の滞在は 1 回だけ出す`() {
+    val names = mapOf(200L to PlaceName(ShownOnly("見本の図書館"), fromGoogle = true), 300L to PlaceName(ShownOnly("見本の公園"), fromGoogle = true))
+    assertEquals(listOf("見本の図書館", "見本の公園"), yearsAgoLabels(glance, names, named = true))
+  }
+
+  @Test
   fun `本人が付けた名前は、引く前から出す`() {
     assertEquals(listOf("見本の図書館", "…", "…"), yearsAgoLabels(glance, emptyMap(), named = false))
   }
