@@ -349,6 +349,9 @@ class StayDetectorTest {
     for (group in listOf(listOf(station, copy), listOf(copy, station))) {
       assertEquals(listOf(before, station, next), StayDetector.oneAtATime(listOf(before) + group + next))
     }
+    // もう片方が 1km を超える回り道になるほどずれていれば、隣と同じ位置の点を残す
+    val far = point(at(9), northM = 400.0, eastM = 1_500.0, accuracyM = 20f)
+    assertEquals(listOf(before, copy, next), StayDetector.oneAtATime(listOf(before, far, copy, next)))
   }
 
   @Test
