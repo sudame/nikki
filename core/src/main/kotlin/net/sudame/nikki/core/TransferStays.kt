@@ -15,7 +15,7 @@ package net.sudame.nikki.core
  * - 前の乗り物の知らせから滞在までに止まっていた知らせがなく、次の乗り物の知らせが滞在の終わりのそばにある
  * - 滞在の間の知らせが、取り込んだものだけ。自分で記録した日は Google の区切りではないので、駅で待っていたものとして残す
  * - 名前付きの場所に当たっていれば、その場所が駅そのものである（[stationPlace]）。駅の中の店などを登録していれば、そこに寄ったものとして残す
- * - 滞在に接する前後の区切りが、鉄道の駅から大きく離れた所を通らない（[alongRails]）
+ * - 手段を分ける前の取り込みの乗り物なら、滞在に接する前後の区切りが、鉄道の駅から大きく離れた所を通らない（[alongRails]）
  * - 前の移動の出発点に戻る往復でない（[roundTrip]）。駅で用を済ませて同じ線で戻った日を、家から家への移動にしない
  *
  * 乗り換えが続けば、続けてまとめて 1 つの移動にする。
@@ -51,10 +51,7 @@ object TransferStays {
       val before = joined.lastOrNull() as? DayMove
       val stay = traces[i] as? DayStay
       val after = traces.getOrNull(i + 1) as? DayMove
-      if (before != null && stay != null && after != null && transfer(before.trace, stay, after.trace, events, railways) &&
-        alongRails(before.legs.last(), railways) &&
-        alongRails(after.legs.first(), railways)
-      ) {
+      if (before != null && stay != null && after != null && transfer(before, stay, after, events, railways)) {
         joined[joined.lastIndex] = merge(before, stay, after, steps)
         i += 2
       } else {
@@ -99,12 +96,14 @@ object TransferStays {
   }
 
   private fun transfer(
-    before: Move,
+    beforeMove: DayMove,
     stay: DayStay,
-    after: Move,
+    afterMove: DayMove,
     events: List<ActivityEvent>,
     railways: RailNetwork,
   ): Boolean {
+    val before = beforeMove.trace
+    val after = afterMove.trace
     val wait = stay.trace
     if (wait.endMs - wait.startMs >= MAX_TRANSFER_MS) return false
     if (stay.place != null && !stationPlace(stay.place, railways)) return false
@@ -118,6 +117,10 @@ object TransferStays {
     val outOf = moving.firstOrNull { it.timeMs >= wait.startMs } ?: return false
     if (outOf.timeMs < wait.endMs - SLACK_MS || outOf.timeMs > wait.endMs + SLACK_MS) return false
     if (!trainLike(into, events) || !trainLike(outOf, events)) return false
+    // 手段を分ける前の取り込みの乗り物は、バスや車かもしれない。線路のない所を走っていればまとめない。電車と分かっている乗車にはかけない。
+    // 新幹線や地方の路線では、駅と駅の間が 6km を超え、線路の上でも駅から 3km より離れる
+    if (into.kind == ActivityKind.IN_VEHICLE && !alongRails(beforeMove.legs.last(), railways)) return false
+    if (outOf.kind == ActivityKind.IN_VEHICLE && !alongRails(afterMove.legs.first(), railways)) return false
     val during = events.filter { it.timeMs in wait.startMs until wait.endMs }
     return during.isNotEmpty() && during.all { it.imported }
   }

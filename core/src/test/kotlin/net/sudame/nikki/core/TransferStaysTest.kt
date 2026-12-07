@@ -69,12 +69,17 @@ class TransferStaysTest {
 
   @Test
   fun `路線の付かない同じ手段の区切りは、1 つにする`() {
-    // 路線網の外を走った乗り物。駅は滞在の近くにだけある
+    // 路線網の外を走った乗り物。路線は滞在の近くと、出発点と着いた所から東へ 1.5km の所にだけある。
+    // 区切りのどの点も駅から 3km より十分に近く、線路のない所を走ったとはみなさない
     val far =
       RailFixture()
         .apply {
           val line = line("見本支線", listOf(3_000.0 to 0.0, 3_000.0 to 100.0))
           station("見本中央", line, 3_000.0, 0.0)
+          val south = line("見本南支線", listOf(0.0 to 1_500.0, 0.0 to 1_600.0))
+          station("見本南東", south, 0.0, 1_500.0)
+          val north = line("見本北支線", listOf(6_000.0 to 1_500.0, 6_000.0 to 1_600.0))
+          station("見本北東", north, 6_000.0, 1_500.0)
         }.build()
     val timeline = day(before = "IN_VEHICLE", after = "IN_VEHICLE", railways = far)
     assertEquals(joined, kinds(timeline))
@@ -288,5 +293,12 @@ class TransferStaysTest {
     // 線路のそばを走っていれば、これまでどおりまとめる
     val along = listOf(TimelineSegment.Path(listOf(at(9, 40) to point(0, northM = 4_500.0, eastM = 200.0).let { it.latitude to it.longitude })))
     assertEquals(joined, kinds(day(before = "IN_VEHICLE", after = "IN_VEHICLE", extra = along)))
+  }
+
+  @Test
+  fun `電車と分かっている乗車は、駅から大きく離れた所を通ってもまとめる`() {
+    // 駅と駅の間が長い路線。駅を出た後の電車が、どの駅からも 3km より離れた所を通った
+    val between = listOf(TimelineSegment.Path(listOf(at(9, 40) to point(0, northM = 4_500.0, eastM = 4_000.0).let { it.latitude to it.longitude })))
+    assertEquals(joined, kinds(day(extra = between)))
   }
 }
