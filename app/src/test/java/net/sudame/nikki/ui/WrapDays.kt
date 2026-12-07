@@ -34,4 +34,38 @@ object WrapDays {
       dayNoteLoaded = true,
     )
   }
+
+  /**
+   * カタカナの続く名前とラテン文字の名前のある日。カタカナの連なりが語の途中で割れないかを見る。
+   * 1 行に入らないほど長い連なりは、ICU の切れ目で割れてよい。
+   */
+  val katakanaDay: DayState by lazy {
+    val home = stay(at(4), at(9), place = known("自宅"))
+    val walk = move(at(9), at(9, 30), MoveMode.WALK, 0.01)
+    val hall = stay(at(9, 30), at(12), dLat = 0.01, place = known("架空ソラリエ・ノクタン館"))
+    val shop = stay(at(12, 20), at(15), dLat = 0.02)
+    val cafe = stay(at(15, 20), at(18), dLat = 0.03)
+    DayState(
+      date = FakeDays.date,
+      timeline = FakeDays.timeline(listOf(home, walk, hall, shop, cafe)),
+      names =
+        mapOf(
+          shop.startMs to PlaceName(ShownOnly("みなと台ノクタンミルフォレスタソラリエ"), fromGoogle = false),
+          cafe.startMs to PlaceName(ShownOnly("喫茶 Lumo24 ソラリエ店"), fromGoogle = false),
+        ),
+      dayNoteLoaded = true,
+    )
+  }
+
+  /** [katakanaDay] の最後の滞在が、いまも続いている日。名前の右に「いまここ」が並び、名前の欄が狭くなる。 */
+  val katakanaNowDay: DayState by lazy {
+    val home = stay(at(4), at(9), place = known("自宅"))
+    val walk = move(at(9), at(9, 30), MoveMode.WALK, 0.01)
+    val hall = stay(at(9, 30), at(10), dLat = 0.01, place = known("架空ソラリエ・ノクタン館"))
+    DayState(
+      date = FakeDays.date,
+      timeline = FakeDays.timeline(listOf(home, walk, hall)),
+      dayNoteLoaded = true,
+    )
+  }
 }

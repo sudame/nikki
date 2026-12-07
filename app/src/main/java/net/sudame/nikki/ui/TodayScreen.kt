@@ -198,6 +198,10 @@ fun TodayScreen(
     }
   }
   val isToday = day.date == state.today
+  // 名前の欄の幅は画面で覚え、一覧の行が作り直されても測り直しを待たない（[LineFit]）。今いる滞在の行は「いまここ」の分だけ狭いので分ける
+  val stayNameFit = rememberLineFit(STAY_NAME_SIZE, FontWeight.Bold)
+  val nowNameFit = rememberLineFit(STAY_NAME_SIZE, FontWeight.Bold)
+  val yearsAgoFit = rememberLineFit(YEARS_AGO_NAME_SIZE)
   val bodyIsToday = body.date == state.today
   val showSetup = isToday && !state.setup.essential
   // 時間の棒を押したときに飛ぶ先を数えるため、タイムラインより前に並ぶ行の数を持っておく
@@ -254,6 +258,7 @@ fun TodayScreen(
                   ongoing,
                   body.date,
                   state.zone,
+                  nameFit = if (ongoing) nowNameFit else stayNameFit,
                   onToggleEvents = { onToggleEvents(row.startMs) },
                 ) { onRow(row) }
               }
@@ -285,7 +290,7 @@ fun TodayScreen(
       items(day.yearsAgo, key = { "yearsAgo-${it.date}" }) { glance ->
         // 名前は、この行が画面に出たときに初めて引く
         LaunchedEffect(glance) { actions.onYearsAgoShown(glance) }
-        YearsAgoRow(glance, yearsAgoLabels(glance, day.yearsAgoNames, glance in day.yearsAgoNamed), day.yearsAgoNames) {
+        YearsAgoRow(glance, yearsAgoLabels(glance, day.yearsAgoNames, glance in day.yearsAgoNamed), day.yearsAgoNames, yearsAgoFit) {
           scope.launch { listState.scrollToItem(0) }
           actions.onDate(glance.date)
         }
@@ -596,6 +601,7 @@ private fun StayRow(
   ongoing: Boolean,
   date: LocalDate,
   zone: ZoneId,
+  nameFit: LineFit,
   onToggleEvents: () -> Unit,
   onClick: () -> Unit,
 ) {
@@ -613,7 +619,7 @@ private fun StayRow(
   ) {
     Card {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        StayName(name, first, Modifier.weight(1f))
+        StayName(name, first, nameFit, Modifier.weight(1f))
         if (ongoing) Text("いまここ", fontSize = 11.sp, color = Palette.accent, fontWeight = FontWeight.Bold)
       }
       // Places API から引いた名前には、規約どおり帰属を添える
@@ -642,10 +648,11 @@ private fun StayRow(
 private fun StayName(
   name: String,
   first: Boolean,
+  fit: LineFit,
   modifier: Modifier = Modifier,
 ) {
   val plain = if (first) "$name $FIRST_VISIT" else name
-  val glued = remember(name) { gluedWords(name) }
+  val glued = remember(name, fit, fit.key) { gluedWords(name, fit::fits) }
   Text(
     buildAnnotatedString {
       append(glued)
@@ -655,14 +662,18 @@ private fun StayName(
         }
       }
     },
-    fontSize = 16.sp,
+    fontSize = STAY_NAME_SIZE,
     fontWeight = FontWeight.Bold,
     color = Palette.ink,
-    modifier = modifier.clearAndSetSemantics { text = AnnotatedString(plain) },
+    modifier = modifier.then(fit.modifier).clearAndSetSemantics { text = AnnotatedString(plain) },
   )
 }
 
 private const val FIRST_VISIT = "はじめて"
+
+private val STAY_NAME_SIZE = 16.sp
+
+private val YEARS_AGO_NAME_SIZE = 14.sp
 
 @Composable
 private fun MoveRow(
@@ -1000,6 +1011,7 @@ private fun YearsAgoRow(
   glance: YearsAgoGlance,
   labels: List<String>,
   names: Map<Long, PlaceName>,
+  fit: LineFit,
   onClick: () -> Unit,
 ) {
   Column(
@@ -1013,12 +1025,19 @@ private fun YearsAgoRow(
     if (labels.isNotEmpty()) {
       val plain = labels.joinToString("、")
       // 名前は語の切れ目で折り返し、長い施設名が語の途中で割れないようにする。「、」は前の名前に付けて、行の頭に来ないようにする
-      val glued = remember(labels) { labels.mapIndexed { i, name -> gluedWords(name) + if (i < labels.lastIndex) "\u2060、" else "" }.joinToString("") }
+      val glued =
+        remember(labels, fit, fit.key) {
+          labels
+            .mapIndexed { i, name ->
+              // 「、」は名前の最後の語とつながるので、語に添えて測る
+              if (i < labels.lastIndex) gluedWords(name) { fit.fits("$it、") } + "\u2060、" else gluedWords(name, fit::fits)
+            }.joinToString("")
+        }
       Text(
         glued,
-        fontSize = 14.sp,
+        fontSize = YEARS_AGO_NAME_SIZE,
         color = Palette.ink,
-        modifier = Modifier.padding(top = 2.dp).clearAndSetSemantics { text = AnnotatedString(plain) },
+        modifier = Modifier.padding(top = 2.dp).then(fit.modifier).clearAndSetSemantics { text = AnnotatedString(plain) },
       )
     }
     // Places API から引いた名前があれば、規約どおり帰属を添える
