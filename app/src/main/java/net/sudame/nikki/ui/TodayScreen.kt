@@ -326,7 +326,7 @@ private fun HeaderEvents(
 }
 
 /**
- * 予定と運動を時刻の順に [CalendarEvents.MAX_SHOWN] 件まで並べ、残りは「ほか n 件」と畳む。押すと残りも出し、もう一度押すと畳む。
+ * 予定と運動を渡した順に [CalendarEvents.MAX_SHOWN] 件まで並べ、残りは「ほか n 件」と畳む。押すと残りも出し、もう一度押すと畳む。
  * 開いたかどうかは ViewModel が日ごとに持つので、一覧の外へ流れても畳まれない。[trace] は運動を添えた行の足どりで、見出しでは null。
  */
 @Composable
@@ -341,7 +341,6 @@ private fun EventLines(
 ) {
   val lines =
     items
-      .sortedBy { it.startMs }
       .mapNotNull { item ->
         when (item) {
           is CalendarEvent -> item
@@ -533,7 +532,7 @@ private fun StayRow(
       DotLine(parts, Modifier.padding(top = 2.dp))
       MarkLine(row.marks, date, zone, Modifier.padding(top = 2.dp))
       // その時刻にあったカレンダーの予定と運動を、時刻の順に混ぜて並べる
-      EventLines(events + row.exercises, eventsOpen, date, zone, onToggleEvents, trace = stay)
+      EventLines((events + row.exercises).sortedBy { it.startMs }, eventsOpen, date, zone, onToggleEvents, trace = stay)
       Extras(row.photos, row.notes)
     }
   }

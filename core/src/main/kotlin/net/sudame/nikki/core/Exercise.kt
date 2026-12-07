@@ -101,16 +101,20 @@ object Exercises {
 
   /**
    * 運動が、添えた移動の同じ手段の区切りで言い尽くされているか。
-   * ランの移動に「ランニング」の運動が付くと同じことを 2 回言うので、同じ手段の区切りが運動の半分以上の時間を覆うなら、運動の行は足さない。
+   * ランの移動に「ランニング」の運動が付くと同じことを 2 回言うので、運動のうちその日に入る分の半分以上を同じ手段の区切りが覆うなら、運動の行は足さない。
    */
   fun covered(
     exercise: Exercise,
     trace: DayTrace,
+    date: LocalDate,
+    zone: ZoneId,
   ): Boolean {
     val mode = exercise.kind.mode ?: return false
     if (trace !is DayMove) return false
+    // 移動は日の窓で切られているので、運動もその日に入る分と比べる。日をまたぐ運動で、日によって判定が食い違わないようにする
+    val inDay = overlap(exercise, DayClock.startOf(date, zone), DayClock.endOf(date, zone))
     val shared = trace.legs.filter { it.mode == mode }.sumOf { overlap(exercise, it.startMs, it.endMs).coerceAtLeast(0) }
-    return shared * 2 >= exercise.endMs - exercise.startMs
+    return inDay > 0 && shared * 2 >= inDay
   }
 
   private fun overlap(
@@ -132,7 +136,7 @@ object Exercises {
     zone: ZoneId,
   ): ExerciseLine? {
     val title = exercise.title?.trim()?.takeIf { it.isNotEmpty() && it != exercise.kind.label }
-    if (covered(exercise, trace)) return title?.let { ExerciseLine(null, null, it) }
+    if (covered(exercise, trace, date, zone)) return title?.let { ExerciseLine(null, null, it) }
     val start = exercise.startMs.takeIf { it >= DayClock.startOf(date, zone) }?.let { Format.clock(it, date, zone) }
     val end = exercise.endMs.takeIf { it <= DayClock.endOf(date, zone) }?.let { Format.clock(it, date, zone) }
     val span = if (start == null && end == null) "終日" else "${start.orEmpty()}〜${end.orEmpty()}"

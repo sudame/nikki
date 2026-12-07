@@ -23,10 +23,13 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import net.sudame.nikki.core.CalendarEvent
+import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayGap
 import net.sudame.nikki.core.Exercise
 import net.sudame.nikki.core.ExerciseKind
 import net.sudame.nikki.core.Note
+import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.TraceRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -37,6 +40,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.ZoneOffset
 
 /** 「きょう」の画面を押したときの動き。 */
 @RunWith(RobolectricTestRunner::class)
@@ -319,6 +323,34 @@ class TodayScreenTest {
     // 夜の水泳は記録なしの行に添える
     list.performScrollToNode(hasText("20:00〜20:45 水泳"))
     compose.onNodeWithText("20:00〜20:45 水泳").assertIsDisplayed()
+  }
+
+  /** 見出しでは、終日の予定を時刻のある予定より先に出す。終日の予定は UTC の 0 時を持つので、時刻で並べ直すと間に入ってしまう。 */
+  @Test
+  fun headerKeepsAllDayEventsFirst() {
+    val utcMidnight =
+      FakeDays.date
+        .atStartOfDay(ZoneOffset.UTC)
+        .toInstant()
+        .toEpochMilli()
+    val events =
+      DayEvents(
+        allDay = listOf(CalendarEvent(ShownOnly("町内の清掃"), utcMidnight, utcMidnight + 86_400_000L, allDay = true)),
+        unmatched = listOf(CalendarEvent(ShownOnly("朝の電話"), FakeDays.at(6), FakeDays.at(6, 15))),
+      )
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.eventsDay.copy(events = events)), noTodayActions) }
+
+    val allDay =
+      compose
+        .onNodeWithText("終日 町内の清掃", useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .positionInRoot.y
+    val timed =
+      compose
+        .onNodeWithText("6:00〜6:15 朝の電話", useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .positionInRoot.y
+    assertTrue(allDay < timed)
   }
 
   @Test

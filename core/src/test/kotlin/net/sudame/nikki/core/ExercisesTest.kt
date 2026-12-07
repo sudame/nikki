@@ -96,7 +96,7 @@ class ExercisesTest {
   fun `同じ手段の区切りが半分以上を覆う移動では、運動の行を足さない`() {
     val jog = run(at(7), at(7, 40))
     val ran = move(at(6, 50), at(7, 35), MoveMode.RUN)
-    assertTrue(Exercises.covered(jog, ran))
+    assertTrue(Exercises.covered(jog, ran, DAY, TOKYO))
     assertNull(line(jog, ran))
   }
 
@@ -109,19 +109,28 @@ class ExercisesTest {
   @Test
   fun `手段の違う移動や、覆う時間が半分に満たない移動では運動の行を出す`() {
     val jog = run(at(7), at(8))
-    assertFalse(Exercises.covered(jog, move(at(7), at(8), MoveMode.WALK)))
-    assertFalse(Exercises.covered(jog, move(at(7), at(7, 20), MoveMode.RUN)))
-    assertFalse(Exercises.covered(jog, stay(at(7), at(8))))
-    assertFalse(Exercises.covered(Exercise(ExerciseKind.SWIMMING, null, at(7), at(8)), move(at(7), at(8))))
+    assertFalse(Exercises.covered(jog, move(at(7), at(8), MoveMode.WALK), DAY, TOKYO))
+    assertFalse(Exercises.covered(jog, move(at(7), at(7, 20), MoveMode.RUN), DAY, TOKYO))
+    assertFalse(Exercises.covered(jog, stay(at(7), at(8)), DAY, TOKYO))
+    assertFalse(Exercises.covered(Exercise(ExerciseKind.SWIMMING, null, at(7), at(8)), move(at(7), at(8)), DAY, TOKYO))
     assertEquals("7:00〜8:00 ランニング", line(jog, move(at(7), at(8), MoveMode.WALK)))
+  }
+
+  @Test
+  fun `4時をまたぐ運動は、その日の移動に入る分で言い尽くされているかを見る`() {
+    val next = DAY.plusDays(1)
+    val jog = run(at(3, 0, next), at(4, 20, next))
+    // 次の日の窓で切られた移動は 4:00〜4:20 だけだが、その日に入る分はすべてランなので行を足さない
+    assertTrue(Exercises.covered(jog, move(at(4, 0, next), at(4, 20, next), MoveMode.RUN), next, TOKYO))
+    assertTrue(Exercises.covered(jog, move(at(3, 0, next), at(4, 0, next), MoveMode.RUN), DAY, TOKYO))
   }
 
   @Test
   fun `ハイキングとウォーキングは徒歩の移動で言い尽くされる`() {
     val walk = move(at(7), at(8), MoveMode.WALK)
-    assertTrue(Exercises.covered(Exercise(ExerciseKind.WALKING, null, at(7), at(8)), walk))
-    assertTrue(Exercises.covered(Exercise(ExerciseKind.HIKING, null, at(7), at(8)), walk))
-    assertTrue(Exercises.covered(Exercise(ExerciseKind.CYCLING, null, at(7), at(8)), move(at(7), at(8), MoveMode.BICYCLE)))
+    assertTrue(Exercises.covered(Exercise(ExerciseKind.WALKING, null, at(7), at(8)), walk, DAY, TOKYO))
+    assertTrue(Exercises.covered(Exercise(ExerciseKind.HIKING, null, at(7), at(8)), walk, DAY, TOKYO))
+    assertTrue(Exercises.covered(Exercise(ExerciseKind.CYCLING, null, at(7), at(8)), move(at(7), at(8), MoveMode.BICYCLE), DAY, TOKYO))
   }
 
   @Test
