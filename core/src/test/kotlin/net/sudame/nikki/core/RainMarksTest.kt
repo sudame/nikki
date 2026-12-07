@@ -283,6 +283,15 @@ class RainMarksTest {
   }
 
   @Test
+  fun `天気の分からない時間の直後から降っていて、いまも降っているかもしれない雨は、降っているとして書く`() {
+    // いまは 15 時半。12 時台は分からず、13 時から 15 時は雨。降り始めもやみも分からない
+    val codes = day(9..10).toMutableList<Int?>().also { it[8] = null }
+    val now = marks(codes, nowMs = at(15, 30))
+    assertEquals(listOf(RainMark(at(13), RainMarkKind.ONGOING)), now)
+    assertEquals("13時ごろ 雨が降っている", markLines(now))
+  }
+
+  @Test
   fun `天気が取れない日は何も出さない`() {
     assertEquals(emptyList<RainMark>(), RainMarks.of(DAY, TOKYO, allDayHome, emptyMap()))
     assertEquals(emptyList<RainMark>(), marks(day(6..9), traces = listOf(Gap(dayStart, dayEnd))))

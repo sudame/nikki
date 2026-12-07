@@ -21,7 +21,10 @@ enum class RainMarkKind {
    */
   SEEN,
 
-  /** 窓の頭より前から降っていて、いまも降っているかもしれない雨。[RainMark.timeMs] は窓の頭で、降り始めもやみも分からない。 */
+  /**
+   * 降り始めが分からず、いまも降っているかもしれない雨。降り始めもやみも分からない。
+   * [RainMark.timeMs] は降っていたと分かる最初の時刻で、窓の頭より前から降っていれば窓の頭。
+   */
   ONGOING,
 }
 
@@ -108,10 +111,12 @@ object RainMarks {
     return marksOf(hours, ongoing)
       .map { mark ->
         when {
-          mark.kind != RainMarkKind.SEEN || mark.timeMs >= start -> mark
+          mark.kind != RainMarkKind.SEEN -> mark
 
-          // 窓の頭より前から降っていて、いまも降っているかもしれない雨は、窓の頭に降っているとして書く。降り出したとは言い切らない
-          mark.ongoing -> RainMark(start, RainMarkKind.ONGOING, mark.snow)
+          // いまも降っているかもしれない雨は、降っているとして書く。窓の頭より前から降っていれば窓の頭に置く。降り出したとは言い切らない
+          mark.ongoing -> RainMark(maxOf(mark.timeMs, start), RainMarkKind.ONGOING, mark.snow)
+
+          mark.timeMs >= start -> mark
 
           // 窓の頭の 1 時間（3〜4 時）から降っていた雨は、窓の頭から降っていたとして書く
           else -> mark.copy(timeMs = start, untilMs = maxOf(mark.untilMs, start))
