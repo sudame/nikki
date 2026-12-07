@@ -261,6 +261,27 @@ class MainViewModel(
   /** 一度読んだ日。戻ってきたらすぐ出し、そのあと裏で読み直して差し替える。 */
   private val dayCache = DayCache(MAX_CACHED_DAYS)
 
+  /**
+   * 覚えた日を忘れたときに見ていた日。組み直したタイムラインが届くまでは、この日を覚えに入れない。
+   * 画面にはまだ書き換える前の中身が出ていて、それを覚えに戻さないためである。
+   */
+  private var rebuilding: LocalDate? = null
+
+  /**
+   * 1 年前の名前引きを、その日の睡眠と予定を読み終えるまで待たせる。読み終えた日を持つ。
+   * 覚えた日はふり返りの行もすぐ出るので、素通りしただけの日に Places API へ問い合わせないためである。
+   */
+  private var yearsAgoReady: LocalDate? = null
+
+  /** [yearsAgoReady] になるまで待たせている、1 年前の名前引き。 */
+  private val yearsAgoWaiting = mutableListOf<YearsAgoGlance>()
+
+  /** 覚えた日をすべて忘れる。いま見ている日は、組み直すまで覚えに入れない。 */
+  private fun forgetDays() {
+    dayCache.clear()
+    rebuilding = _state.value.day.date
+  }
+
   /** 一言などを書くシートを開いているか。開いている間は、4 時を過ぎてもきょうへ移らない（[advanceToday]）。 */
   private var editing = false
 
@@ -350,7 +371,7 @@ class MainViewModel(
     val chosen = selection.set(key, shown)
     _state.update { it.copy(chosenCalendars = chosen) }
     // ほかの日に覚えた予定も、選び直したカレンダーと合わなくなる
-    dayCache.clear()
+    forgetDays()
     loadDay(_state.value.day.date)
   }
 
@@ -402,7 +423,11 @@ class MainViewModel(
   ) {
     dayJob?.cancel()
     // 別の日へ移ったら、前の日の 1 年前の名前引きを止める。止めないと、見ている日の名前がその後ろで待たされる
-    if (_state.value.day.date != date) yearsAgoJobs.clear().forEach { it.cancel() }
+    if (_state.value.day.date != date) {
+      yearsAgoJobs.clear().forEach { it.cancel() }
+      yearsAgoReady = null
+      yearsAgoWaiting.clear()
+    }
     _state.update { if (it.day.date == date) it else it.copy(day = dayCache[date] ?: loadingDay(date)) }
     dayJob =
       viewModelScope.launch {
@@ -427,6 +452,7 @@ class MainViewModel(
           }
         val stays = timeline.stays.map { it.trace }
         val traces = timeline.traces.map { it.trace }
+        if (rebuilding == date) rebuilding = null
         updateDay(date) {
           it.copy(timeline = timeline, sun = sun, failed = false, weatherLoading = it.weatherLoading && Weathers.spots(stays).isNotEmpty())
         }
@@ -436,6 +462,8 @@ class MainViewModel(
         updateDay(date) { it.copy(sleep = sleep) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
         updateDay(date) { it.copy(events = events, eventsLoading = false) }
+        yearsAgoReady = date
+        yearsAgoWaiting.toList().also { yearsAgoWaiting.clear() }.forEach(::nameYearsAgo)
         // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める。
         // 判定やふり返りが失敗しても、印やふり返りを出さないだけにし、タイムラインはそのまま出す
         launch {
@@ -457,7 +485,7 @@ class MainViewModel(
     block: (DayState) -> DayState,
   ) {
     val updated = _state.updateAndGet { if (it.day.date != date) it else it.copy(day = block(it.day)) }
-    if (keep && updated.day.date == date) dayCache.put(updated.day)
+    if (keep && updated.day.date == date && rebuilding != date) dayCache.put(updated.day)
   }
 
   private suspend fun extra(
@@ -559,6 +587,10 @@ class MainViewModel(
     // 取り込みなどでふり返りが組み直されたら、別の鍵として引き直す
     val key = date to glance
     if (date != _state.value.day.date) return
+    if (yearsAgoReady != date) {
+      if (glance !in yearsAgoWaiting) yearsAgoWaiting += glance
+      return
+    }
     val job =
       viewModelScope.launch(start = CoroutineStart.LAZY) {
         try {
@@ -920,7 +952,7 @@ class MainViewModel(
         }
       // 取り込むと過去の点が入れ替わるので、点から確かめた結果を忘れる
       forgetPast(points = true)
-      dayCache.clear()
+      forgetDays()
       _state.update { it.copy(importing = ImportState(message = message)) }
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
@@ -944,7 +976,7 @@ class MainViewModel(
       // 名前付きの場所が変わると、ふり返りの滞在の名前も変わる
       forgetPast(points = false)
       // 一言や場所の名前は、覚えたほかの日にも出ている
-      dayCache.clear()
+      forgetDays()
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
       loadPlaces()

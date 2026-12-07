@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -118,6 +119,50 @@ class TodayHeaderTest {
 
     day = loadingDay(FakeDays.date.minusDays(1))
     assertEquals(before, compose.onNodeWithText("‹").getUnclippedBoundsInRoot())
+  }
+
+  /** 下まで送ったまま日を移ったら、一覧を一番上へ戻し、新しい日の見出しを出す。 */
+  @Test
+  @Config(qualifiers = "w360dp-h640dp-xhdpi")
+  fun movingToAnotherDayScrollsBackToTop() {
+    var day by mutableStateOf(HeaderDays.weatherDay)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("きょうの一言"))
+    compose.onNodeWithText(Format.date(FakeDays.date)).assertDoesNotExist()
+
+    val previous = FakeDays.date.minusDays(1)
+    day = loadingDay(previous)
+    compose.onNodeWithText(Format.date(previous)).assertIsDisplayed()
+
+    // 読み終えて中身が替わっても、一番上のまま
+    day = HeaderDays.holidayDay.copy(date = previous)
+    compose.onNodeWithText(Format.date(previous)).assertIsDisplayed()
+  }
+
+  /** 同じ日を読み直しただけ（天気が届いた、定期の読み直し）なら、スクロールの位置を保つ。 */
+  @Test
+  @Config(qualifiers = "w360dp-h640dp-xhdpi")
+  fun reloadingSameDayKeepsScroll() {
+    var day by mutableStateOf(FakeDays.normalDay)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("きょうの一言"))
+
+    day = HeaderDays.weatherDay
+    compose.onNodeWithText("きょうの一言").assertIsDisplayed()
+    compose.onNodeWithText(Format.date(FakeDays.date)).assertDoesNotExist()
+  }
+
+  /** 画面を回して描き直したときは、戻したスクロールの位置を消さない。 */
+  @Test
+  @Config(qualifiers = "w360dp-h640dp-xhdpi")
+  fun restoredScrollIsKept() {
+    val restoration = StateRestorationTester(compose)
+    restoration.setContent { ScreenContent { TodayScreen(FakeDays.state(FakeDays.normalDay), noTodayActions) } }
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("きょうの一言"))
+
+    restoration.emulateSavedInstanceStateRestore()
+    compose.onNodeWithText("きょうの一言").assertIsDisplayed()
+    compose.onNodeWithText(Format.date(FakeDays.date)).assertDoesNotExist()
   }
 
   /** #76：日を移ったら見出しはすぐ新しい日にし、中身は読み終えるまで前の日のものを薄く残す。 */

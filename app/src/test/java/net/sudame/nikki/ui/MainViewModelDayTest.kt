@@ -1,5 +1,6 @@
 package net.sudame.nikki.ui
 
+import android.net.Uri
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import net.sudame.nikki.NikkiApp
@@ -14,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -124,6 +126,62 @@ class MainViewModelDayTest {
     waitUntil { false }
     viewModel.selectDate(today.minusDays(1))
     assertNull(day.timeline)
+  }
+
+  @Test
+  fun choosingCalendarsForgetsDaysReadBefore() {
+    stayOn(1)
+    viewModel.selectDate(today.minusDays(1))
+    waitUntil { day.timeline != null && !day.eventsLoading }
+    viewModel.selectDate(today.minusDays(2))
+    waitUntil { day.timeline != null && !day.eventsLoading }
+
+    // 予定を出すカレンダーを選び直したら、覚えた日の予定は合わなくなる
+    viewModel.showCalendar("見本の鍵", shown = false)
+    viewModel.selectDate(today.minusDays(1))
+    assertNull(day.timeline)
+  }
+
+  @Test
+  fun importingForgetsDaysReadBefore() {
+    stayOn(1)
+    viewModel.selectDate(today.minusDays(1))
+    waitUntil { day.timeline != null && !day.eventsLoading }
+    viewModel.selectDate(today.minusDays(2))
+    waitUntil { day.timeline != null && !day.eventsLoading }
+
+    val uri = Uri.parse("content://nikki.test/timeline.json")
+    shadowOf(app.contentResolver).registerInputStream(uri, ByteArrayInputStream("""{"semanticSegments": []}""".toByteArray()))
+    viewModel.importTimeline(uri)
+    waitUntil { viewModel.state.value.importing.message != null }
+    assertNotNull(viewModel.state.value.importing.message)
+
+    viewModel.selectDate(today.minusDays(1))
+    assertNull(day.timeline)
+  }
+
+  @Test
+  fun yearsAgoNamingAskedBeforeDayIsReadStillRuns() {
+    stayOn(1)
+    // 1 年前の同じ日にも、本人が名前を付けた場所にいた
+    val past = today.minusDays(1).minusYears(1)
+    app.repository.addPlace("架空の公園", 35.5, 139.5)
+    val start = DayClock.startOf(past, zone) + 6 * 3_600_000L
+    for (i in 0..12) app.repository.addPoint(LocationPoint(start + i * 10 * 60_000L, 35.5, 139.5, 10f))
+
+    viewModel.selectDate(today.minusDays(1))
+    waitUntil { day.yearsAgo.isNotEmpty() }
+    val glance = day.yearsAgo.single()
+    viewModel.selectDate(today.minusDays(2))
+    waitUntil { day.timeline != null && !day.eventsLoading }
+    viewModel.showCalendar("見本の鍵", shown = false)
+
+    // その日を読み終える前に行が画面に出た。名前引きは読み終えるまで待ち、そのあとで引く
+    viewModel.selectDate(today.minusDays(1))
+    viewModel.nameYearsAgo(glance)
+    assertTrue(glance !in day.yearsAgoNamed)
+    waitUntil { glance in day.yearsAgoNamed }
+    assertTrue(glance in day.yearsAgoNamed)
   }
 
   private fun waitUntil(condition: () -> Boolean) {

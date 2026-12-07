@@ -188,6 +188,15 @@ fun TodayScreen(
   val rows = dayRows?.rows.orEmpty()
   val listState = rememberLazyListState()
   val scope = rememberCoroutineScope()
+  // 表示する日が替わったら、一覧を一番上へ戻す。前の日の中身を残すので、下まで送ったまま移ると見出しが画面の外のまま中身だけが替わる。
+  // 最初に描いたときは戻さない。画面を回したときに戻したスクロールの位置を消さないためである
+  val scrolledDate = remember { mutableStateOf(day.date) }
+  LaunchedEffect(day.date) {
+    if (scrolledDate.value != day.date) {
+      scrolledDate.value = day.date
+      listState.scrollToItem(0)
+    }
+  }
   val isToday = day.date == state.today
   val bodyIsToday = body.date == state.today
   val showSetup = isToday && !state.setup.essential
