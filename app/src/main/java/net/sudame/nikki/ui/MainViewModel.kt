@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import net.sudame.nikki.core.AutoPlace
 import net.sudame.nikki.core.CalendarEvents
 import net.sudame.nikki.core.CalendarSelection
 import net.sudame.nikki.core.DayClock
@@ -96,6 +97,10 @@ data class DayState(
   val dayNoteLoaded: Boolean = false,
   /** 見出しに出す天気。いちばん長くいた滞在の地点のもの。引けなければ null。 */
   val weather: DayWeather? = null,
+  /** 見出しの天気を引いている途中か。引き終えるまで（引けなかったときも含む）は、見出しの高さを前に読み終えた日のまま保つ。 */
+  val weatherLoading: Boolean = false,
+  /** 予定を読んでいる途中か。見出しの下にも予定を並べるので、読み終えるまでは見出しの高さを前の日のまま保つ。 */
+  val eventsLoading: Boolean = false,
   /** 滞在の始まりの時刻の天気。鍵は滞在の始まりの時刻。 */
   val stayWeather: Map<Long, HourWeather> = emptyMap(),
   /** 窓の中の日の出と日の入り。その時刻にいた地点で求める。時刻を含むタイムラインの行に添える。 */
@@ -117,6 +122,12 @@ data class DayState(
   /** 「ほか n 件」を開いた予定の並び。滞在の始まりの時刻か [HEADER_EVENTS] で持つ。別の日を開くと畳む。 */
   val openEvents: Set<Long> = emptySet(),
 )
+
+/** 見出しに出すものをこれから読む日。 */
+fun loadingDay(date: LocalDate): DayState = DayState(date, weatherLoading = true, eventsLoading = true)
+
+/** 見出し（まとめ・天気・見出しの下の予定）を読み終えていないか。読み終えるまでは、見出しの高さを前の日のまま保つ。 */
+val DayState.headerLoading: Boolean get() = timeline == null || weatherLoading || eventsLoading
 
 /** 予定の並び [key]（滞在の始まりの時刻か [HEADER_EVENTS]）の「ほか n 件」を開け閉めした状態。 */
 fun DayState.withEventsToggled(key: Long): DayState = copy(openEvents = if (key in openEvents) openEvents - key else openEvents + key)
@@ -164,15 +175,22 @@ data class UiState(
   val chosenCalendars: Set<String>? = null,
 )
 
+/** [clock] はいまの時刻。テストでは 4 時の区切りをまたぐために差し替える。 */
 class MainViewModel(
   application: Application,
+  private val clock: () -> Long,
 ) : AndroidViewModel(application) {
+  constructor(application: Application) : this(application, System::currentTimeMillis)
+
   private val app = application.nikki
   private val zone: ZoneId = ZoneId.systemDefault()
-  private val today = DayClock.dateOf(System.currentTimeMillis(), zone)
-  private val _state = MutableStateFlow(UiState(zone, today, DayState(today), MonthState(YearMonth.from(today))))
+  private val today = DayClock.dateOf(clock(), zone)
+  private val _state = MutableStateFlow(UiState(zone, today, loadingDay(today), MonthState(YearMonth.from(today))))
   val state: StateFlow<UiState> = _state
   private var dayJob: Job? = null
+
+  /** 日を移る前に見ていた日。戻るボタンで新しい順に戻る。きょうに着いたら空にする。 */
+  private val history = ArrayDeque<LocalDate>()
 
   /** 予定を出すカレンダーの選択。チェックを変えたら保存する。 */
   private val selection = CalendarSelection { app.calendarChoices.save(it) }
@@ -211,10 +229,52 @@ class MainViewModel(
    */
   private val yearsAgoNameMemo = TimedMemo<DayStay, PlaceName>(YEARS_AGO_NAME_TTL_MS, System::currentTimeMillis)
 
-  /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。 */
-  fun refresh() {
-    val now = DayClock.dateOf(System.currentTimeMillis(), zone)
+  /**
+   * 名前を引きにいった滞在。日付・滞在の始まりの時刻・引いたときに続いていたかで持つ。
+   * 定期の読み直し（[reloadToday]）では、まだ引きにいっていない滞在だけに名前を付ける。Places API や Jev へ 5 分おきに問い直さないためである。
+   * 続いている滞在には仮の名前しか付かないので、終わったら別の鍵になり、1 回だけ引き直す。
+   */
+  private val namingTried = ConcurrentHashMap.newKeySet<NamingKey>()
+
+  /** 一言などを書くシートを開いているか。開いている間は、4 時を過ぎてもきょうへ移らない（[advanceToday]）。 */
+  private var editing = false
+
+  /**
+   * シートを開いた・閉じた。開いている間に 4 時を過ぎたら、閉じたときに新しいきょうへ移る。
+   * 打っている途中で日が変わって、打った文が消えたり、別の日に保存したりしないためである。
+   */
+  fun setEditing(editing: Boolean) {
+    this.editing = editing
+    if (!editing) advanceToday()
+  }
+
+  /**
+   * きょうの日付をいまの時刻に合わせる。4 時を過ぎていて前のきょうを開いていたら、新しいきょうへ移って true を返す。
+   * 過去の日を開いていたら、きょうの日付だけを進め、開いている日はそのままにする。シートを開いている間は何もしない。
+   */
+  private fun advanceToday(): Boolean {
+    val state = _state.value
+    if (!syncToday()) return false
+    if (state.day.date != state.today) return false
+    history.clear()
+    loadDay(_state.value.today)
+    return true
+  }
+
+  /**
+   * きょうの日付だけをいまの時刻に合わせ、進めたら true を返す。開いている日は変えない。シートを開いている間は何もしない。
+   * 過去の日やほかのタブを見たまま 4 時を過ぎると、定期の読み直しが回らないので、日を選ぶ前にも合わせる。
+   */
+  private fun syncToday(): Boolean {
+    if (editing) return false
+    val now = DayClock.dateOf(clock(), zone)
+    if (now == _state.value.today) return false
     _state.update { it.copy(today = now) }
+    return true
+  }
+
+  /** 画面に戻るたびに呼ぶ。許可の状態と、いま見ている日と月を読み直す。4 時を過ぎていたら、新しいきょうへ移る。 */
+  fun refresh() {
     // 画面にいるうちに始める。Health Connect の応答を待つと、その間に裏へ回ることがある
     Tracker.start(app, StartTrigger.APP_OPENED)
     SleepWatcher.register(app)
@@ -222,10 +282,22 @@ class MainViewModel(
       val setup = readSetup()
       _state.update { it.copy(setup = setup) }
     }
-    loadDay(_state.value.day.date)
+    if (!advanceToday()) loadDay(_state.value.day.date)
     loadMonth(_state.value.month.month)
     loadPlaces()
     loadCalendars()
+  }
+
+  /**
+   * 「きょう」のタブできょうを開いている間に、ときどき呼ぶ。きょうを読み直して、新しい点を「〜いま」に入れる。
+   * 読み直さないと、いまも続いている滞在が最後に読んだ点のまま古くなり、「いまここ」が消えてしまう。
+   * 4 時を過ぎていたら、新しいきょうへ移る（[advanceToday]）。新しい日なので、名前もすべて引く。
+   * きょうのままなら、まだ引きにいっていない滞在にだけ名前を付ける（[namingTried]）。
+   */
+  fun reloadToday() {
+    if (advanceToday()) return
+    val state = _state.value
+    if (state.day.date == state.today) loadDay(state.today, periodic = true)
   }
 
   private fun loadCalendars() {
@@ -260,15 +332,47 @@ class MainViewModel(
   }
 
   fun selectDate(date: LocalDate) {
-    if (date.isAfter(_state.value.today)) return
+    // 選んだ日を開くので、前のきょうを見ていても新しいきょうへは移らない。きょうの日付だけを合わせ、新しいきょうを未来の日として弾かない
+    syncToday()
+    val state = _state.value
+    if (date.isAfter(state.today)) return
+    if (date != state.day.date) {
+      history.addLast(state.day.date)
+      if (history.size > MAX_HISTORY) history.removeFirst()
+    }
+    if (date == state.today) history.clear()
     loadDay(date)
   }
 
-  fun loadDay(date: LocalDate) {
+  /** 「きょう」のタブを押した。ほかの日を開いていても、きょうへ戻す。 */
+  fun showToday() {
+    if (advanceToday()) return
+    val state = _state.value
+    if (state.day.date != state.today) selectDate(state.today)
+  }
+
+  /**
+   * 戻るボタン。直前に見ていた日へ戻る。履歴がなければきょうへ戻る。
+   * きょうを開いているときは何もせず false を返す（画面はアプリを閉じる）。
+   */
+  fun back(): Boolean {
+    val state = _state.value
+    if (state.day.date == state.today) return false
+    val previous = history.removeLastOrNull() ?: state.today
+    if (previous == state.today) history.clear()
+    loadDay(previous)
+    return true
+  }
+
+  /** [date] を読む。[periodic] は定期の読み直しで、まだ引きにいっていない滞在にだけ名前を付ける。 */
+  fun loadDay(
+    date: LocalDate,
+    periodic: Boolean = false,
+  ) {
     dayJob?.cancel()
     // 別の日へ移ったら、前の日の 1 年前の名前引きを止める。止めないと、見ている日の名前がその後ろで待たされる
     if (_state.value.day.date != date) yearsAgoJobs.clear().forEach { it.cancel() }
-    _state.update { if (it.day.date == date) it else it.copy(day = DayState(date)) }
+    _state.update { if (it.day.date == date) it else it.copy(day = loadingDay(date)) }
     dayJob =
       viewModelScope.launch {
         // 1 日の一言は端末の DB だけから読むので、時間のかかるタイムラインより先に出す
@@ -282,18 +386,28 @@ class MainViewModel(
           } catch (e: Exception) {
             Log.w(TAG, "タイムラインを組み立てられなかった", e)
             // 前に読んだ予定や運動を残すと、消したものが出続ける
-            _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = DayEvents(), exercises = emptyList())) }
+            _state.update {
+              if (it.day.date != date) {
+                it
+              } else {
+                it.copy(day = it.day.copy(events = DayEvents(), exercises = emptyList(), weatherLoading = false, eventsLoading = false))
+              }
+            }
             return@launch
           }
         val stays = timeline.stays.map { it.trace }
-        val sun = SunMarks.of(date, zone, timeline.traces.map { it.trace }, nowMs = System.currentTimeMillis())
-        _state.update { it.copy(day = it.day.copy(timeline = timeline, sun = sun)) }
+        val sun = SunMarks.of(date, zone, timeline.traces.map { it.trace }, nowMs = clock())
+        _state.update {
+          it.copy(
+            day = it.day.copy(timeline = timeline, sun = sun, weatherLoading = it.day.weatherLoading && Weathers.spots(stays).isNotEmpty()),
+          )
+        }
         // 天気の問い合わせを、予定を読んだり名前を引いたりするのと並べて走らせる。どれかが遅くても、ほかを待たせない
         launch { loadWeather(date, stays) }
         val sleep = withContext(Dispatchers.IO) { readSleep(date) }
         _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(sleep = sleep)) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
-        _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = events)) }
+        _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = events, eventsLoading = false)) }
         val exercises = withContext(Dispatchers.IO) { readExercises(date, timeline) }
         _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(exercises = exercises)) }
         // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める。
@@ -302,7 +416,7 @@ class MainViewModel(
           extra("はじめて来た場所を確かめられなかった") { markFirstVisits(date, timeline) }
           extra("1 年前の今日を組み立てられなかった") { loadYearsAgo(date) }
         }
-        nameStays(date, timeline)
+        nameStays(date, timeline, periodic)
       }
   }
 
@@ -454,7 +568,7 @@ class MainViewModel(
         activities = app.repository.activities(start - margin, end + margin),
         railways = app.railways,
       )
-    return Timeline.build(date, zone, input, nowMs = System.currentTimeMillis())
+    return Timeline.build(date, zone, input, nowMs = clock())
   }
 
   /** その日の就寝と起床。眠りを日の境目で切らずにまとめるため、前後の日の記録も読む。 */
@@ -497,11 +611,18 @@ class MainViewModel(
   private suspend fun nameStays(
     date: LocalDate,
     timeline: DayTimeline,
+    periodic: Boolean,
   ) {
+    // 定期の読み直しでは、まだ引きにいっていない滞在（新しく始まった滞在と、続いていて終わった滞在）だけに名前を付ける
+    val nowMs = clock()
+    val keys = timeline.stays.associateWith { NamingKey(date, it.startMs, AutoPlace.isOngoing(it.endMs, nowMs)) }
+    val stays = if (periodic) timeline.stays.filter { keys.getValue(it) !in namingTried } else timeline.stays
+    if (stays.isEmpty()) return
     // 取り込んだ日なら、Google の滞在の場所 ID から施設の名前を引ける
     val visits = withContext(Dispatchers.IO) { app.repository.importedVisits(timeline.startMs, timeline.endMs) }
-    timeline.stays.forEach { stay ->
-      val name = withContext(Dispatchers.IO) { autoName(stay, visits) } ?: return@forEach
+    stays.forEach { stay ->
+      // 引き終えてから覚える。途中で取り消された滞在は、次の読み直しで引き直す
+      val name = withContext(Dispatchers.IO) { autoName(stay, visits) }.also { namingTried += keys.getValue(stay) } ?: return@forEach
       _state.update {
         if (it.day.date != date) it else it.copy(day = it.day.copy(names = it.day.names + (stay.startMs to name)))
       }
@@ -521,13 +642,14 @@ class MainViewModel(
         throw e
       } catch (e: Exception) {
         Log.w(TAG, "天気を引けなかった", e)
+        _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(weatherLoading = false)) }
         return
       }
     _state.update {
       if (it.day.date != date) {
         it
       } else {
-        it.copy(day = it.day.copy(weather = Weathers.dayOf(stays, weathers), stayWeather = Weathers.forStays(stays, weathers)))
+        it.copy(day = it.day.copy(weather = Weathers.dayOf(stays, weathers), stayWeather = Weathers.forStays(stays, weathers), weatherLoading = false))
       }
     }
   }
@@ -739,11 +861,21 @@ class MainViewModel(
 
 private const val TAG = "MainViewModel"
 
+/** 戻るボタンのために覚えておく日の数。 */
+private const val MAX_HISTORY = 50
+
 /** 前の日から続く運動と次の日へ続く運動を拾うため、日の窓の前後に広げて読む幅。 */
 private const val EXERCISE_MARGIN_MS = 24 * 3_600_000L
 
 /** 1 年前の滞在に引いた名前を覚える長さ。失敗した滞在を問い直すまでの間でもある。 */
 private const val YEARS_AGO_NAME_TTL_MS = 5 * 60_000L
+
+/** [MainViewModel] で名前を引きにいった滞在の鍵。[ongoing] は引いたときに続いていたか。 */
+private data class NamingKey(
+  val date: LocalDate,
+  val startMs: Long,
+  val ongoing: Boolean,
+)
 
 /** 1 年前の今日の覚えの鍵。写真を読める範囲が変わったら、組み立て直す。 */
 private data class YearsAgoKey(

@@ -33,7 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,6 +52,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -63,9 +66,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.sudame.nikki.NikkiApp
@@ -100,6 +106,31 @@ import java.time.ZoneId
 
 /** 最後の滞在がこの時間内に続いていれば「いま」とみなす。止まっている間の記録の間隔より少し長くする。 */
 private const val NOW_WINDOW_MS = 20 * 60_000L
+
+private const val MINUTE_MS = 60_000L
+
+/** いまの時刻。テストでは決まった時刻に差し替える。 */
+val LocalClock = staticCompositionLocalOf<() -> Long> { System::currentTimeMillis }
+
+/**
+ * 画面に出す「いま」の時刻。[ticking] の間は分が変わるたびに進める。[key] が変わったら（日を読み直したときなど）読み直す。
+ * 画面を開いたまま時間がたっても、「〜いま」の長さが止まらないようにするためである。
+ */
+@Composable
+private fun rememberNow(
+  ticking: Boolean,
+  key: Any?,
+): Long {
+  val clock = LocalClock.current
+  val now by produceState(clock(), ticking, key, clock) {
+    value = clock()
+    while (ticking) {
+      delay(MINUTE_MS - Math.floorMod(value, MINUTE_MS))
+      value = clock()
+    }
+  }
+  return now
+}
 
 private val ROW_GAP = 12.dp
 
@@ -141,6 +172,10 @@ fun TodayScreen(
   val showSetup = isToday && !state.setup.essential
   // 時間の棒を押したときに飛ぶ先を数えるため、タイムラインより前に並ぶ行の数を持っておく
   val leading = 3 + (if (showSetup) 1 else 0)
+  val now = rememberNow(ticking = isToday, key = timeline)
+  // 見出しが一覧の外へ流れても（1 年前の行から日を移るときなど）、前に読み終えた見出しの高さを覚えておく
+  val headerHeight = remember { mutableStateOf(0.dp) }
+  val density = LocalDensity.current
 
   CompositionLocalProvider(LocalOnNote provides actions.onNote) {
     LazyColumn(
@@ -149,7 +184,8 @@ fun TodayScreen(
       verticalArrangement = Arrangement.spacedBy(ROW_GAP),
     ) {
       item(key = "header") {
-        Column {
+        // 日を移った直後は、まとめも天気も予定もまだない。読み終えるまでは前に読み終えた見出しの高さを保ち、見出しが縮んでから伸びてちらつかないようにする
+        Column(Modifier.keepHeight(day.headerLoading, headerHeight, density)) {
           DayHeader(day, isToday, actions.onPrev, actions.onNext)
           HeaderEvents(day.events, HEADER_EVENTS in day.openEvents, day.date, state.zone) { actions.onToggleEvents(HEADER_EVENTS) }
         }
@@ -166,14 +202,16 @@ fun TodayScreen(
       if (showSetup) item(key = "setup") { SetupCard(state.setup, actions.setup) }
 
       if (dayRows != null) {
-        val now = System.currentTimeMillis()
         itemsIndexed(rows, key = { _, it -> "${it.trace::class.simpleName}-${it.startMs}" }) { index, row ->
           when (val trace = row.trace) {
             is DayStay -> {
               val ongoing = isToday && index == rows.lastIndex && now - row.endMs < NOW_WINDOW_MS
+              // いまも続いている滞在は、最後の点ではなくいまの時刻まで伸ばす
+              val endMs = if (ongoing) now.coerceIn(row.endMs, timeline.endMs) else row.endMs
               StayRow(
                 trace,
                 row,
+                endMs,
                 day.names[row.startMs],
                 day.stayWeather[row.startMs],
                 day.events.byStay[row.startMs].orEmpty(),
@@ -217,6 +255,18 @@ fun TodayScreen(
     }
   }
 }
+
+/** [loading] の間は [kept] の高さより縮めない。読み終えたら、そのときの高さを [kept] に覚える。 */
+private fun Modifier.keepHeight(
+  loading: Boolean,
+  kept: MutableState<Dp>,
+  density: Density,
+): Modifier =
+  if (loading) {
+    heightIn(min = kept.value)
+  } else {
+    onSizeChanged { kept.value = with(density) { it.height.toDp() } }
+  }
 
 @Composable
 private fun DayHeader(
@@ -498,6 +548,7 @@ private fun Rail(
 private fun StayRow(
   stay: DayStay,
   row: TraceRow,
+  endMs: Long,
   autoName: PlaceName?,
   weather: HourWeather?,
   events: List<CalendarEvent>,
@@ -524,7 +575,7 @@ private fun StayRow(
       val parts =
         listOfNotNull(
           "〜$end",
-          Format.duration(Format.span(stay.startMs, stay.endMs)),
+          Format.duration(Format.span(stay.startMs, endMs)),
           stay.steps.takeIf { it > 0 }?.let(Format::steps),
           weather?.let(Weathers::hourText),
         )
