@@ -7,7 +7,10 @@ import org.junit.Test
 class TransferStaysTest {
   private fun spot(northM: Double) = point(0, northM = northM).let { it.latitude to it.longitude }
 
-  /** 北へ 3km の所に「見本中央」駅がある、架空の路線網。見本中央と見本北では、南北の見本線から東西の路線に乗り換えられる。 */
+  /**
+   * 北へ 3km の所に「見本中央」駅がある、架空の路線網。見本中央と見本北では、南北の見本線から東西の路線に乗り換えられる。
+   * 線路の形は両端の 2 点だけなので、[day] で見本中央から乗った後の区切りには路線が付かない。そのため、乗り換えのできる駅かどうかでまとめるかが決まる。
+   */
   private val railways =
     RailFixture()
       .apply {
@@ -25,6 +28,16 @@ class TransferStaysTest {
     val cross = line("見本横線", listOf(3_000.0 to -3_000.0, 3_000.0 to 3_000.0))
     station("見本中央", cross, 3_000.0, 0.0)
   }
+
+  /** [railways] から東西の路線を除いた路線網。どの駅にも見本線しか止まらない。 */
+  private val single =
+    RailFixture()
+      .apply {
+        val line = line("見本線", listOf(0.0 to 0.0, 10_000.0 to 0.0))
+        station("見本南", line, 0.0, 0.0)
+        station("見本中央", line, 3_000.0, 0.0)
+        station("見本北", line, 6_000.0, 0.0)
+      }.build()
 
   /**
    * 家から南の駅まで乗り、途中の [middleNorthM] の地点で [waitMin] 分の滞在をはさんで、[endNorthM] の所まで乗った日の取り込み。
@@ -174,7 +187,8 @@ class TransferStaysTest {
         ActivityEvent(at(9, 10), ActivityKind.STILL, imported = true),
         ActivityEvent(at(9, 22), ActivityKind.IN_TRAIN, imported = true),
       )
-    val joined = TransferStays.join(listOf(before, DayStay(stay, null, 0), after), activities, emptyList(), railways)
+    // 見本中央には見本線しか止まらないが、前後の区切りの路線が分かっていて違うので、乗り換えとみなす
+    val joined = TransferStays.join(listOf(before, DayStay(stay, null, 0), after), activities, emptyList(), single)
     val move = joined.single() as DayMove
     assertEquals(listOf("見本線", "見本支線"), move.legs.map { it.rail?.label })
     assertEquals(listOf(at(9) to at(9, 16), at(9, 16) to at(10)), move.legs.map { it.startMs to it.endMs })
@@ -385,14 +399,6 @@ class TransferStaysTest {
   @Test
   fun `後の区切りの路線が分からなくても、1 つの路線にしかない駅での短い滞在はまとめない`() {
     // 見本中央に止まる路線が見本線だけで、乗り換えられない
-    val single =
-      RailFixture()
-        .apply {
-          val line = line("見本線", listOf(0.0 to 0.0, 10_000.0 to 0.0))
-          station("見本南", line, 0.0, 0.0)
-          station("見本中央", line, 3_000.0, 0.0)
-          station("見本北", line, 6_000.0, 0.0)
-        }.build()
     val timeline = day(railways = single)
     assertEquals(apart, kinds(timeline))
     assertEquals(

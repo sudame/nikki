@@ -165,8 +165,8 @@ object TransferStays {
   ): Boolean = leg.path.all { railways.stationsNear(it.latitude, it.longitude, OFF_RAIL_M).isNotEmpty() }
 
   /**
-   * 滞在の前後で同じ路線に乗り続けていたか。前後の区切りの路線が同じか、滞在のそばの駅が 1 つの路線にしかないときにそうみなす。
-   * 1 つの路線にしかない駅では、乗り換えられない。前後の区切りの路線が分からない日も、これで途中の駅と見分ける。
+   * 滞在の前後で同じ路線に乗り続けていたか。滞在に接する前後の区切りの路線が両方分かれば、それが同じかで決める。
+   * どちらかが分からなければ、滞在から [RailNetwork.TRANSFER_M] 以内の駅に止まる路線が 1 つだけのときに、乗り換えられない駅として同じ路線とみなす。
    */
   private fun sameLine(
     before: DayMove,
@@ -174,12 +174,11 @@ object TransferStays {
     after: DayMove,
     railways: RailNetwork,
   ): Boolean {
-    val lines = railways.stationsNear(wait.latitude, wait.longitude, STATION_M).map { it.line }.toSet()
-    if (lines.size == 1) return true
-    val into = before.legs.lastOrNull { it.rail != null }?.rail ?: return false
-    val outOf = after.legs.firstOrNull { it.rail != null }?.rail ?: return false
-    val line = into.lines.lastOrNull()
-    return line != null && line == outOf.lines.firstOrNull()
+    val into = before.legs.last().rail
+    val outOf = after.legs.first().rail
+    if (into != null && outOf != null) return into.lines.lastOrNull() == outOf.lines.firstOrNull()
+    val near = railways.stationsNear(wait.latitude, wait.longitude, RailNetwork.TRANSFER_M)
+    return near.map { it.line }.toSet().size == 1
   }
 
   /**
