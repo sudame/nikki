@@ -2,6 +2,10 @@ package net.sudame.nikki.sources
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceNames
@@ -10,6 +14,7 @@ import net.sudame.nikki.data.Db
 import net.sudame.nikki.data.Repository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -296,4 +301,45 @@ class PlaceNamerTest {
     assertEquals(listOf(PlaceCandidate(ShownOnly("見本の駅"), 35.68, 139.76, placeId = "x1", type = "駅")), candidates)
     assertNull(PlacesClient.candidatesOf("壊れた応答"))
   }
+
+  @Test
+  fun `日を移って取り消されたら、近くの施設を覚えたうえで名前の問い合わせを始めない`() =
+    runBlocking {
+      lateinit var job: Job
+      val lookup =
+        object : PlaceLookup by FakeLookup() {
+          var nameCalls = 0
+          var nearbyCalls = 0
+
+          override fun available() = true
+
+          override fun name(placeId: String): Lookup<ShownOnly> {
+            nameCalls++
+            return Lookup.Found(ShownOnly("見本の書店"))
+          }
+
+          override fun pickCandidates(
+            latitude: Double,
+            longitude: Double,
+            withNearbyBesideStation: Boolean,
+          ): Lookup<List<PlaceCandidate>> {
+            nearbyCalls++
+            // 問い合わせの途中で日を移った
+            job.cancel()
+            return one("book")
+          }
+        }
+      val namer = PlaceNamer(context, repository, lookup)
+      job = launch(Dispatchers.IO, start = CoroutineStart.LAZY) { namer.name(35.68, 139.76) }
+      job.start()
+      job.join()
+
+      assertTrue(job.isCancelled)
+      // 近くの施設を探した結果は覚え、次に開いたときに探し直さない
+      assertEquals("book", repository.placeRef(placeKey))
+      assertEquals(0, lookup.nameCalls)
+      assertEquals("見本の書店", namer.text(35.68, 139.76))
+      assertEquals(1, lookup.nearbyCalls)
+      assertEquals(1, lookup.nameCalls)
+    }
 }

@@ -15,6 +15,11 @@ data class TraceRow(
   val marksAbove: List<TimeMark> = emptyList(),
   /** この行のすぐ下、次の行の前に並べる点のできごと。時刻の順。 */
   val marksBelow: List<TimeMark> = emptyList(),
+  /**
+   * 乗り換えのある移動の途中の点のできごと。i 番目は、i 番目の区切りのすぐ後、次の区切りの前に並べる。時刻の順。
+   * 最後の区切りより後のものは [marksBelow] に入る。乗り換えのない移動と、移動でない行では空。
+   */
+  val marksBetweenLegs: List<List<TimeMark>> = emptyList(),
   /** 時刻の重なる運動。時刻の順。 */
   val exercises: List<PlacedExercise> = emptyList(),
 ) {
@@ -76,8 +81,31 @@ object TimelineRows {
     val (above, below) = arrange(shown, sorted)
     val moving = Exercises.attach(shown, exercises.sortedBy { it.startMs }, timeline.startMs, timeline.endMs)
     return DayRows(
-      shown.indices.map { TraceRow(shown[it], photos[it], notes[it], if (it == 0) above else emptyList(), below[it], moving[it]) },
+      shown.indices.map {
+        val (between, rest) = betweenLegs(shown[it], below[it])
+        TraceRow(shown[it], photos[it], notes[it], if (it == 0) above else emptyList(), rest, between, moving[it])
+      },
     )
+  }
+
+  /**
+   * 乗り換えのある移動の下に並ぶ点を、区切りの間とその後に分ける。
+   * 移動の行は区切りごとに始まりの時刻を出すので、点を移動の下にまとめると、区切りの時刻より前の点が後ろに来て、時刻が逆戻りして読める。
+   * 点は、その時刻以前に始まる最後の区切りの後に置く。境目ちょうどのものは、その時刻に始まる区切りの後に置く。
+   */
+  private fun betweenLegs(
+    trace: DayTrace,
+    marks: List<TimeMark>,
+  ): Pair<List<List<TimeMark>>, List<TimeMark>> {
+    if (trace !is DayMove || trace.legs.size < 2) return emptyList<List<TimeMark>>() to marks
+    val legs = trace.legs
+    val between = List(legs.size - 1) { mutableListOf<TimeMark>() }
+    val rest = mutableListOf<TimeMark>()
+    for (mark in marks) {
+      val index = legs.indexOfLast { it.startMs <= mark.timeMs }.coerceAtLeast(0)
+      if (index < between.size) between[index] += mark else rest += mark
+    }
+    return between to rest
   }
 
   /**

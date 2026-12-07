@@ -31,6 +31,7 @@ import com.github.takahirom.roborazzi.captureScreenRoboImage
 import net.sudame.nikki.core.CalendarEvent
 import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayGap
+import net.sudame.nikki.core.DayMove
 import net.sudame.nikki.core.Exercise
 import net.sudame.nikki.core.ExerciseKind
 import net.sudame.nikki.core.Note
@@ -329,6 +330,20 @@ class TodayScreenTest {
     assertTrue("$rain $sunset", rain < sunset)
   }
 
+  /** 乗り換えのある移動の途中の雨は、降り出した時刻に進んでいた区切りの後ろ、次の区切りの前に並べる。どちらの区切りを押しても移動のシートを開く。 */
+  @Test
+  fun marksInsideAMoveStandBetweenItsLegs() {
+    var opened: TraceRow? = null
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.legMarksDay), noTodayActions.copy(onRow = { opened = it })) }
+
+    val walk = compose.onNodeWithText("13分 · 860m · 1,100歩").top()
+    val rain = compose.onNodeWithText("13時ごろ 雨が降り出す").top()
+    val train = compose.onNodeWithText("13:03").top()
+    assertTrue("$walk $rain $train", walk < rain && rain < train)
+    compose.onNodeWithText("13:03").performClick()
+    assertTrue(opened?.trace is DayMove)
+  }
+
   /** 記録が始まる前の日の出は、最初の行の上に並べる。時刻の順を崩さない。 */
   @Test
   fun marksBeforeTheFirstRecordStandAboveTheFirstRow() {
@@ -433,6 +448,20 @@ class TodayScreenTest {
     compose.onNodeWithText("11:00〜12:00 ウォーキング").assertIsDisplayed()
   }
 
+  /** 乗り換えのある移動に添えた運動は、区切りの間に点の細い行を挟んでも 1 回だけ、最後の区切りの後ろに出す。 */
+  @Test
+  fun exerciseOnAMoveWithMarksBetweenLegsAppearsOnceAfterTheLastLeg() {
+    val walk = Exercise(ExerciseKind.WALKING, null, FakeDays.at(13, 2), FakeDays.at(13, 12))
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.legMarksDay.copy(exercises = listOf(walk))), noTodayActions) }
+
+    compose.onAllNodesWithText("13:02〜13:12 ウォーキング", substring = true).assertCountEquals(1)
+    val rain = compose.onNodeWithText("13時ごろ 雨が降り出す").top()
+    val lastLeg = compose.onNodeWithText("13:10", useUnmergedTree = true).top()
+    val exercise = compose.onNodeWithText("13:02〜13:12 ウォーキング", substring = true, useUnmergedTree = true).top()
+    assertTrue("$rain $lastLeg $exercise", rain < lastLeg && lastLeg < exercise)
+  }
+
+  @Test
   fun sleepMarksWithoutAnyStayAppearOnTheirOwnLines() {
     compose.setScreen { TodayScreen(FakeDays.state(FakeDays.sleepOnlyDay), noTodayActions) }
 

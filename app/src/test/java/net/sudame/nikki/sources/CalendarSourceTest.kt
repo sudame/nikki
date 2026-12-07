@@ -294,4 +294,15 @@ class CalendarSourceTest {
     val events = read(row("一つ目", 1_100, 1_200, calendar = 1), row("二つ目", 1_100, 1_200, calendar = 2), chosen = setOf(list[0].key))
     assertEquals(listOf("一つ目"), events.map { it.title.forScreen })
   }
+
+  @Test
+  fun `選んだカレンダーと鍵のぶつかるカレンダーがあとから増えても、選んだ方だけを読む`() {
+    val chosen = setOf(key("予定", "a@example.com"))
+    val rows = arrayOf(row("一つ目", 1_100, 1_200, calendar = 3), row("増えた方", 1_100, 1_200, calendar = 8))
+    FakeCalendar.calendarRows = listOf(calendarRow(3, "予定", "a@example.com", name = null))
+    assertEquals(listOf("一つ目"), read(*rows, chosen = chosen).map { it.title.forScreen })
+    // 同じアカウントに、名前がなく表示名も同じカレンダーが増えた。行 ID は前からある方が小さい
+    FakeCalendar.calendarRows = listOf(calendarRow(3, "予定", "a@example.com", name = null), calendarRow(8, "予定", "a@example.com", name = null))
+    assertEquals(listOf("一つ目"), read(*rows, chosen = chosen).map { it.title.forScreen })
+  }
 }

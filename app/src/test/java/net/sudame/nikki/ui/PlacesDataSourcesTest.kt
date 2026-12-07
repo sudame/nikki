@@ -30,8 +30,7 @@ class PlacesDataSourcesTest {
         places = listOf(FakeDays.known("自宅")),
         placeNames = emptyMap(),
         placeNamesLoaded = true,
-        onRename = { _, _ -> },
-        onDelete = {},
+        onOpen = {},
         header = {},
       )
     }
