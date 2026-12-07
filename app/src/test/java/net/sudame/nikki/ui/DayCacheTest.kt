@@ -1,6 +1,8 @@
 package net.sudame.nikki.ui
 
+import net.sudame.nikki.core.DayEvents
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -34,6 +36,17 @@ class DayCacheTest {
     val cache = DayCache(7)
     cache.put(loadingDay(FakeDays.date))
     assertNull(cache[FakeDays.date])
+  }
+
+  @Test
+  fun failedDayKeepsWhatWasKeptBefore() {
+    val cache = DayCache(7)
+    val read = FakeDays.eventsDay
+    assertNotEquals(DayEvents(), read.events)
+    cache.put(read)
+    // 組み立てに失敗すると、予定を空にして出す。覚えた中身はそれで上書きしない
+    cache.put(read.copy(events = DayEvents(), failed = true))
+    assertEquals(read.events, cache[read.date]?.events)
   }
 
   @Test

@@ -262,7 +262,7 @@ class MainViewModel(
   private val dayCache = DayCache(MAX_CACHED_DAYS)
 
   /**
-   * 覚えた日を忘れたときに見ていた日。組み直したタイムラインが届くまでは、この日を覚えに入れない。
+   * 覚えた日を忘れたときに見ていた日。組み直したタイムラインと予定を読み終えるまでは、この日を覚えに入れない。
    * 画面にはまだ書き換える前の中身が出ていて、それを覚えに戻さないためである。
    */
   private var rebuilding: LocalDate? = null
@@ -445,14 +445,17 @@ class MainViewModel(
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
+            // 日を移って取り消したあとに届いた失敗で、見ている日の名前引きを始めない
+            ensureActive()
             Log.w(TAG, "タイムラインを組み立てられなかった", e)
             // 前に読んだ予定を残すと、カレンダーで消した予定が出続ける
             updateDay(date, keep = false) { it.copy(events = DayEvents(), weatherLoading = false, eventsLoading = false, failed = true) }
+            // 覚えた日から出したふり返りの行は、もう名前引きを待っている。始めないと「…」のまま残る
+            startYearsAgoNaming(date)
             return@launch
           }
         val stays = timeline.stays.map { it.trace }
         val traces = timeline.traces.map { it.trace }
-        if (rebuilding == date) rebuilding = null
         updateDay(date) {
           it.copy(timeline = timeline, sun = sun, failed = false, weatherLoading = it.weatherLoading && Weathers.spots(stays).isNotEmpty())
         }
@@ -461,9 +464,10 @@ class MainViewModel(
         val sleep = withContext(Dispatchers.IO) { readSleep(date) }
         updateDay(date) { it.copy(sleep = sleep) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
+        // タイムラインと予定は読み直した。ふり返りとはじめての印はこのあと組み直すので、まだ前の中身のまま覚えることがある
+        if (rebuilding == date) rebuilding = null
         updateDay(date) { it.copy(events = events, eventsLoading = false) }
-        yearsAgoReady = date
-        yearsAgoWaiting.toList().also { yearsAgoWaiting.clear() }.forEach(::nameYearsAgo)
+        startYearsAgoNaming(date)
         // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める。
         // 判定やふり返りが失敗しても、印やふり返りを出さないだけにし、タイムラインはそのまま出す
         launch {
@@ -473,6 +477,12 @@ class MainViewModel(
         // 名前引きは、睡眠と予定を読み終えてから始める。「‹」を続けて押して素通りした日には、Places API へ問い合わせないためである
         nameStays(date, timeline, periodic)
       }
+  }
+
+  /** [date] を読み終えた（または読めなかった）。待たせていた 1 年前の名前引きを始める。 */
+  private fun startYearsAgoNaming(date: LocalDate) {
+    yearsAgoReady = date
+    yearsAgoWaiting.toList().also { yearsAgoWaiting.clear() }.forEach(::nameYearsAgo)
   }
 
   /**
