@@ -2,6 +2,7 @@ package net.sudame.nikki.core
 
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -94,8 +95,11 @@ object Exercises {
   private fun titleOf(exercise: Exercise): String? = exercise.title?.trim()?.takeIf { it.isNotEmpty() && it != exercise.kind.label }
 
   /**
-   * 運動を画面の行に添える。時刻の重なりがいちばん長い行に添え、同じ長さなら早い行に添える。
-   * 重なる行がなければ（行にしなかった記録なしに落ちたら）、写真や一言と同じく時刻のいちばん近い行に添える。
+   * 運動を画面の行に添える。
+   * 移動の行では、運動と同じ手段の区切りが重なる時間だけを重なりとして数える。電車を含む長い移動にウォーキングが付くと、読んで不自然なためである。
+   * 手段を持たない運動（筋トレや水泳）は、移動の行には添えない。滞在と記録なしの行は、時刻の重なりをそのまま数える。
+   * その重なりがいちばん長い行に添え、同じ長さなら早い行に添える。
+   * 重なる行がなければ、写真や一言と同じく時刻のいちばん近い行に添える。そのときも、移動より滞在と記録なしの行を選ぶ。
    * 同じ手段の移動で言い尽くされている運動（[covered]）は、題名だけを出すので、同じ手段の区切りがいちばん長く重なる移動の行に添える。
    * [rows] は画面に出す行（`TimelineRows.shown`）で、空でないこと。[dayStartMs] と [dayEndMs] は日の窓。
    */
@@ -108,17 +112,32 @@ object Exercises {
     val placed = List(rows.size) { mutableListOf<PlacedExercise>() }
     for (exercise in exercises) {
       val covered = covered(exercise, rows, dayStartMs, dayEndMs)
-      // maxByOrNull は同じ値なら先のものを返すので、重なりが同じなら早い行になる
+      // maxBy は同じ値なら先のものを返すので、重なりが同じなら早い行になる
       val index =
         if (covered) {
           rows.indices.maxBy { shared(exercise, rows[it]) }
         } else {
-          val best = rows.indices.maxBy { overlap(exercise, rows[it].startMs, rows[it].endMs) }
-          if (overlap(exercise, rows[best].startMs, rows[best].endMs) > 0) best else rows.indices.minBy { distance(rows[it], exercise) }
+          val best = rows.indices.maxBy { fit(exercise, rows[it]) }
+          if (fit(exercise, rows[best]) > 0) best else nearest(rows, exercise)
         }
       placed[index] += PlacedExercise(exercise, covered)
     }
     return placed
+  }
+
+  /** 行に添えるときに数える重なり。移動は同じ手段の区切りの分だけ、ほかの行は時刻の重なり。 */
+  private fun fit(
+    exercise: Exercise,
+    trace: DayTrace,
+  ): Long = if (trace is DayMove) shared(exercise, trace) else overlap(exercise, trace.startMs, trace.endMs).coerceAtLeast(0)
+
+  /** 時刻のいちばん近い行。移動でない行があれば、その中から選ぶ。 */
+  private fun nearest(
+    rows: List<DayTrace>,
+    exercise: Exercise,
+  ): Int {
+    val still = rows.indices.filter { rows[it] !is DayMove }
+    return still.ifEmpty { rows.indices.toList() }.minBy { distance(rows[it], exercise) }
   }
 
   private fun distance(
@@ -128,9 +147,11 @@ object Exercises {
 
   /**
    * 運動が、同じ手段の移動で言い尽くされているか。ランの移動に「ランニング」の運動が付くと同じことを 2 回言うためである。
-   * 運動の間に入る同じ手段の区切りを、[traces] のすべての移動から足す。途中で休んで滞在ができ、移動が 2 つに割れても同じに扱う。
-   * その時間が、運動のうち日の窓（[dayStartMs]〜[dayEndMs]）に入る分の半分以上なら言い尽くされているとする。
-   * 移動は日の窓で切られているので、日をまたぐ運動で、日によって判定が食い違わないよう日の窓に入る分と比べる。
+   * 次のどちらかなら言い尽くされているとする。
+   * - 運動の間に入る同じ手段の区切りを [traces] のすべての移動から足した時間が、運動のうち日の窓（[dayStartMs]〜[dayEndMs]）に入る分の半分以上。
+   *   途中で休んで滞在ができ、移動が 2 つに割れても同じに扱う。移動は日の窓で切られているので、日をまたぐ運動では日の窓に入る分と比べる。
+   * - 運動に重なる同じ手段の区切りと、始まりか終わりが [EDGE_MS] 以内でそろう。運動の記録は、移動を終えて滞在に入ってからも続いたり、
+   *   移動より少し早く始まったりするので、時間の半分に届かなくても同じ歩きとみなす。
    */
   fun covered(
     exercise: Exercise,
@@ -138,10 +159,19 @@ object Exercises {
     dayStartMs: Long,
     dayEndMs: Long,
   ): Boolean {
-    if (exercise.kind.mode == null) return false
+    val mode = exercise.kind.mode ?: return false
     val inDay = overlap(exercise, dayStartMs, dayEndMs)
-    return inDay > 0 && traces.sumOf { shared(exercise, it) } * 2 >= inDay
+    if (inDay <= 0) return false
+    if (traces.sumOf { shared(exercise, it) } * 2 >= inDay) return true
+    return traces
+      .filterIsInstance<DayMove>()
+      .flatMap { it.legs }
+      .filter { it.mode == mode && overlap(exercise, it.startMs, it.endMs) > 0 }
+      .any { abs(it.startMs - exercise.startMs) <= EDGE_MS || abs(it.endMs - exercise.endMs) <= EDGE_MS }
   }
+
+  /** 運動と移動の区切りの端が、この時間以内のずれなら、そろっているとみなす。 */
+  const val EDGE_MS = 5 * 60_000L
 
   /** [trace] が移動なら、その中で運動と同じ手段の区切りが運動に重なる時間。 */
   private fun shared(

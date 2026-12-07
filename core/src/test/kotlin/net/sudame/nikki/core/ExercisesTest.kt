@@ -18,6 +18,14 @@ class ExercisesTest {
     mode: MoveMode = MoveMode.WALK,
   ) = DayMove(Move(from, to, emptyList()), listOf(Leg(from, to, mode, emptyList(), 0)), steps = 0)
 
+  /** 区切りを [legs]（始まり・終わり・手段）でつないだ移動。 */
+  private fun trip(vararg legs: Triple<Long, Long, MoveMode>) =
+    DayMove(
+      Move(legs.first().first, legs.last().second, emptyList()),
+      legs.map { (from, to, mode) -> Leg(from, to, mode, emptyList(), 0) },
+      steps = 0,
+    )
+
   private fun gap(
     from: Long,
     to: Long,
@@ -120,9 +128,9 @@ class ExercisesTest {
 
   @Test
   fun `重なりがいちばん長い行に添え、同じ長さなら早い行に添える`() {
-    val longer = run(at(9, 30), at(10, 30))
-    val even = run(at(11), at(13))
-    val rows = listOf(stay(at(9), at(9, 45)), move(at(9, 45), at(12)), stay(at(12), at(15)))
+    val longer = Exercise(ExerciseKind.STRENGTH, null, at(9, 30), at(10, 30))
+    val even = Exercise(ExerciseKind.STRENGTH, null, at(11), at(13))
+    val rows = listOf(stay(at(9), at(9, 45)), gap(at(9, 45), at(12)), stay(at(12), at(15)))
     assertEquals(listOf(emptyList(), listOf(longer, even), emptyList()), attach(rows, listOf(longer, even)).map { row -> row.map { it.exercise } })
   }
 
@@ -158,7 +166,8 @@ class ExercisesTest {
   fun `手段の違う移動や、覆う時間が半分に満たない移動では運動の行を出す`() {
     val jog = run(at(7), at(8))
     assertFalse(covered(jog, move(at(7), at(8), MoveMode.WALK)))
-    assertFalse(covered(jog, move(at(7), at(7, 20), MoveMode.RUN)))
+    // 途中の 20 分だけのランは、端もそろわないので言い尽くされていない
+    assertFalse(covered(jog, move(at(7, 20), at(7, 40), MoveMode.RUN)))
     assertFalse(covered(jog, stay(at(7), at(8))))
     assertFalse(covered(Exercise(ExerciseKind.SWIMMING, null, at(7), at(8)), move(at(7), at(8))))
     assertEquals("7:00〜8:00 ランニング", line(jog, move(at(7), at(8), MoveMode.WALK)))
@@ -197,6 +206,56 @@ class ExercisesTest {
     val rows = listOf(move(at(8), at(8, 20)), stay(at(8, 20), at(8, 45)), move(at(8, 45), at(9, 10)))
     val placed = attach(rows, listOf(walking))
     assertEquals(listOf(listOf(PlacedExercise(walking, covered = true)), emptyList(), emptyList()), placed)
+  }
+
+  @Test
+  fun `同じ手段の区切りと始まりがそろう運動は、移動より長く続いても移動の行にまとめる`() {
+    // 運動の記録は移動を終えて滞在に入ってからも続くことがある。始まりの数十秒のずれも同じとみなす
+    val walking = Exercise(ExerciseKind.WALKING, null, at(14, 4), at(14, 22))
+    val rows = listOf(stay(at(13), at(14, 4)), move(at(14, 4) + 40_000, at(14, 10)), stay(at(14, 10), at(15)))
+    assertEquals(listOf(emptyList(), listOf(PlacedExercise(walking, covered = true)), emptyList()), attach(rows, listOf(walking)))
+    assertNull(line(walking, *rows.toTypedArray()))
+  }
+
+  @Test
+  fun `同じ手段の区切りと終わりがそろう運動も、移動の行にまとめる`() {
+    val walking = Exercise(ExerciseKind.WALKING, null, at(13, 50), at(14, 10))
+    val rows = listOf(stay(at(13), at(14, 2)), move(at(14, 2), at(14, 9) + 30_000), stay(at(14, 9) + 30_000, at(15)))
+    assertTrue(covered(walking, *rows.toTypedArray()))
+  }
+
+  @Test
+  fun `移動の一部だけが同じ手段でも、その区切りと端がそろえば移動の行にまとめる`() {
+    val walking = Exercise(ExerciseKind.WALKING, null, at(14, 4), at(14, 22))
+    val mixed = trip(Triple(at(14, 4), at(14, 8), MoveMode.WALK), Triple(at(14, 8), at(14, 12), MoveMode.UNKNOWN))
+    assertTrue(covered(walking, stay(at(13), at(14, 4)), mixed, stay(at(14, 12), at(15))))
+  }
+
+  @Test
+  fun `端のそろわない短い区切りしか重ならない運動は、移動にまとめない`() {
+    val walking = Exercise(ExerciseKind.WALKING, null, at(14), at(15))
+    assertFalse(covered(walking, stay(at(13), at(14, 30)), move(at(14, 30), at(14, 35)), stay(at(14, 35), at(16))))
+  }
+
+  @Test
+  fun `手段の合わない長い移動には添えず、重なる滞在に添える`() {
+    // 電車の長い移動の両端に徒歩がある。ウォーキングは移動と 3 時間重なるが、徒歩の区切りとは 20 分しか重ならない
+    val walking = Exercise(ExerciseKind.WALKING, null, at(10), at(13, 30))
+    val long =
+      trip(
+        Triple(at(10, 30), at(10, 40), MoveMode.WALK),
+        Triple(at(10, 40), at(12, 50), MoveMode.TRAIN),
+        Triple(at(12, 50), at(13), MoveMode.WALK),
+      )
+    val rows = listOf(stay(at(9), at(10, 30)), long, stay(at(13), at(14)))
+    assertEquals(listOf(listOf(walking), emptyList(), emptyList()), attach(rows, listOf(walking)).map { row -> row.map { it.exercise } })
+  }
+
+  @Test
+  fun `移動の手段を持たない運動は、移動には添えない`() {
+    val swim = Exercise(ExerciseKind.SWIMMING, null, at(10), at(11))
+    val rows = listOf(stay(at(9), at(10, 10)), move(at(10, 10), at(11), MoveMode.TRAIN), stay(at(12), at(13)))
+    assertEquals(listOf(listOf(swim), emptyList(), emptyList()), attach(rows, listOf(swim)).map { row -> row.map { it.exercise } })
   }
 
   @Test
