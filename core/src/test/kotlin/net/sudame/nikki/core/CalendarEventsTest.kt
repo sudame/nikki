@@ -250,13 +250,24 @@ class CalendarEventsTest {
   @Test
   fun `選んだ鍵とぶつかるカレンダーが増えたら、選択を行 ID のいちばん小さい方へ移す`() {
     val keys = CalendarEvents.distinctKeys(listOf(3L to "k", 8L to "k", 12L to "k", 5L to "b"))
-    assertEquals(setOf(keys.getValue(3L), "b"), CalendarEvents.carry(setOf("k", "b"), keys.values.toList()))
+    assertEquals(setOf(keys.getValue(3L), "b"), CalendarEvents.carry(setOf("k", "b"), keys))
     // 端末にある鍵、ぶつかっていない端末にない鍵、選んでいないこと、空の選択はそのまま
-    assertEquals(setOf("b", "消えた"), CalendarEvents.carry(setOf("b", "消えた"), keys.values.toList()))
-    assertEquals(null, CalendarEvents.carry(null, keys.values.toList()))
-    assertEquals(emptySet<String>(), CalendarEvents.carry(emptySet(), keys.values.toList()))
+    assertEquals(setOf("b", "消えた"), CalendarEvents.carry(setOf("b", "消えた"), keys))
+    assertEquals(null, CalendarEvents.carry(null, keys))
+    assertEquals(emptySet<String>(), CalendarEvents.carry(emptySet(), keys))
     // 区別した鍵を選んでいたら、そのまま
-    assertEquals(setOf(keys.getValue(8L)), CalendarEvents.carry(setOf(keys.getValue(8L)), keys.values.toList()))
+    assertEquals(setOf(keys.getValue(8L)), CalendarEvents.carry(setOf(keys.getValue(8L)), keys))
+  }
+
+  @Test
+  fun `ぶつかっていた相手が消えたら、同じ行 ID のカレンダーの元の鍵へ選択を戻す`() {
+    val both = CalendarEvents.distinctKeys(listOf(3L to "k", 8L to "k"))
+    // 増えた方（8）を消すと、3 は元の鍵 k に戻る
+    val left = CalendarEvents.distinctKeys(listOf(3L to "k"))
+    assertEquals(setOf("k"), CalendarEvents.carry(setOf(both.getValue(3L)), left))
+    // 前からある方（3）を消して 8 が元の鍵に戻っても、3 を選んでいたなら 8 は選ばない
+    val other = CalendarEvents.distinctKeys(listOf(8L to "k"))
+    assertEquals(setOf(both.getValue(3L)), CalendarEvents.carry(setOf(both.getValue(3L)), other))
   }
 
   @Test

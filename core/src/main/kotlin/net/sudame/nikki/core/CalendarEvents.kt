@@ -192,29 +192,26 @@ object CalendarEvents {
   }
 
   /**
-   * 保存した選択 [chosen] の鍵を、[distinctKeys] で区別した端末の鍵 [keys] に移す。
+   * 保存した選択 [chosen] の鍵を、[distinctKeys] で区別した端末の鍵 [keys]（行 ID ごと）に移す。
    * 選んだカレンダーと鍵のぶつかるカレンダーがあとから増えると、どちらの鍵にも行 ID が付き、選んだ鍵が端末からなくなる。
    * そのときは、行 ID のいちばん小さい方（前からある方）へ選択を移す。増えた方は、ほかのあとから足したカレンダーと同じく選ばない。
+   * 反対に、ぶつかっていた相手が消えて行 ID の付かない鍵に戻ったら、同じ行 ID のカレンダーの鍵へ選択を戻す。
    */
   fun carry(
     chosen: Set<String>?,
-    keys: List<String>,
+    keys: Map<Long, String>,
   ): Set<String>? {
     if (chosen == null) return null
-    val existing = keys.toSet()
+    val existing = keys.values.toSet()
     return chosen
       .map { key ->
         if (key in existing) return@map key
-        val prefix = "$key$KEY_SEPARATOR#"
-        keys
-          .mapNotNull { k ->
-            k
-              .takeIf { it.startsWith(prefix) }
-              ?.removePrefix(prefix)
-              ?.toLongOrNull()
-              ?.let { it to k }
-          }.minByOrNull { it.first }
-          ?.second ?: key
+        keys.entries.firstOrNull { (id, k) -> "$k$KEY_SEPARATOR#$id" == key }?.value
+          ?: keys.entries
+            .filter { (id, k) -> k == "$key$KEY_SEPARATOR#$id" }
+            .minByOrNull { it.key }
+            ?.value
+          ?: key
       }.toSet()
   }
 
@@ -281,18 +278,19 @@ class CalendarSelection(
    * [existing] は非表示のものも含めた端末のすべてのカレンダーの鍵で、選んだものが端末にあるかはこれで見る。
    * 選んだカレンダーを非表示にしただけなら、ほかのカレンダーを出し始めないためである。
    * まだ選んでいないときにチェックを外したら、[existing] のすべてから外す（[CalendarEvents.choose]）。
-   * 鍵のぶつかるカレンダーが増えて選んだ鍵が変わったら、選択を移して保存する（[CalendarEvents.carry]）。
+   * [ids] は [existing] の行 ID ごとの鍵で、鍵のぶつかるカレンダーが増えたり減ったりして選んだ鍵が変わったら、選択を移して保存する（[CalendarEvents.carry]）。
    */
   fun loaded(
     token: Int,
     keys: List<String>,
     stored: Set<String>?,
     existing: List<String> = keys,
+    ids: Map<Long, String> = emptyMap(),
   ): Set<String>? {
     this.existing = existing
     if (token == changes) {
       // 移した選択は保存しておく。前からある方を消すと増えた方が元の鍵に戻り、移す前の選択のままだと外していた方が出始める
-      val carried = CalendarEvents.carry(stored, existing)
+      val carried = CalendarEvents.carry(stored, ids)
       if (carried != stored) save(carried)
       chosen = CalendarEvents.effective(carried, existing)
     }

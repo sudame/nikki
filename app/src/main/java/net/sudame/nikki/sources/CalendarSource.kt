@@ -96,9 +96,8 @@ class CalendarSource(
     // 予定の行にはカレンダーの行 ID しかないので、選んでいるときだけ一覧を読んで鍵に直す
     // 選んだものが端末にあるかは、非表示のものも含めて見る。選んだカレンダーを非表示にしただけで、ほかを出し始めないためである
     val keys = if (chosen == null) emptyMap() else calendars(visibleOnly = false).associate { it.id to it.key }
-    // 鍵のぶつかるカレンダーが増えて選んだ鍵が変わっていたら、前からある方へ移して読む。保存は設定の読み込みに任せる
-    val existing = keys.values.toList()
-    val shown = CalendarEvents.effective(CalendarEvents.carry(chosen, existing), existing)
+    // 鍵のぶつかるカレンダーが増えたり減ったりして選んだ鍵が変わっていたら、前からある方へ移して読む。保存は設定の読み込みに任せる
+    val shown = CalendarEvents.effective(CalendarEvents.carry(chosen, keys), keys.values.toList())
     val uri =
       Instances.CONTENT_URI
         .buildUpon()

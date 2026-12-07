@@ -328,7 +328,7 @@ class MainViewModel(
         withContext(Dispatchers.IO) {
           Triple(app.calendar.calendars(), app.calendar.calendars(visibleOnly = false), app.calendarChoices.chosen())
         }
-      val chosen = selection.loaded(token, calendars.map { it.key }, stored, existing = all.map { it.key })
+      val chosen = selection.loaded(token, calendars.map { it.key }, stored, existing = all.map { it.key }, ids = all.associate { it.id to it.key })
       _state.update { it.copy(calendars = calendars, chosenCalendars = chosen) }
     }
   }
