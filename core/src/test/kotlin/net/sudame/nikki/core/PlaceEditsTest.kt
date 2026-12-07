@@ -23,6 +23,27 @@ class PlaceEditsTest {
   }
 
   @Test
+  fun `候補を押したあと欄を書き換えて、候補の名前に戻したら、場所 ID を保存する`() {
+    // シートは欄を書き換えても押した候補を覚えておき、欄の文字が候補の名前と同じかで選んだかを決める
+    assertEquals(PlaceEdit("", "x1", separate = false), PlaceEdits.fromSheet("見本の店", "見本の町", candidate, separate = false))
+    assertEquals(candidate, PlaceEdits.picked("見本の店 ", candidate))
+    assertNull(PlaceEdits.picked("見本の店2", candidate))
+    assertNull(PlaceEdits.picked("見本の店", null))
+  }
+
+  @Test
+  fun `候補を押したあと、開いた時点の名前に戻したら、何も保存しない`() {
+    // 開いた時点の名前は Google の施設名のこともある。本人の名前として保存しない
+    assertNull(PlaceEdits.fromSheet("見本の喫茶店", "見本の喫茶店", candidate, separate = false))
+  }
+
+  @Test
+  fun `場所 ID のない候補を変えずに保存しても、施設の名前は保存しない`() {
+    val noId = candidate.copy(placeId = null)
+    assertNull(PlaceEdits.fromSheet("見本の店", "見本の町", noId, separate = false))
+  }
+
+  @Test
   fun `自分で名前を書いたら、本人の名前として保存する`() {
     assertEquals(PlaceEdit("いつもの店", null, separate = true), PlaceEdits.fromSheet("いつもの店", "見本の町", null, separate = true))
   }

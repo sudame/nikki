@@ -25,11 +25,15 @@ fun MapPlaceholder(modifier: Modifier) {
 
 /** アプリと同じテーマと地の色で、地図を差し替えて [content] を描く。 */
 fun ComposeContentTestRule.setScreen(content: @Composable () -> Unit) {
-  setContent {
-    NikkiTheme {
-      CompositionLocalProvider(LocalMapStandIn provides { MapPlaceholder(it) }) {
-        Box(Modifier.fillMaxSize().background(Palette.paper)) { content() }
-      }
+  setContent { ScreenContent(content) }
+}
+
+/** [setScreen] の中身。`StateRestorationTester` のように、自分で描き始めるときに使う。 */
+@Composable
+fun ScreenContent(content: @Composable () -> Unit) {
+  NikkiTheme {
+    CompositionLocalProvider(LocalMapStandIn provides { MapPlaceholder(it) }) {
+      Box(Modifier.fillMaxSize().background(Palette.paper)) { content() }
     }
   }
 }

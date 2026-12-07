@@ -22,7 +22,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,6 +51,7 @@ import net.sudame.nikki.core.PlaceChoice
 import net.sudame.nikki.core.PlaceEdit
 import net.sudame.nikki.core.PlaceEdits
 import net.sudame.nikki.core.RankedCandidate
+import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.TraceRow
 import net.sudame.nikki.sources.PlaceName
 import java.time.LocalDate
@@ -82,8 +83,10 @@ fun TraceSheet(
   val openedName by rememberSaveable(row.startMs) { mutableStateOf(shownName.orEmpty()) }
   var placeName by rememberSaveable(row.startMs) { mutableStateOf(openedName) }
   var text by rememberSaveable(row.startMs) { mutableStateOf(note?.text.orEmpty()) }
-  // 候補を選んだかどうか。今の名前と同じ候補を選んでも、名前付きの場所として残すために覚える
-  var picked by remember(row.startMs) { mutableStateOf<PlaceCandidate?>(null) }
+  // 最後に押した候補。欄を書き換えても覚えておき、欄の文字が候補の名前と同じなら選んだことにする（PlaceEdits.picked）。
+  // 今の名前と同じ候補を選んでも名前付きの場所として残せるよう、押したことを覚える。画面を作り直しても欄と一緒に戻す
+  var tapped by rememberSaveable(row.startMs, stateSaver = CandidateSaver) { mutableStateOf<PlaceCandidate?>(null) }
+  val picked = PlaceEdits.picked(placeName, tapped)
   // 名前付きの場所に当たった滞在で名前を変えるとき、その場所の名前を変えるか、別の場所として登録するか
   val current = stay?.place
   var separate by rememberSaveable(row.startMs) { mutableStateOf(current != null && PlaceChoice.suggestSeparate(stay.trace, current)) }
@@ -116,10 +119,7 @@ fun TraceSheet(
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
           value = placeName,
-          onValueChange = {
-            placeName = it
-            picked = null
-          },
+          onValueChange = { placeName = it },
           label = { Text("この場所の名前") },
           supportingText = { Text("付けると、次からこの辺り（30m 以内）の滞在にこの名前を使います") },
           singleLine = true,
@@ -130,8 +130,8 @@ fun TraceSheet(
           SeparateChoice(currentName = openedName, separate = separate) { separate = it }
         }
         CandidateList(candidates, picked) {
-          picked = it.candidate
-          // 欄に入れた名前は、変えずに保存すれば場所 ID だけを残す（PlaceEdits.fromSheet）
+          tapped = it.candidate
+          // 欄に入れた名前は、候補の名前のまま保存すれば場所 ID だけを残す（PlaceEdits.fromSheet）
           placeName = it.candidate.name.forScreen
         }
         Spacer(Modifier.height(8.dp))
@@ -147,7 +147,7 @@ fun TraceSheet(
       Row {
         Spacer(Modifier.weight(1f))
         TextButton(onClick = onDismiss) { Text("やめる") }
-        Button(onClick = { onSave(PlaceEdits.fromSheet(placeName, openedName, picked, separate).takeIf { stay != null }, text) }) {
+        Button(onClick = { onSave(PlaceEdits.fromSheet(placeName, openedName, tapped, separate).takeIf { stay != null }, text) }) {
           Text("保存")
         }
       }
@@ -230,6 +230,27 @@ fun DayNoteSheet(
     }
   }
 }
+
+/**
+ * 押した候補を、画面を作り直しても戻せるように残す。名前の欄の文字も同じように残っている。
+ * 戻せないと、欄に候補の名前だけが残り、変えずに保存しても施設の名前が本人の名前として残ってしまう。
+ */
+private val CandidateSaver =
+  Saver<PlaceCandidate?, ArrayList<Any?>>(
+    save = { c -> c?.let { arrayListOf(it.name.forScreen, it.latitude, it.longitude, it.placeId, ArrayList(it.types), it.type, it.primaryType) } },
+    restore = { v ->
+      @Suppress("UNCHECKED_CAST")
+      PlaceCandidate(
+        name = ShownOnly(v[0] as String),
+        latitude = v[1] as Double,
+        longitude = v[2] as Double,
+        placeId = v[3] as String?,
+        types = v[4] as List<String>,
+        type = v[5] as String?,
+        primaryType = v[6] as String?,
+      )
+    },
+  )
 
 /** 滞在の場所の小さな地図。滞在の範囲を円で、選んだ候補をピンで示す。 */
 @Composable
