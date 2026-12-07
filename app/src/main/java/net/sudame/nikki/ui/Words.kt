@@ -49,6 +49,11 @@ internal fun gluedWords(
     val to = bounds.firstOrNull { it > run.last } ?: text.length
     if (fits(text.substring(from, to))) dropped += inner
   }
+  // 隣り合う連なりをどちらもつなぐと、2 つを合わせた語になる。それが入らなければ、その語の中の切れ目を戻す
+  bounds.filterNot { it in dropped }.zipWithNext { start, end ->
+    val inside = dropped.filter { it in start + 1 until end }
+    if (inside.isNotEmpty() && !fits(text.substring(start, end))) dropped -= inside.toSet()
+  }
   val out = StringBuilder(text.length * 2)
   bounds.filterNot { it in dropped }.zipWithNext { start, end ->
     val word = text.substring(start, end)
@@ -73,6 +78,8 @@ private fun runs(text: String): List<IntRange> {
  * 名前を描く欄の 1 行に、語が入るかを測る。欄の幅は [modifier] を付けた欄を測るときに覚える。
  * 幅は行ごとに違う（今いる滞在の行は、名前の右に「いまここ」が並ぶ）ので、字数で決めずに描く欄で測る。
  * 滞在の行は高さを [androidx.compose.foundation.layout.IntrinsicSize] で測るので、それに答えられない BoxWithConstraints は使わない。
+ * 幅を覚えるまでの最初の描画は ICU の切れ目のまま分け、覚えたらつなぎ直す。
+ * 一覧の行ごとに作ると行が画面に入るたびに描き直すので、幅の同じ欄どうしで 1 つを使う。
  */
 class LineFit(
   private val measurer: TextMeasurer,

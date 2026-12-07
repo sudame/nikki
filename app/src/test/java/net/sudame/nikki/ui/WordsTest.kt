@@ -67,6 +67,12 @@ class WordsTest {
   }
 
   @Test
+  fun `隣り合う連なりをつないだ語が入らなければ、その中の切れ目を戻す`() {
+    val six: (String) -> Boolean = { it.length <= 6 }
+    assertEquals("ソ\u2060ラリ\u2060エ\u2060A\u2060BC\u2060D", gluedWords("ソラリエABCD", listOf(0, 2, 6, 8), six))
+  }
+
+  @Test
   fun `欄を測る前は、ICU の切れ目のまま分ける`() {
     assertEquals("ソ\u2060ラリ\u2060エ", gluedWords("ソラリエ", listOf(0, 2, 4)) { false })
   }

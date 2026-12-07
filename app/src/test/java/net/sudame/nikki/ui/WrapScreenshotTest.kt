@@ -93,7 +93,10 @@ class WrapScreenshotTest {
     capture("katakana_day_large_font", WrapDays.katakanaDay)
   }
 
-  /** 今いる滞在のカタカナの名前。「いまここ」の分だけ狭い欄でも、連なりの途中で折り返さない。 */
+  /**
+   * 今いる滞在のカタカナの名前。名前の欄は「いまここ」の分だけ狭い。
+   * ふつうの文字なら連なりは 1 行に入るのでつなぐ。文字を大きくすると入らないので、ICU の切れ目で折り返す。
+   */
   private fun captureNow(name: String) {
     val state = FakeDays.state(WrapDays.katakanaNowDay).copy(today = FakeDays.date, setup = Setup(location = true, background = true, notifications = true))
     compose.setScreen {
