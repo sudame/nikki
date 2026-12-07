@@ -138,6 +138,40 @@ class TimelineImporterTest {
   }
 
   @Test
+  fun `読む区切りをまたいで重なる移動でも、次の区間の途中に止まっていた知らせを入れない`() {
+    fun time(minute: Int) = "2026-01-10T%02d:%02d:00.000+09:00".format(minute / 60, minute % 60)
+    val spot = """{ "latLng": "35.6800000°, 139.7600000°" }"""
+
+    fun activity(
+      from: Int,
+      to: Int,
+      type: String,
+    ) = """{ "startTime": "${time(from)}", "endTime": "${time(to)}", "activity": { "start": $spot, "end": $spot, "topCandidate": { "type": "$type" } } }"""
+    // 1 分ずつの滞在を 199 件並べ、200 件目（最初の区切りの最後）の徒歩を、201 件目の電車の始まりより 1 分あとまで続ける
+    val visits =
+      (0 until 199).map {
+        """{ "startTime": "${time(
+          it,
+        )}", "endTime": "${time(it + 1)}", "visit": { "topCandidate": { "placeLocation": $spot } } }"""
+      }
+    val segments = visits + activity(199, 211, "WALKING") + activity(210, 240, "IN_TRAIN")
+    val json = """{ "semanticSegments": [ ${segments.joinToString(",")} ] }"""
+
+    val result = TimelineImporter(repository).import(json.byteInputStream())
+
+    assertEquals(201, result.segments)
+    val activities = repository.activities(ms("2026-01-10T03:19:00+09:00"), Long.MAX_VALUE)
+    assertEquals(
+      listOf(
+        ms("2026-01-10T03:19:00+09:00") to ActivityKind.WALKING,
+        ms("2026-01-10T03:30:00+09:00") to ActivityKind.IN_TRAIN,
+        ms("2026-01-10T04:00:00+09:00") to ActivityKind.STILL,
+      ),
+      activities.drop(1).map { it.timeMs to it.kind },
+    )
+  }
+
+  @Test
   fun `自分で記録を始めた時刻より後は取り込まない`() {
     repository.addPoint(LocationPoint(ms("2026-01-10T09:00:00+09:00"), 35.68, 139.76, 10f))
     TimelineImporter(repository).import(sample.byteInputStream())

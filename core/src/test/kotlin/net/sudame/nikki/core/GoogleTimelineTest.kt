@@ -207,4 +207,38 @@ class GoogleTimelineTest {
       kindsOf(records),
     )
   }
+
+  /** 移動の区間が次の区間の始まりより 1 分あとまで続き、間に経路の点が挟まる。 */
+  private val overlapping =
+    listOf(
+      TimelineSegment.Visit(at(7), at(9), home.first, home.second, "HOME"),
+      TimelineSegment.Activity(at(9), at(9, 31), home, office, "WALKING"),
+      TimelineSegment.Path(listOf(at(9, 10) to home, at(9, 20) to office)),
+      TimelineSegment.Activity(at(9, 30), at(11), office, home, "IN_TRAIN"),
+      TimelineSegment.Visit(at(11), at(12), home.first, home.second, null),
+    )
+
+  @Test
+  fun `区切りをまたいで重なる移動も、次の区切りの始まりを渡せば、まとめて変換したのと同じ知らせになる`() {
+    val whole = GoogleTimeline.convert(overlapping).activities
+    for (cut in 1 until overlapping.size) {
+      val head = overlapping.subList(0, cut)
+      val tail = overlapping.subList(cut, overlapping.size)
+      val split = GoogleTimeline.convert(head, nextStartMs = GoogleTimeline.firstStartMs(tail)).activities + GoogleTimeline.convert(tail).activities
+      assertEquals("$cut 件目で区切ったとき", whole, split.sortedBy { it.timeMs })
+    }
+  }
+
+  @Test
+  fun `次の区切りの始まりを渡さなければ、区切りの最後の移動は終わりで閉じる`() {
+    val head = overlapping.subList(0, 3)
+    assertEquals(at(9, 31) to ActivityKind.STILL, kindsOf(GoogleTimeline.convert(head)).last())
+    assertEquals(at(9) to ActivityKind.WALKING, kindsOf(GoogleTimeline.convert(head, nextStartMs = at(9, 30))).last())
+  }
+
+  @Test
+  fun `区切りの最初の始まりは、経路を飛ばして滞在か移動から取る`() {
+    assertEquals(at(9, 30), GoogleTimeline.firstStartMs(overlapping.subList(2, overlapping.size)))
+    assertNull(GoogleTimeline.firstStartMs(listOf(overlapping[2])))
+  }
 }

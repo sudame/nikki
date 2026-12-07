@@ -37,16 +37,31 @@ class TimelineImporter(
     var points = 0
     var places: List<FrequentPlace> = emptyList()
     repository.replaceImported { sink ->
+      fun write(
+        batch: List<TimelineSegment>,
+        nextStartMs: Long?,
+      ) {
+        val records = GoogleTimeline.convert(batch, before, nextStartMs)
+        sink.points(records.points)
+        sink.activities(records.activities)
+        sink.visits(records.visits)
+        segments += batch.size
+        points += records.points.size
+        onProgress(segments)
+      }
+      // 区切りは、次の区切りの最初の始まりが分かってから変換する。区切りをまたいで重なる移動も、次の区間を優先して閉じないためである
+      var pending: List<TimelineSegment> = emptyList()
       places =
         read(stream) { batch ->
-          val records = GoogleTimeline.convert(batch, before)
-          sink.points(records.points)
-          sink.activities(records.activities)
-          sink.visits(records.visits)
-          segments += batch.size
-          points += records.points.size
-          onProgress(segments)
+          val next = GoogleTimeline.firstStartMs(batch)
+          if (pending.isEmpty() || next == null) {
+            pending = pending + batch
+          } else {
+            write(pending, next)
+            pending = batch
+          }
         }
+      if (pending.isNotEmpty()) write(pending, null)
       // 区間が 1 つも読めなければ、違うファイルか形の変わった書き出しである。前に取り込んだ分を消さないよう、取り消す
       if (segments == 0) throw NoSegmentsException()
     }

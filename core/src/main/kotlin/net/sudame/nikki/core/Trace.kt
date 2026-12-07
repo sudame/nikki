@@ -250,17 +250,22 @@ object StayDetector {
     return traces.filterNot { it is Move && it.endMs <= it.startMs }
   }
 
-  private fun moveOf(path: List<LocationPoint>): Move = Move(path.first().timeMs, path.last().timeMs, path)
-
   /**
-   * 記録なしに接する移動。記録なしで切られて短くなるので、同じ時刻に並んだ点を 1 つにする（[oneAtATime]）。
-   * 切られた短い移動では、ずれた点の飛びが道のりと速さを大きく狂わせ、徒歩を乗り物にしたり、乗る前の駅を見失わせたりする。
+   * 移動の経路では、同じ時刻に並んだ点を 1 つにする（[oneAtATime]）。
+   * 滞在の判定の前にはかけない。隣り合う滞在の境目では、前の滞在の終わりの点と次の滞在の始まりの点が同じ時刻に並ぶ。
+   * 片方を捨てると、2 つの滞在の間に、ありもしない移動ができてしまう。
    */
+  private fun moveOf(path: List<LocationPoint>): Move {
+    val points = oneAtATime(path)
+    return Move(points.first().timeMs, points.last().timeMs, points)
+  }
+
+  /** 記録なしに接する移動。 */
   private fun touchingGap(
     path: List<LocationPoint>,
     afterGap: Boolean,
     beforeGap: Boolean,
-  ): Move = moveOf(oneAtATime(path)).copy(afterGap = afterGap, beforeGap = beforeGap)
+  ): Move = moveOf(path).copy(afterGap = afterGap, beforeGap = beforeGap)
 
   /**
    * 渡された点の頭と尻の外は、位置が分からない（記録なし）。最初の足どりが移動なら記録なしの後に、最後の足どりが移動なら記録なしの前にあるとする。
@@ -282,6 +287,8 @@ object StayDetector {
   /**
    * 同じ時刻に別の位置の点が並んでいたら、前後の点にいちばん近い 1 つだけを残す。
    * 取り込んだ Google のタイムラインでは、移動の区間の端の点と経路の点が、同じ時刻に数百 m〜数 km ずれて入ることがある。
+   * 残すと、ずれた点への行き来が道のりと速さを大きく狂わせ、徒歩を時速 8km 超にしたり、乗る前の駅を見失わせたりする。
+   * 書き出しの精度は作り物（滞在と経路で決まった値）なので、精度では選ばない。
    */
   internal fun oneAtATime(path: List<LocationPoint>): List<LocationPoint> {
     val groups =
