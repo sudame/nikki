@@ -561,7 +561,11 @@ class MainViewModel(
     return glances
   }
 
-  /** ふり返りに使うだけの、過去の日のタイムライン。歩数・一言・移動の手段は使わないので読まない。写真の位置も読まない。 */
+  /**
+   * ふり返りに使うだけの、過去の日のタイムライン。歩数と一言は使わないので読まない。写真の位置も読まない。
+   * 動きの知らせと路線網は、取り込んだ日の乗り換えの駅での短い滞在を、その日の画面と同じく前後の移動とまとめるために読む。
+   * 知らせは、その日の画面と同じ範囲で読む。手段を分ける前の取り込みかどうかを、読んだ知らせ全体で見分けるためである。
+   */
   private fun buildPastDay(date: LocalDate): DayTimeline {
     val start = DayClock.startOf(date, zone)
     val end = DayClock.endOf(date, zone)
@@ -573,7 +577,8 @@ class MainViewModel(
         photos = app.photos.read(start, end, withLocation = false),
         notes = emptyList(),
         places = app.repository.places(),
-        activities = emptyList(),
+        activities = Timeline.readRange(date, zone).let { (from, to) -> app.repository.activities(from, to) },
+        railways = app.railways,
       )
     return Timeline.build(date, zone, input)
   }
