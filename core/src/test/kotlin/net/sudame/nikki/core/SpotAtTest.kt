@@ -40,34 +40,10 @@ class SpotAtTest {
   }
 
   @Test
-  fun `地点の分かる区間は、どの時刻でも spotAt と同じ地点になる`() {
-    // 滞在・細かい経路の移動・記録なし・2 点だけの長い移動・滞在
-    val walk = listOf(point(at(8), northM = 0.0), point(at(8, 10), northM = 500.0), point(at(8, 20), northM = 1000.0))
-    val before = point(at(8, 20), northM = 1000.0)
-    val after = point(at(10), northM = 3000.0)
-    val longPath = listOf(point(at(10), northM = 3000.0), point(at(16), northM = 900_000.0))
-    val traces =
-      listOf(
-        homeStay,
-        Move(at(8), at(8, 20), walk),
-        Gap(at(8, 20), at(10), before, after),
-        Move(at(10), at(16), longPath),
-        Stay(at(16), at(20), 43.0, 139.0, emptyList()),
-      )
-    val spans = Traces.spotSpans(traces)
-    for (t in (at(3)..at(23)) step MINUTE) {
-      val expected = Traces.spotAt(traces, t)
-      val inSpans = spans.filter { t in it.fromMs..it.toMs }.map { it.spot }.toSet()
-      if (expected == null) {
-        assertEquals("$t", emptySet<Spot>(), inSpans)
-      } else {
-        assertTrue("$t", expected in inSpans)
-      }
-    }
-    // 2 点だけの長い移動の途中は、どの区間にも入らない
-    assertTrue(spans.none { at(13) in it.fromMs..it.toMs })
-    assertEquals(emptyList<SpotSpan>(), Traces.spotSpans(emptyList()))
-    assertEquals(emptyList<SpotSpan>(), Traces.spotSpans(listOf(Gap(at(4), at(9)))))
+  fun `同じ時刻の経路の点が 2 つあれば、先の点にいる`() {
+    val path = listOf(point(at(8), northM = 0.0), point(at(8, 10), northM = 500.0), point(at(8, 10), northM = 900.0), point(at(8, 20), northM = 1000.0))
+    val traces = listOf(homeStay, Move(at(8), at(8, 20), path))
+    assertEquals(spotOf(path[1]), Traces.spotAt(traces, at(8, 10)))
   }
 
   @Test
