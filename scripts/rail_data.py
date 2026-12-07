@@ -38,6 +38,9 @@ URL = f"https://nlftp.mlit.go.jp/ksj/gml/data/N02/{VERSION}/{VERSION}_GML.zip"
 TOLERANCE_M = 15.0
 SCALE = 100_000
 
+# 同じ駅のホームどうしを結ぶのは、端と端がこれより近いときだけ。同じ名前の離れた別の駅を結ばないため
+PLATFORM_LINK_MAX_M = 500.0
+
 # 事業者種別コードのうち JR（1 が新幹線、2 が在来線）
 JR_CODES = ("1", "2")
 SHORT_MAX = 32767
@@ -160,6 +163,42 @@ def chain(sections: list[list[tuple[int, int]]]) -> list[list[tuple[int, int]]]:
     return out
 
 
+def meters(a: tuple[int, int], b: tuple[int, int]) -> float:
+    """10 万分の 1 度の緯度・経度の組の間の、おおよその距離（メートル）。"""
+    x, y = to_xy((a[1] / SCALE, a[0] / SCALE), (b[1] / SCALE, b[0] / SCALE))
+    return math.hypot(x, y)
+
+
+def platform_links(
+    sections: list[list[tuple[int, int]]], platforms: list[list[tuple[int, int]]]
+) -> list[list[tuple[int, int]]]:
+    """同じ駅のホームどうしを、近い端と端で結ぶ短い線。
+
+    同じ路線名の中に、並んで走る線路の束が別々にあることがある（地下と地上、支線のホームなど）。
+    駅は 1 点にまとめるので、線路の網では、その点に近い束の上の駅として扱われる。
+    束が駅の近くでつながっていないと、隣の駅との道のりが、束の合流する所まで回った長さになる。
+    ホームを結べば、駅で束を移れる。
+    端は線の点のうちいちばん近いものに寄せる。線の点と重ならないと、網の中でつながらないため。
+    """
+    if len(platforms) < 2:
+        return []
+    points = {p for s in sections for p in s}
+    if not points:
+        return []
+
+    def snap(p: tuple[int, int]) -> tuple[int, int]:
+        return p if p in points else min(points, key=lambda q: meters(p, q))
+
+    ends = [(snap(p[0]), snap(p[-1])) for p in platforms]
+    links = []
+    for i in range(len(ends)):
+        for j in range(i + 1, len(ends)):
+            a, b = min(((a, b) for a in ends[i] for b in ends[j]), key=lambda ab: meters(*ab))
+            if a != b and meters(a, b) <= PLATFORM_LINK_MAX_M:
+                links.append([a, b])
+    return links
+
+
 def write_str(out: io.BufferedIOBase, text: str) -> None:
     data = text.encode("utf-8")
     out.write(struct.pack(">i", len(data)))
@@ -189,6 +228,7 @@ def convert(sections_json: dict, stations_json: dict, out: io.BufferedIOBase) ->
 
     # 同じ路線の同じ名前の駅は 1 つにまとめる（上りと下りで分かれている駅など）
     stations: dict[tuple[int, str], list[tuple[float, float]]] = {}
+    platforms: dict[tuple[int, str], list[list[tuple[int, int]]]] = {}
     for feature in stations_json["features"]:
         props = feature["properties"]
         index = line_index(props)
@@ -196,6 +236,9 @@ def convert(sections_json: dict, stations_json: dict, out: io.BufferedIOBase) ->
         lon = sum(c[0] for c in coords) / len(coords)
         lat = sum(c[1] for c in coords) / len(coords)
         stations.setdefault((index, props["N02_005"]), []).append((lat, lon))
+        platforms.setdefault((index, props["N02_005"]), []).append(quantize([tuple(c[:2]) for c in coords]))
+    for (index, _), group in sorted(platforms.items()):
+        geometry[index].extend(platform_links(geometry[index], group))
 
     out.write(b"NRL2")
     write_str(out, VERSION)

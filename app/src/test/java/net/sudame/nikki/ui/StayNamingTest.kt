@@ -86,4 +86,19 @@ class StayNamingTest {
 
     assertEquals(listOf(yesterday), naming.pending(listOf(yesterday), shown = emptySet()))
   }
+
+  @Test
+  fun `場所を書き換えて覚えを消したら、名前がなかった滞在も名前が入っていた滞在も引き直す`() {
+    // 本人が名前を付けた場所にいる滞在は、自動の名前を引かないので「名前がなかった」と覚える
+    val naming = StayNaming()
+    naming.finished(cafe, named = false)
+    naming.finished(park.copy(ongoing = true), named = false)
+    naming.finished(bench, named = true)
+    val shown = setOf(bench.startMs)
+    assertEquals(emptyList<NamingKey>(), naming.pending(listOf(cafe, park.copy(ongoing = true), bench), shown))
+
+    // 場所を消した・候補から選んだ場所に変えたあとの読み直しが、引き終える前に定期の読み直しで取り消された
+    naming.forget()
+    assertEquals(listOf(cafe, park.copy(ongoing = true), bench), naming.pending(listOf(cafe, park.copy(ongoing = true), bench), shown))
+  }
 }

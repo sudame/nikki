@@ -27,6 +27,13 @@ internal class StayNaming {
     found[key] = named
   }
 
+  /**
+   * 覚えをすべて消す。場所を書き換えたり取り込んだりしたあとに呼ぶ。
+   * 本人が名前を付けた滞在は「名前がなかった」と覚えるので、場所を消したあとの読み直しが取り消されると、名前のない行が残るためである。
+   */
+  @Synchronized
+  fun forget() = found.clear()
+
   /** 定期の読み直しで引く滞在の鍵を、[keys] から選ぶ。[shown] は、いま見ている日の名前に入っている滞在の始まりの時刻。 */
   @Synchronized
   fun pending(

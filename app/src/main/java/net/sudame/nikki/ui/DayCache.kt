@@ -19,10 +19,10 @@ internal class DayCache(
   @Synchronized
   operator fun get(date: LocalDate): DayState? = days[date]?.copy(openEvents = emptySet())
 
-  /** タイムラインを読み終えた日だけを覚える。 */
+  /** タイムラインを読み終えた日だけを覚える。組み立てに失敗した日は、前に覚えた中身を残す。 */
   @Synchronized
   fun put(day: DayState) {
-    if (day.timeline != null) days[day.date] = day
+    if (day.timeline != null && !day.failed) days[day.date] = day
   }
 
   @Synchronized

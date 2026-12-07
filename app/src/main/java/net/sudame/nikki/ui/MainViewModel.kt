@@ -252,7 +252,7 @@ class MainViewModel(
   private val yearsAgoNameMemo = TimedMemo<DayStay, PlaceName>(YEARS_AGO_NAME_TTL_MS, System::currentTimeMillis)
 
   /**
-   * 名前を引き終えた滞在。日付・滞在の始まりの時刻・引いたときに続いていたかで持つ。
+   * 名前を引き終えた滞在。日付・滞在の始まりの時刻・引いたときに続いていたかで持つ。場所を書き換えたり取り込んだりしたら消す。
    * 定期の読み直し（[reloadToday]）では、まだ名前の済んでいない滞在だけを引く。Places API や Jev へ 5 分おきに問い直さないためである。
    * 続いている滞在には仮の名前しか付かないので、終わったら別の鍵になり、1 回だけ引き直す。
    */
@@ -262,7 +262,7 @@ class MainViewModel(
   private val dayCache = DayCache(MAX_CACHED_DAYS)
 
   /**
-   * 覚えた日を忘れたときに見ていた日。組み直したタイムラインが届くまでは、この日を覚えに入れない。
+   * 覚えた日を忘れたときに見ていた日。組み直したタイムラインと予定を読み終えるまでは、この日を覚えに入れない。
    * 画面にはまだ書き換える前の中身が出ていて、それを覚えに戻さないためである。
    */
   private var rebuilding: LocalDate? = null
@@ -445,14 +445,17 @@ class MainViewModel(
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
+            // 日を移って取り消したあとに届いた失敗で、見ている日の名前引きを始めない
+            ensureActive()
             Log.w(TAG, "タイムラインを組み立てられなかった", e)
             // 前に読んだ予定を残すと、カレンダーで消した予定が出続ける
             updateDay(date, keep = false) { it.copy(events = DayEvents(), weatherLoading = false, eventsLoading = false, failed = true) }
+            // 覚えた日から出したふり返りの行は、もう名前引きを待っている。始めないと「…」のまま残る
+            startYearsAgoNaming(date)
             return@launch
           }
         val stays = timeline.stays.map { it.trace }
         val traces = timeline.traces.map { it.trace }
-        if (rebuilding == date) rebuilding = null
         updateDay(date) {
           it.copy(timeline = timeline, sun = sun, failed = false, weatherLoading = it.weatherLoading && Weathers.spots(stays).isNotEmpty())
         }
@@ -461,9 +464,10 @@ class MainViewModel(
         val sleep = withContext(Dispatchers.IO) { readSleep(date) }
         updateDay(date) { it.copy(sleep = sleep) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
+        // タイムラインと予定は読み直した。ふり返りとはじめての印はこのあと組み直すので、まだ前の中身のまま覚えることがある
+        if (rebuilding == date) rebuilding = null
         updateDay(date) { it.copy(events = events, eventsLoading = false) }
-        yearsAgoReady = date
-        yearsAgoWaiting.toList().also { yearsAgoWaiting.clear() }.forEach(::nameYearsAgo)
+        startYearsAgoNaming(date)
         // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める。
         // 判定やふり返りが失敗しても、印やふり返りを出さないだけにし、タイムラインはそのまま出す
         launch {
@@ -473,6 +477,12 @@ class MainViewModel(
         // 名前引きは、睡眠と予定を読み終えてから始める。「‹」を続けて押して素通りした日には、Places API へ問い合わせないためである
         nameStays(date, timeline, periodic)
       }
+  }
+
+  /** [date] を読み終えた（または読めなかった）。待たせていた 1 年前の名前引きを始める。 */
+  private fun startYearsAgoNaming(date: LocalDate) {
+    yearsAgoReady = date
+    yearsAgoWaiting.toList().also { yearsAgoWaiting.clear() }.forEach(::nameYearsAgo)
   }
 
   /**
@@ -717,8 +727,10 @@ class MainViewModel(
         updateDay(date) { it.copy(weatherLoading = false) }
         return
       }
-    val rain = RainMarks.of(date, zone, traces, weathers, nowMs = clock())
-    updateDay(date) { it.copy(weather = Weathers.dayOf(stays, weathers), rain = rain, weatherLoading = false) }
+    val nowMs = clock()
+    val rain = RainMarks.of(date, zone, traces, weathers, nowMs)
+    val weather = Weathers.dayOf(date, zone, traces, weathers, nowMs)
+    updateDay(date) { it.copy(weather = weather, rain = rain, weatherLoading = false) }
   }
 
   /**
@@ -958,6 +970,7 @@ class MainViewModel(
       // 取り込むと過去の点が入れ替わるので、点から確かめた結果を忘れる
       forgetPast(points = true)
       forgetDays()
+      namingDone.forget()
       _state.update { it.copy(importing = ImportState(message = message)) }
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
@@ -982,6 +995,8 @@ class MainViewModel(
       forgetPast(points = false)
       // 一言や場所の名前は、覚えたほかの日にも出ている
       forgetDays()
+      // 滞在の名前も引き直す。消してから loadDay が前の読み直しを止めるまでに待ちを挟むと、止まる前の読み直しが古い場所で引いた結果を覚え直す
+      namingDone.forget()
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
       loadPlaces()

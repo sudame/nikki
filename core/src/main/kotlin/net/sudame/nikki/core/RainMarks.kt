@@ -48,8 +48,8 @@ data class RainMark(
  *
  * Open-Meteo の毎時の天気の番号は、降水についてはその時刻までの 1 時間を表す。14 時の雨の番号は 13〜14 時に降った雨である。
  * そのため、雨の番号が最初に付いた時刻の 1 時間前を降り始め、雨の番号が最後に付いた時刻をやみとする。
- * 地点は、その 1 時間の真ん中にいた地点（[Traces.spotAt]）にいちばん近い、天気を引いた地点のものを使う。
- * [MAX_SPOT_M] より近くに天気を引いた地点がなければ、その 1 時間の天気は分からないとする。
+ * 地点は、その 1 時間の真ん中にいた地点にいちばん近い、天気を引いた地点のものを使う（[Weathers.hourAt]）。
+ * [Weathers.MAX_SPOT_M] より近くに天気を引いた地点がなければ、その 1 時間の天気は分からないとする。
  *
  * 短い晴れ間で降り始めとやみが何度も並ばないよう、[MAX_BREAK_HOURS] 時間以下の晴れ間は雨の続きとみなす。
  * 晴れ間に天気の分からない時間が混じっていても、長さが [MAX_BREAK_HOURS] 時間以下ならつなぐ。
@@ -70,9 +70,6 @@ object RainMarks {
 
   /** これ以下の長さの雨は、降り始めとやみに分けず、降っていた時間として 1 つにまとめる。 */
   const val SHORT_MS = 2 * 3_600_000L
-
-  /** その時刻にいた地点から、天気を引いた地点までの距離の上限。 */
-  const val MAX_SPOT_M = 5_000.0
 
   private const val HOUR_MS = 3_600_000L
 
@@ -99,12 +96,7 @@ object RainMarks {
   ): List<RainMark> {
     val start = DayClock.startOf(date, zone)
     val end = DayClock.endOf(date, zone)
-    val times =
-      weathers.values
-        .flatMap { weather -> weather.hours.map { it.timeMs } }
-        .filter { it in start..end && it <= nowMs }
-        .distinct()
-        .sorted()
+    val times = Weathers.hourTimes(date, zone, weathers.values, nowMs)
     val hours = fill(times.map { Hour(it, skyAt(it, traces, weathers.values)) })
     // 最後の 1 時間のあとの 1 時間がまだ来ていなければ、最後まで降っていた雨はいまも続いているかもしれない
     val ongoing = hours.isNotEmpty() && hours.last().endMs + HOUR_MS > nowMs
@@ -213,17 +205,7 @@ object RainMarks {
     endMs: Long,
     traces: List<Trace>,
     weathers: Collection<SpotWeather>,
-  ): Sky {
-    val spot = Traces.spotAt(traces, endMs - HOUR_MS / 2) ?: return Sky.UNKNOWN
-    val nearest =
-      weathers
-        .map { it to Geo.distanceM(spot.latitude, spot.longitude, it.spot.latitude, it.spot.longitude) }
-        .filter { it.second <= MAX_SPOT_M }
-        .minByOrNull { it.second }
-        ?.first ?: return Sky.UNKNOWN
-    val hour = Weathers.at(nearest.hours, endMs) ?: return Sky.UNKNOWN
-    return skyOf(hour.code)
-  }
+  ): Sky = Weathers.hourAt(endMs, traces, weathers)?.let { skyOf(it.code) } ?: Sky.UNKNOWN
 
   /** WMO の天気の番号を、雨・雪・降っていないに分ける。霧雨・にわか雨・雷雨は雨に入れる。 */
   private fun skyOf(code: Int): Sky =
