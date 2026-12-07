@@ -160,7 +160,8 @@ object GoogleTimeline {
       val startMs = activities[index].timeMs
       if (startMs >= beforeMs) return@mapNotNull null
       val closeMs = minOf(endMs, beforeMs)
-      val others = activities.filterIndexed { i, _ -> i != index }.map { it.timeMs } + listOfNotNull(nextStartMs)
+      // 記録を始めた時刻から後に始まる区間は取り込まないので、引き継ぐ区間に数えない
+      val others = (activities.filterIndexed { i, _ -> i != index }.map { it.timeMs } + listOfNotNull(nextStartMs)).filter { it < beforeMs }
       if (others.any { it == closeMs || (it in (startMs + 1)..closeMs) }) return@mapNotNull null
       ActivityEvent(closeMs, ActivityKind.STILL, imported = true)
     }

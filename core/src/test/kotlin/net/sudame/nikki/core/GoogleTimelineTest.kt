@@ -237,6 +237,16 @@ class GoogleTimelineTest {
   }
 
   @Test
+  fun `記録を始めた時刻ちょうどに次の区間が始まっても、記録を始めた時刻で閉じる`() {
+    // 次の区間は記録を始めた時刻から後なので取り込まない。前の移動は、記録を始めた時刻で閉じる
+    val moving = listOf(TimelineSegment.Activity(at(8), at(10), home, office, "IN_TRAIN"))
+    val expected = listOf(at(8) to ActivityKind.IN_TRAIN, at(9, 30) to ActivityKind.STILL)
+    assertEquals(expected, kindsOf(GoogleTimeline.convert(moving, beforeMs = at(9, 30), nextStartMs = at(9, 30))))
+    val within = moving + TimelineSegment.Visit(at(9, 30), at(11), office.first, office.second, null)
+    assertEquals(expected, kindsOf(GoogleTimeline.convert(within, beforeMs = at(9, 30))))
+  }
+
+  @Test
   fun `区切りの最初の始まりは、経路を飛ばして滞在か移動から取る`() {
     assertEquals(at(9, 30), GoogleTimeline.firstStartMs(overlapping.subList(2, overlapping.size)))
     assertNull(GoogleTimeline.firstStartMs(listOf(overlapping[2])))
