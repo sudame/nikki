@@ -395,4 +395,16 @@ object FakeDays {
         ),
     )
   }
+
+  /** 1 日じゅう家にいた日。日の出・起床・日の入り・就寝の 4 つが、1 つの滞在の行に入る。 */
+  val homeDay: DayState by lazy {
+    val day = timeline(listOf(stay(at(4), at(28), place = known("自宅"))))
+    DayState(
+      date = date,
+      timeline = day,
+      dayNoteLoaded = true,
+      sleep = listOf(wake, bed),
+      sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
+    )
+  }
 }

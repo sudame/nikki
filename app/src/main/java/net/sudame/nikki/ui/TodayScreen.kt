@@ -626,7 +626,7 @@ private fun GapRow(
   }
 }
 
-/** 就寝と起床、日の出と日の入りの時刻を、控えめな 1 行で出す。点がなければ何も出さない。 */
+/** 就寝と起床、日の出と日の入りの時刻を、控えめな 1 行で出す。幅が足りなければ点と点の間で折り返す。点がなければ何も出さない。 */
 @Composable
 private fun MarkLine(
   marks: List<TimeMark>,
@@ -635,7 +635,8 @@ private fun MarkLine(
   modifier: Modifier = Modifier,
 ) {
   if (marks.isEmpty()) return
-  Text(Format.marks(marks, date, zone), fontSize = 12.sp, color = Palette.sub, modifier = modifier)
+  // 点の中では折り返さず、「 · 」の後ろでだけ次の行へ送る。行の頭に「·」が来ない
+  DotLine(marks.map { Format.mark(it, date, zone) }, modifier)
 }
 
 private fun moveParts(

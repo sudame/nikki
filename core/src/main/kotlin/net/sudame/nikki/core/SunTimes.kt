@@ -3,6 +3,7 @@ package net.sudame.nikki.core
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.cos
@@ -26,8 +27,11 @@ data class SunMark(
  * 地点は足どりから決める（[Traces.spotAt]）。時刻の前後で地点が変わる日は、その時刻を含む滞在か移動の地点を使う。
  */
 object SunMarks {
-  /** 地点を決め直す回数。移動して地点が変わっても、日の出の時刻のずれは数分なので、決め直しは少なくてよい。 */
-  private const val REFINE = 2
+  /** 地点を決め直す回数の上限。これまでに落ち着かなければ、その日の出（日の入り）は出さない。 */
+  private const val MAX_TRIES = 5
+
+  /** 求め直した時刻のずれがこれ以下なら、落ち着いたとみなす。移動中は経路の隣の点に移るだけで、ずれは数秒になる。 */
+  private const val SETTLED_MS = 60_000L
 
   /** 同じ種類の点がこれより近ければ、同じ日の出（日の入り）を 2 回求めたとみなす。 */
   private const val SAME_EVENT_MS = 12 * 3_600_000L
@@ -38,6 +42,7 @@ object SunMarks {
    * [zone] は、窓の端と暦の日を決めるのにだけ使う。
    * [nowMs] より後の点は、そのころいる地点がまだ分からないので出さない。
    * 白夜や極夜で日の出か日の入りがない日の分は出さない。地点が分からなければ何も出さない。
+   * 滞在も移動もない日（記録のない日）は、前後の日の点から地点が分かっても出さない。画面に添える行がないためである。
    */
   fun of(
     date: LocalDate,
@@ -45,6 +50,7 @@ object SunMarks {
     traces: List<Trace>,
     nowMs: Long = Long.MAX_VALUE,
   ): List<SunMark> {
+    if (traces.all { it is Gap }) return emptyList()
     val start = DayClock.startOf(date, zone)
     val end = DayClock.endOf(date, zone)
     val found =
@@ -66,7 +72,12 @@ object SunMarks {
     return kept
   }
 
-  /** [day] の日の出か日の入りの時刻。いた地点で求め、求めた時刻にいた地点で求め直す。 */
+  /**
+   * [day] の日の出か日の入りの時刻。いた地点で求め、求めた時刻にいた地点で求め直す。
+   * 求め直しても時刻が [SETTLED_MS] より動かなくなったら、その時刻を採る。求めた時刻に、その地点にいたことになるからである。
+   * 夜明けに記録なしの間に東へ移ると、西にいた間はまだ日が出ず、東に着いたときにはもう出ていて、2 つの地点の時刻を行き来する。
+   * どちらの地点でも、そこにいた間に日の出がないので、落ち着かなければ null にする。
+   */
   private fun timeOf(
     day: LocalDate,
     kind: SunMarkKind,
@@ -79,12 +90,14 @@ object SunMarks {
         .atZone(zone)
         .toInstant()
         .toEpochMilli()
-    repeat(1 + REFINE) {
+    repeat(MAX_TRIES) {
       val spot = Traces.spotAt(traces, timeMs) ?: return null
       val sun = SunTimes.of(day, spot.latitude, spot.longitude, zone) ?: return null
-      timeMs = if (kind == SunMarkKind.SUNRISE) sun.sunriseMs else sun.sunsetMs
+      val next = if (kind == SunMarkKind.SUNRISE) sun.sunriseMs else sun.sunsetMs
+      if (abs(next - timeMs) <= SETTLED_MS) return next
+      timeMs = next
     }
-    return timeMs
+    return null
   }
 }
 
