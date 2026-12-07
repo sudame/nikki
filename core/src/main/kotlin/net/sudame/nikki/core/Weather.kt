@@ -137,6 +137,7 @@ object Weathers {
    * 種類の数が並べば荒れた方（晴れ、くもり、霧、降水の順に荒れている）にし、種類の中で数が並べば番号の大きい方にする。
    * 短い雨は見出しに出ず、タイムラインの雨の点（[RainMarks]）で分かる。
    * [nowMs] より後の時刻は、引いてある毎時の予報を、いまいる地点の値として数える。きょうの朝に晴れていて、そのあと一日じゅう降る日を、晴れにしないためである。
+   * いまいる地点の近くに天気がなければ（電車の中など）、最後の滞在の地点の予報で数える。
    * 毎時の値が 1 つも引けなければ、1 日の値の天気を使う。
    */
   fun dayOf(
@@ -148,6 +149,7 @@ object Weathers {
   ): DayWeather? {
     val main = mainStay(traces.filterIsInstance<Stay>()) ?: return null
     val day = weathers[WeatherSpot.of(main.latitude, main.longitude).key]?.day ?: return null
+    val lastStay = traces.lastOrNull { it is Stay }
     val from =
       date
         .atTime(DAY_FROM_HOUR, 0)
@@ -163,7 +165,15 @@ object Weathers {
     val codes =
       hourTimes(date, zone, weathers.values, Long.MAX_VALUE)
         .filter { it - HOUR_MS >= from && it <= until }
-        .mapNotNull { hourAt(it, traces, weathers.values, spotMs = minOf(it - HOUR_MS / 2, nowMs))?.code }
+        .mapNotNull { endMs ->
+          if (endMs - HOUR_MS / 2 <= nowMs) {
+            hourAt(endMs, traces, weathers.values)
+          } else {
+            // 電車の中などで、いまの地点の近くに天気がなければ、最後の滞在の地点の予報で数える
+            hourAt(endMs, traces, weathers.values, spotMs = nowMs)
+              ?: lastStay?.let { hourAt(endMs, traces, weathers.values, spotMs = it.endMs) }
+          }?.code
+        }
     return day.copy(code = mainCode(codes) ?: day.code)
   }
 

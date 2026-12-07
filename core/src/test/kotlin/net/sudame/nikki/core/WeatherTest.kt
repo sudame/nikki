@@ -281,6 +281,26 @@ class WeatherTest {
   }
 
   @Test
+  fun `電車の中で開いても、きょうの残りを最後の滞在の地点の予報で数える`() {
+    // 自宅に 4〜7 時 30 分、そのあと電車。いまは 8 時 30 分で、最後の点（8 時 20 分）は自宅からも職場からも 5km より遠い
+    val onTrain =
+      listOf(7 to 40, 8 to 0, 8 to 20).mapIndexed { i, (hour, minute) ->
+        LocationPoint(at(hour, minute), 35.05 + i * 0.03, 139.05 + i * 0.03, 10f)
+      }
+    val traces =
+      listOf(
+        stay(dayStart, at(7, 30), home),
+        Move(at(7, 30), at(8, 20), onTrain),
+        Gap(at(8, 20), at(8, 30), before = onTrain.last()),
+      )
+    // 自宅は 9 時から雨の予報。職場は 1 日じゅう晴れ
+    val atHome = spotWeather(home, codes(1, 9..27 to 63), DayWeather(63, 14.0, 8.0))
+    val atOffice = spotWeather(office, codes(1), DayWeather(1, 18.0, 9.0))
+    // いまの地点だけで引くと、自宅にいた朝の 2 時間の晴れで決まってしまう
+    assertEquals(63, headline(traces, atHome, atOffice, nowMs = at(8, 30))!!.code)
+  }
+
+  @Test
   fun `毎時の値が引けなければ、1 日の値の天気を使う`() {
     assertEquals(DayWeather(61, 15.0, 5.0), headline(allDayHome, spotWeather(home, emptyList())))
     // 知らない番号は数えない
