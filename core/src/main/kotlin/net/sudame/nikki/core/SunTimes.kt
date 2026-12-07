@@ -3,7 +3,6 @@ package net.sudame.nikki.core
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
-import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.cos
@@ -23,31 +22,21 @@ data class SunMark(
 ) : TimeMark
 
 /**
- * 1 日の窓（4 時から翌 4 時）にある日の出と日の入りを、その時刻にいた地点で求める。
- * 窓を [STEP_MS] おきに区切り、各時刻にいた地点（[Traces.spotAt]）で日が出ているかを判定する。
- * 隣り合う 2 つの時刻がどちらも分かっていて、昼と夜が入れ替わっていれば、その間を二分法で秒まで詰めて、日の出か日の入りとする。
- * どちらかの時刻の地点が分からなければ（経路の点から遠い移動の途中など）出さない。
+ * 1 日の窓（4 時から翌 4 時）にある日の出と日の入りを求める。
+ * その日いちばん長くいた滞在の地点で時刻を求め、その時刻にいた地点（[Traces.spotAt]）が分かれば、その地点で 1 回だけ求め直す。
+ * 移動の多い日は数分から数十分、飛行機で遠くへ移った日はそれ以上ずれることがある。めったにない場面まで合わせるより、単純さを採る。
  */
 object SunMarks {
-  /** 昼と夜を判定する間隔。 */
-  private const val STEP_MS = 2 * 60_000L
-
-  /** 二分法で詰める精度。 */
-  private const val PRECISION_MS = 1_000L
-
-  /**
-   * 昼と夜の入れ替わりが、地点が飛んだためではなく、その地点で日が出入りしたためかを確かめる幅。
-   * 入れ替わりの前後の地点のどちらかで、その時刻のこの幅の中に日の出入りがあれば採る。
-   */
-  private const val SAME_PLACE_MS = 5 * 60_000L
+  /** 同じ種類の点がこれより近ければ、同じ日の出（日の入り）を 2 回求めたとみなす。 */
+  private const val SAME_EVENT_MS = 12 * 3_600_000L
 
   /**
    * [date] の窓にある日の出と日の入りを、時刻の順に返す。[traces] は時刻順の足どり。
-   * [zone] は、窓の端を決めるのにだけ使う。
+   * 4 時より前の日の出や、夜中の 0 時を過ぎた日の入りもあるので、前の日・その日・次の日の分を求め、窓の中の時刻だけを残す。
+   * [zone] は、窓の端と暦の日を決めるのにだけ使う。
    * [nowMs] より後の点は、そのころいる地点がまだ分からないので出さない。
-   * 白夜や極夜で日の出か日の入りがない日の分は出さない。地点が分からなければ何も出さない。
+   * 白夜や極夜で日の出か日の入りがない日の分は出さない。
    * 滞在も移動もない日（記録のない日）は、前後の日の点から地点が分かっても出さない。画面に添える行がないためである。
-   * 夜明けに記録なしの間に東へ移り、西にいた間はまだ日が出ず、東に着いたときにはもう出ていた日は、地点が飛んだだけなので出さない。
    */
   fun of(
     date: LocalDate,
@@ -56,56 +45,52 @@ object SunMarks {
     nowMs: Long = Long.MAX_VALUE,
   ): List<SunMark> {
     if (traces.all { it is Gap }) return emptyList()
+    val noon =
+      date
+        .atTime(12, 0)
+        .atZone(zone)
+        .toInstant()
+        .toEpochMilli()
+    // 滞在のない日（移動だけの日）は、昼にいた地点を使う
+    val main =
+      Weathers.mainStay(traces.filterIsInstance<Stay>())?.let { Spot(it.latitude, it.longitude) }
+        ?: Traces.spotAt(traces, noon)
+        ?: return emptyList()
     val start = DayClock.startOf(date, zone)
     val end = DayClock.endOf(date, zone)
-    val marks = mutableListOf<SunMark>()
-    var previous: Pair<Long, Boolean?> = start - STEP_MS to upAt(traces, start - STEP_MS)
-    var t = start
-    while (t <= end) {
-      val up = upAt(traces, t)
-      val before = previous.second
-      if (before != null && up != null && before != up) {
-        crossing(traces, previous.first, t, before)
-          ?.let { SunMark(it, if (up) SunMarkKind.SUNRISE else SunMarkKind.SUNSET) }
-          ?.takeIf { it.timeMs in start until end && it.timeMs <= nowMs }
-          ?.let { marks += it }
-      }
-      previous = t to up
-      t += STEP_MS
-    }
-    return marks
+    val found =
+      listOf(date.minusDays(1), date, date.plusDays(1))
+        .flatMap { day -> SunMarkKind.entries.mapNotNull { kind -> timeOf(day, kind, zone, main, traces)?.let { SunMark(it, kind) } } }
+        .filter { it.timeMs in start until end && it.timeMs <= nowMs }
+    return distinct(found)
   }
-
-  /** [timeMs] にいた地点で日が出ているか。地点が分からなければ null。 */
-  private fun upAt(
-    traces: List<Trace>,
-    timeMs: Long,
-  ): Boolean? = Traces.spotAt(traces, timeMs)?.let { SunTimes.isUp(timeMs, it.latitude, it.longitude) }
 
   /**
-   * [fromMs] では [fromUp]、[toMs] ではその逆だったときの、入れ替わりの時刻。各時刻にいた地点で判定しながら、二分法で詰める。
-   * 途中で地点が分からなくなるか、地点が飛んだだけの入れ替わりなら null。
+   * 時刻の順に並べ、同じ種類の点が [SAME_EVENT_MS] より近ければ先の 1 つだけを残す。
+   * 端末の時刻帯と地点の経度が 12 時間ほどずれると、隣り合う 2 日の計算が同じ南中を選び、同じ日の出を 2 回求めることがある。
    */
-  private fun crossing(
-    traces: List<Trace>,
-    fromMs: Long,
-    toMs: Long,
-    fromUp: Boolean,
-  ): Long? {
-    var low = fromMs
-    var high = toMs
-    while (high - low > PRECISION_MS) {
-      val mid = low + (high - low) / 2
-      val up = upAt(traces, mid) ?: return null
-      if (up == fromUp) low = mid else high = mid
+  internal fun distinct(marks: List<SunMark>): List<SunMark> {
+    val kept = mutableListOf<SunMark>()
+    for (mark in marks.sortedBy { it.timeMs }) {
+      if (kept.none { it.kind == mark.kind && mark.timeMs - it.timeMs < SAME_EVENT_MS }) kept += mark
     }
-    val spots = listOfNotNull(Traces.spotAt(traces, low), Traces.spotAt(traces, high))
-    val real =
-      spots.any { spot ->
-        SunTimes.isUp(high - SAME_PLACE_MS, spot.latitude, spot.longitude) != SunTimes.isUp(high + SAME_PLACE_MS, spot.latitude, spot.longitude)
-      }
-    return if (real) high else null
+    return kept
   }
+
+  /** [day] の日の出か日の入りの時刻。[main] で求め、その時刻にいた地点が分かれば、その地点で 1 回だけ求め直す。 */
+  private fun timeOf(
+    day: LocalDate,
+    kind: SunMarkKind,
+    zone: ZoneId,
+    main: Spot,
+    traces: List<Trace>,
+  ): Long? {
+    val first = SunTimes.of(day, main.latitude, main.longitude, zone)?.pick(kind) ?: return null
+    val spot = Traces.spotAt(traces, first) ?: return first
+    return SunTimes.of(day, spot.latitude, spot.longitude, zone)?.pick(kind)
+  }
+
+  private fun SunTimes.pick(kind: SunMarkKind): Long = if (kind == SunMarkKind.SUNRISE) sunriseMs else sunsetMs
 }
 
 /** 日の出と日の入りの時刻（Unix 時刻のミリ秒）。日の入りは、夜中の 0 時を過ぎて翌日になることがある。 */
@@ -179,26 +164,7 @@ data class SunTimes(
     private class Position(
       val noonMinutes: Double,
       val halfDayMinutes: Double?,
-      val declination: Double,
-      val equationOfTime: Double,
     )
-
-    /**
-     * [timeMs] に、地点で日が出ているか。太陽の中心が、大気の屈折と太陽の半径の分だけ地平線より下（天頂から [ZENITH_DEG]）より上にあれば出ているとする。
-     * 日の出と日の入りの時刻（[of]）と同じ式なので、切り替わりの時刻は [of] の時刻と秒の単位でそろう。極夜・白夜の日もそのまま判定できる。
-     */
-    fun isUp(
-      timeMs: Long,
-      latitude: Double,
-      longitude: Double,
-    ): Boolean {
-      val position = position(timeMs, latitude, longitude)
-      val utcMinutes = timeMs.mod(DAY_MS) / MINUTE_MS.toDouble()
-      val hourAngle = Math.toRadians((utcMinutes + position.equationOfTime + 4 * longitude) / 4 - 180)
-      val lat = Math.toRadians(latitude)
-      val cosZenith = sin(lat) * sin(position.declination) + cos(lat) * cos(position.declination) * cos(hourAngle)
-      return cosZenith > cos(Math.toRadians(ZENITH_DEG))
-    }
 
     /** [timeMs] の太陽の位置。 */
     private fun position(
@@ -233,7 +199,7 @@ data class SunTimes(
       val cosHourAngle = cos(Math.toRadians(ZENITH_DEG)) / (cos(lat) * cos(declination)) - tan(lat) * tan(declination)
       val solarNoon = 720 - 4 * longitude - equationOfTime
       val halfDay = if (cosHourAngle in -1.0..1.0) 4 * Math.toDegrees(acos(cosHourAngle)) else null
-      return Position(solarNoon, halfDay, declination, equationOfTime)
+      return Position(solarNoon, halfDay)
     }
   }
 }

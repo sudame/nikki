@@ -375,9 +375,13 @@ class MainViewModel(
         // 1 日の一言は端末の DB だけから読むので、時間のかかるタイムラインより先に出す
         val dayNote = withContext(Dispatchers.IO) { app.repository.dayNote(date) }
         _state.update { it.copy(day = it.day.copy(date = date, dayNote = dayNote, dayNoteLoaded = true)) }
-        val timeline =
+        // 日の出と日の入りも、タイムラインと一緒に IO で求める。メインスレッドで計算しない
+        val (timeline, sun) =
           try {
-            withContext(Dispatchers.IO) { buildDay(date) }
+            withContext(Dispatchers.IO) {
+              val built = buildDay(date)
+              built to SunMarks.of(date, zone, built.traces.map { it.trace }, nowMs = clock())
+            }
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
@@ -390,7 +394,6 @@ class MainViewModel(
           }
         val stays = timeline.stays.map { it.trace }
         val traces = timeline.traces.map { it.trace }
-        val sun = SunMarks.of(date, zone, traces, nowMs = clock())
         _state.update {
           it.copy(
             day = it.day.copy(timeline = timeline, sun = sun, weatherLoading = it.day.weatherLoading && Weathers.spots(stays).isNotEmpty()),
