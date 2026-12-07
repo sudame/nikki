@@ -42,7 +42,7 @@ class PlacesScreenTest {
           CalendarSelection { saved += it }.also { it.loaded(it.startLoad(), FakeCalendars.list.map { c -> c.key }, stored) }
         }
       var chosen by remember { mutableStateOf(selection.chosen) }
-      PlacesScreen(emptyList(), emptyMap(), true, { _, _ -> }, {}) {
+      PlacesScreen(emptyList(), emptyMap(), true, {}) {
         CalendarChoiceCard(FakeCalendars.list, chosen) { key, shown ->
           chosen = selection.set(key, shown)
           reloads++
