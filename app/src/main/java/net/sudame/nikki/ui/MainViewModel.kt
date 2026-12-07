@@ -328,7 +328,7 @@ class MainViewModel(
         withContext(Dispatchers.IO) {
           Triple(app.calendar.calendars(), app.calendar.calendars(visibleOnly = false), app.calendarChoices.chosen())
         }
-      val chosen = selection.loaded(token, calendars.map { it.key }, stored, existing = all.map { it.key })
+      val chosen = selection.loaded(token, calendars.map { it.key }, stored, existing = all.map { it.key }, ids = all.associate { it.id to it.key })
       _state.update { it.copy(calendars = calendars, chosenCalendars = chosen) }
     }
   }
@@ -574,16 +574,16 @@ class MainViewModel(
   private suspend fun buildDay(date: LocalDate): DayTimeline {
     val start = DayClock.startOf(date, zone)
     val end = DayClock.endOf(date, zone)
-    // 日をまたぐ滞在を切れ目なく判定するため、前後の半日分の点も読む
-    val margin = 12 * 3_600_000L
+    // 日をまたぐ滞在を切れ目なく判定し、通しの長さを出すため、前後の日の点も読む
+    val (from, to) = Timeline.readRange(date, zone)
     val input =
       DayInput(
-        points = app.repository.points(start - margin, end + margin),
+        points = app.repository.points(from, to),
         steps = app.steps.read(start, end),
         photos = app.photos.read(start, end),
         notes = app.repository.notes(start, end),
         places = app.repository.places(),
-        activities = app.repository.activities(start - margin, end + margin),
+        activities = app.repository.activities(from, to),
         railways = app.railways,
       )
     return Timeline.build(date, zone, input, nowMs = clock())
