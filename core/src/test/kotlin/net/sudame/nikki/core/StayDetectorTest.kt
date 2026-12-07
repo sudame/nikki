@@ -339,6 +339,30 @@ class StayDetectorTest {
   }
 
   @Test
+  fun `同じ時刻に近くに並んだ点は、1 つにせずすべて残す`() {
+    // 8:02 に、駅で待った滞在の点と、200m 離れた移動の端の点が並んでいる。前後の点には移動の端の点の方が近い
+    val stay = point(at(8, 2), northM = 300.0)
+    val edge = point(at(8, 2), northM = 300.0, eastM = 200.0)
+    val path = listOf(point(at(8, 1), eastM = 200.0), stay, edge, point(at(8, 3), northM = 800.0, eastM = 200.0))
+    assertEquals(path, StayDetector.oneAtATime(path))
+  }
+
+  @Test
+  fun `残した組の並び順によらず、次の組で同じ点を選ぶ`() {
+    // 8:01 の 2 点は 280m しか離れていないので両方残る。8:02 は 560m 離れていて、1 つを選ぶ
+    val a = point(at(8, 1), northM = 300.0)
+    val a2 = point(at(8, 1), northM = 300.0, eastM = 280.0)
+    val b = point(at(8, 2), northM = 600.0)
+    val c = point(at(8, 2), northM = 600.0, eastM = 560.0)
+    val end = point(at(8, 3), northM = 900.0, eastM = 400.0)
+    val chosen =
+      listOf(listOf(a, a2), listOf(a2, a)).map { first ->
+        StayDetector.oneAtATime(first + listOf(b, c) + end).filter { it.timeMs == at(8, 2) }
+      }
+    assertEquals(listOf(c), chosen.distinct().single())
+  }
+
+  @Test
   fun `滞在の端と同じ時刻に別の位置の点があれば、滞在の点を残す`() {
     // 取り込んだ日は、滞在の終わりの点と移動の始まりの点が同じ時刻に入る。移動の始まりの点が 1km 南にずれている
     val points =

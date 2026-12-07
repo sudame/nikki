@@ -430,7 +430,7 @@ class RailGuessTest {
 
   /**
    * [move] の点を、乗り物の知らせ（[fromMs] から [toMs] まで）とともに [Timeline.build] に通し、付いた路線名を返す。
-   * タイムラインを通ると、同じ時刻に並んだ点は路線の推測の前に 1 つになる（`StayDetector.oneAtATime`）。
+   * タイムラインを通ると、同じ時刻に大きくずれて並んだ点は、路線の推測の前に 1 つになる（`StayDetector.oneAtATime`）。
    */
   private fun throughTimeline(
     move: Move,
@@ -451,12 +451,49 @@ class RailGuessTest {
   }
 
   @Test
-  fun `タイムラインを通ると、同じ時刻に並んだ点は前後に近い 1 つになってから路線を推測する`() {
-    // 直に推測すると当てない並び（乗る前の点と同じ時刻に、相A の上の点がある）でも、前後の点に近い実A の上の点が残り、当てる
+  fun `タイムラインを通っても、同じ時刻に近くに並んだ点は両方残り、乗る駅の前にない点があれば当てない`() {
+    // 乗る前の点と同じ時刻に、150m 離れた相A の上の点がある。幅が小さい組は 1 つにしないので、守りが届く
     val other = point(at(9), -105000.0 + 150.0, 0.0, accuracyM = 15f)
     val move = realHop(0.0, 10.0, seconds = 280).let { m -> m.copy(path = (m.path + other).sortedBy { it.timeMs }) }
     assertNull(route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L))
+    assertEquals(emptyList<String>(), throughTimeline(move, at(9, 1), at(9, 4) + 40_000L))
+  }
+
+  @Test
+  fun `タイムラインを通ると、同じ時刻に大きくずれた点は前後に近い 1 つになってから路線を推測する`() {
+    // 直に推測すると当てない並び（乗る前の点と同じ時刻に、実A から 600m 西の点がある）でも、前後の点に近い実A の上の点が残り、当てる
+    val other = point(at(9), -105000.0, -600.0)
+    val move = realHop(0.0, 10.0, seconds = 280).let { m -> m.copy(path = (m.path + other).sortedBy { it.timeMs }) }
+    assertNull(route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L))
     assertEquals(listOf("実線"), throughTimeline(move, at(9, 1), at(9, 4) + 40_000L))
+  }
+
+  @Test
+  fun `駅で短く待った滞在の点が、同じ時刻の移動の端の点と並んでも残り、乗った駅と降りた駅が分かる`() {
+    // 取り込んだ日の形。単A と単B で 5 分ずつ待った滞在の点は、待ち始めと待ち終わりの時刻にしかない。
+    // その時刻には、駅から 250〜320m 離れた移動の端の点も並ぶ。前後の点には端の点の方が近い。
+    // 並びは取り込んだときの順で、着いた時刻は端の点が先、出た時刻は駅の点が先になる
+    val north = -65000.0
+    val path =
+      still(at(8, 20), at(8, 50), north - 700.0, 0.0) +
+        listOf(point(at(8, 55), north - 300.0, 0.0), point(at(8, 55), north, 0.0)) +
+        listOf(point(at(9), north, 0.0), point(at(9), north - 250.0, 150.0)) +
+        (1..5).map { point(at(9, it), north, it * 500.0) } +
+        listOf(point(at(9, 6), north - 100.0, 2700.0), point(at(9, 6), north, 3000.0)) +
+        listOf(point(at(9, 11), north, 3000.0), point(at(9, 11), north - 150.0, 2750.0)) +
+        still(at(9, 16), at(9, 40), north - 700.0, 3000.0)
+    val activities =
+      listOf(
+        ActivityEvent(at(8, 20), ActivityKind.STILL),
+        ActivityEvent(at(8, 50), ActivityKind.WALKING),
+        ActivityEvent(at(9), ActivityKind.IN_VEHICLE),
+        ActivityEvent(at(9, 6) + 30_000L, ActivityKind.WALKING),
+        ActivityEvent(at(9, 16), ActivityKind.STILL),
+      )
+    val input = DayInput(path, emptyList(), emptyList(), emptyList(), emptyList(), activities, network)
+    val day = Timeline.build(DAY, TOKYO, input)
+    assertEquals(listOf(false to false), day.moves.map { it.trace.afterGap to it.trace.beforeGap })
+    assertEquals(listOf(listOf(listOf("単A"), listOf("単B"))), day.moves.flatMap { m -> m.legs.mapNotNull { it.rail?.stations } })
   }
 
   @Test
