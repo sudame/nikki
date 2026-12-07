@@ -458,4 +458,58 @@ object FakeDays {
       rain = listOf(RainMark(at(12), RainMarkKind.START)),
     )
   }
+
+  /**
+   * 乗り換えのある移動の途中に雨が降り出した日。雨の細い行は、移動の下でなく、降り出した時刻に進んでいた区切りの後ろに挟まる。
+   * 1 桁の時（4時ごろ）・2 桁の時（13時ごろ）・夜中（25時ごろ）の点を 1 つずつ並べ、文字を大きくしても時刻の列で折り返さないかを見る。
+   */
+  val legMarksDay: DayState by lazy {
+    val morning = stay(at(4), at(12, 50), place = known("自宅"))
+    val go =
+      trip(
+        at(12, 50),
+        LegSpec(13, MoveMode.WALK, 0.006, steps = 1_100),
+        LegSpec(7, MoveMode.TRAIN, 0.03, rail = RailRoute(listOf("さくら線"), listOf(listOf("みなみ台"), listOf("きた浜")))),
+        LegSpec(20, MoveMode.WALK, 0.008, steps = 1_500),
+      )
+    val office = stay(go.endMs, at(28), dLat = 0.05, dLon = 0.05, place = known("仕事場"))
+    DayState(
+      date = date,
+      timeline = timeline(listOf(morning, go, office)),
+      dayNoteLoaded = true,
+      rain =
+        listOf(
+          RainMark(at(4), RainMarkKind.SEEN),
+          RainMark(at(13), RainMarkKind.START),
+          RainMark(at(25), RainMarkKind.STOP),
+        ),
+    )
+  }
+
+  /**
+   * 位置の記録がない日で、1 年前の同じ日に長い施設名の場所が 2 つの滞在に付いた。
+   * 名前は語の途中で折り返さず、同じ名前は 1 回だけ出る。
+   */
+  val yearsAgoLongNameDay: DayState by lazy {
+    val yearAgo = date.minusYears(1)
+    val shift = DayClock.startOf(yearAgo, zone) - DayClock.startOf(date, zone)
+    val stays =
+      listOf(home, cafe, stay(at(13), at(15), dLat = 0.004))
+        .map { it.copy(trace = it.trace.copy(startMs = it.startMs + shift, endMs = it.endMs + shift), place = null) }
+    val glance = YearsAgoGlance(years = 1, date = yearAgo, stays = stays, photos = emptyList())
+    val tower = PlaceName(ShownOnly("みなみ台セントラルパークサイドビルディング"), fromGoogle = true)
+    DayState(
+      date = date,
+      timeline = timeline(emptyList()),
+      dayNoteLoaded = true,
+      yearsAgo = listOf(glance),
+      yearsAgoNames =
+        mapOf(
+          stays[0].startMs to PlaceName(ShownOnly("喫茶こもれび"), fromGoogle = true),
+          stays[1].startMs to tower,
+          stays[2].startMs to tower,
+        ),
+      yearsAgoNamed = setOf(glance),
+    )
+  }
 }
