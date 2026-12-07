@@ -2,13 +2,15 @@ package net.sudame.nikki.ui
 
 import android.net.Uri
 import android.os.Looper
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.job
 import net.sudame.nikki.NikkiApp
 import net.sudame.nikki.core.DayClock
 import net.sudame.nikki.core.LocationPoint
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,6 +56,12 @@ class MainViewModelDayTest {
       .orEmpty()
       .mapNotNull { it.place?.name }
 
+  /**
+   * 選んだ日を覚えから出していない。覚えから出すと、予定まで読み終えた中身がすぐ出る。
+   * 裏の読み込みが先に終わると withContext が待たずに戻り、選んだその場でタイムラインまで読み終えることもあるので、予定をまだ読んでいないことで見分ける。
+   */
+  private fun assertNotFromCache() = assertTrue(day.timeline == null || day.eventsLoading)
+
   /** 出ている中身が、見出しの日のものか。 */
   private fun assertConsistent(state: DayState) {
     val timeline = state.timeline ?: return
@@ -93,12 +101,13 @@ class MainViewModelDayTest {
   @Test
   fun dayReadOnceShowsAtOnceWhenComingBack() {
     val first = stayOn(1)
-    stayOn(2)
+    val second = stayOn(2)
     viewModel.selectDate(today.minusDays(1))
     waitUntil { day.timeline != null && !day.eventsLoading }
     viewModel.selectDate(today.minusDays(2))
-    // 初めて開く日は、読み終えるまで中身がない（画面は前の日を薄く残す）
-    assertNull(day.timeline)
+    // 初めて開く日は、読み終えるまで中身がない（画面は前の日を薄く残す）。
+    // 裏の読み込みが先に終わると、withContext が待たずに戻り、選んだその場で読み終えていることもある
+    assertTrue(day.timeline == null || shownStays() == listOf(second))
     waitUntil { day.timeline != null && !day.eventsLoading }
 
     // 一度読んだ日は、読み直しを待たずにすぐ出す
@@ -125,7 +134,7 @@ class MainViewModelDayTest {
     waitUntil { app.repository.dayNote(today.minusDays(2)) == "見本の一言" }
     waitUntil { false }
     viewModel.selectDate(today.minusDays(1))
-    assertNull(day.timeline)
+    assertNotFromCache()
   }
 
   @Test
@@ -139,7 +148,7 @@ class MainViewModelDayTest {
     // 予定を出すカレンダーを選び直したら、覚えた日の予定は合わなくなる
     viewModel.showCalendar("見本の鍵", shown = false)
     viewModel.selectDate(today.minusDays(1))
-    assertNull(day.timeline)
+    assertNotFromCache()
   }
 
   @Test
@@ -157,7 +166,7 @@ class MainViewModelDayTest {
     assertNotNull(viewModel.state.value.importing.message)
 
     viewModel.selectDate(today.minusDays(1))
-    assertNull(day.timeline)
+    assertNotFromCache()
   }
 
   @Test
@@ -182,6 +191,21 @@ class MainViewModelDayTest {
     assertTrue(glance !in day.yearsAgoNamed)
     waitUntil { glance in day.yearsAgoNamed }
     assertTrue(glance in day.yearsAgoNamed)
+  }
+
+  /**
+   * 読み込みを途中で止めたまま終わるテストがあるので、残った仕事を取り消し、片付けが済むまでメインのスレッドを回す。
+   * 裏の読み込みが次のテストまで走り続けて、そのテストの待ち時間を狂わせないためである。
+   */
+  @After
+  fun cancelLeftovers() {
+    val job = viewModel.viewModelScope.coroutineContext.job
+    job.cancel()
+    repeat(300) {
+      shadowOf(Looper.getMainLooper()).idle()
+      if (job.isCompleted) return
+      Thread.sleep(10)
+    }
   }
 
   /** 1 年前の同じ日に、本人が名前を付けた場所にいた点を入れる。 */
@@ -238,10 +262,10 @@ class MainViewModelDayTest {
     assertTrue(glance in day.yearsAgoNamed)
     assertEquals(listOf("架空の場所 1"), shownStays())
 
-    // 届く前に別の日へ移って戻っても、名前を変える前の中身は出ない
+    // 届く前に別の日へ移って戻っても、名前を変える前の中身は出ない（その場で読み終えたなら、変えたあとの中身が出る）
     viewModel.selectDate(today.minusDays(2))
     viewModel.selectDate(today.minusDays(1))
-    assertNull(day.timeline)
+    assertTrue(day.timeline == null || shownStays() == listOf("架空の場所 新"))
   }
 
   @Test
@@ -261,7 +285,7 @@ class MainViewModelDayTest {
 
     // 予定は選び直す前のものが残っているかもしれないので、戻ったときに覚えから出さない
     viewModel.selectDate(today.minusDays(1))
-    assertNull(day.timeline)
+    assertNotFromCache()
   }
 
   /**

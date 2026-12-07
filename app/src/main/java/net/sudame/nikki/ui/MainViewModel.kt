@@ -445,6 +445,8 @@ class MainViewModel(
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
+            // 日を移って取り消したあとに届いた失敗で、見ている日の名前引きを始めない
+            ensureActive()
             Log.w(TAG, "タイムラインを組み立てられなかった", e)
             // 前に読んだ予定を残すと、カレンダーで消した予定が出続ける
             updateDay(date, keep = false) { it.copy(events = DayEvents(), weatherLoading = false, eventsLoading = false, failed = true) }
@@ -462,7 +464,7 @@ class MainViewModel(
         val sleep = withContext(Dispatchers.IO) { readSleep(date) }
         updateDay(date) { it.copy(sleep = sleep) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
-        // タイムラインと予定は読み直した。ふり返りはこのあと組み直すので、まだ前の中身のまま覚えることがある
+        // タイムラインと予定は読み直した。ふり返りとはじめての印はこのあと組み直すので、まだ前の中身のまま覚えることがある
         if (rebuilding == date) rebuilding = null
         updateDay(date) { it.copy(events = events, eventsLoading = false) }
         startYearsAgoNaming(date)
