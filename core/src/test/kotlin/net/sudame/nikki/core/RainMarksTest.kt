@@ -162,10 +162,21 @@ class RainMarksTest {
 
   @Test
   fun `窓の始まりからもう降っていたら、降り始めは出さない`() {
-    assertEquals(listOf(RainMark(at(7), RainMarkKind.STOP)), marks(day(0..2)))
+    // 4 時の値（3〜4 時）から 7 時の値（6〜7 時）まで雨、8 時からは晴れ
+    fun hours(missing: Int? = null) =
+      (4..27).filter { it != missing }.map { h -> HourWeather(late(h), 10.0, if (h in 4..7) RAIN else SUNNY) }
+    fun marksOf(hours: List<HourWeather>) = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to SpotWeather(home, null, hours)))
+    assertEquals(listOf(RainMark(at(7), RainMarkKind.STOP)), marksOf(hours()))
     // やみも分からなければ、降っていた時間を出す
-    val codes = day(0..2).toMutableList<Int?>().also { it[3] = null }
-    assertEquals(listOf(seen(at(4), at(7))), marks(codes))
+    assertEquals(listOf(seen(at(4), at(7))), marksOf(hours(missing = 8)))
+  }
+
+  @Test
+  fun `4 時の値がどの地点にもなければ、先頭の雨は窓の頭から降っていたとせず、降っていた時間を出す`() {
+    // 値は 5 時（4〜5 時）から。4〜7 時は雨、そのあとは晴れ。3〜4 時に降っていたかは分からないので、やみも言い切らない
+    val weathers = weather(home, day(0..2)) + weather(far, day())
+    assertEquals(listOf(seen(at(4), at(7))), RainMarks.of(DAY, TOKYO, allDayHome, weathers))
+    assertEquals("4時ごろ 雨が降っていた（7時ごろまでは）", markLines(RainMarks.of(DAY, TOKYO, allDayHome, weathers)))
   }
 
   @Test
