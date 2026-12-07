@@ -87,7 +87,7 @@ class ExerciseSource(
       title: String?,
       startMs: Long,
       endMs: Long,
-    ): Exercise = Exercise(kindOf(type), title, startMs, endMs)
+    ): Exercise = Exercise(kindOf(type), title, startMs, endMs, type)
 
     fun kindOf(type: Int): ExerciseKind =
       when (type) {

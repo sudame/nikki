@@ -332,4 +332,17 @@ class CalendarEventsTest {
     assertFalse(CalendarEvents.isHolidayCalendar("holiday@example.com"))
     assertFalse(CalendarEvents.isHolidayCalendar(null))
   }
+
+  @Test
+  fun `予定と運動を混ぜても、合わせて 3 件を超えたら畳む`() {
+    val mixed =
+      listOf(
+        event("朝会", at(9), at(9, 30)),
+        Exercise(ExerciseKind.STRENGTH, null, at(9, 30), at(10, 15)),
+        event("体験レッスン", at(10, 30), at(11, 30)),
+        Exercise(ExerciseKind.YOGA, null, at(12), at(12, 30)),
+      )
+    assertEquals(FoldedEvents(mixed.take(3), hidden = 1, toggle = "ほか 1 件"), CalendarEvents.fold(mixed))
+    assertEquals(FoldedEvents(mixed, hidden = 1, toggle = "たたむ"), CalendarEvents.fold(mixed, open = true))
+  }
 }

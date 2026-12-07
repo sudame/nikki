@@ -11,7 +11,7 @@ data class TraceRow(
   /** 就寝・起床と日の出・日の入り。時刻の順。 */
   val marks: List<TimeMark> = emptyList(),
   /** 時刻の重なる運動。時刻の順。 */
-  val exercises: List<Exercise> = emptyList(),
+  val exercises: List<PlacedExercise> = emptyList(),
 ) {
   val startMs: Long get() = trace.startMs
   val endMs: Long get() = trace.endMs
@@ -69,7 +69,7 @@ object TimelineRows {
     val photos = attach(shown, timeline.photos)
     val notes = attach(shown, timeline.notes)
     val placed = attach(shown, sorted)
-    val moving = Exercises.attach(shown, exercises.sortedBy { it.startMs })
+    val moving = Exercises.attach(shown, exercises.sortedBy { it.startMs }, timeline.startMs, timeline.endMs)
     return DayRows(shown.indices.map { TraceRow(shown[it], photos[it], notes[it], placed[it], moving[it]) })
   }
 

@@ -50,7 +50,7 @@ class ExerciseSourceTest {
   @Test
   fun `記録の値を運動に直す`() {
     assertEquals(
-      Exercise(ExerciseKind.WALKING, "夕方の散歩", 1_000L, 2_000L),
+      Exercise(ExerciseKind.WALKING, "夕方の散歩", 1_000L, 2_000L, ExerciseSessionRecord.EXERCISE_TYPE_WALKING),
       ExerciseSource.exercise(ExerciseSessionRecord.EXERCISE_TYPE_WALKING, "夕方の散歩", 1_000L, 2_000L),
     )
   }

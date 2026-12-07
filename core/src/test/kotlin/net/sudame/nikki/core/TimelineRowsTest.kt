@@ -73,7 +73,7 @@ class TimelineRowsTest {
     val gym = stay(at(8), dayEnd)
     val yoga = Exercise(ExerciseKind.YOGA, null, at(9), at(10))
     val rows = TimelineRows.of(timeline(home, walk, gym), emptyList(), listOf(yoga)).rows
-    assertEquals(listOf(emptyList(), emptyList(), listOf(yoga)), rows.map { it.exercises })
+    assertEquals(listOf(emptyList(), emptyList(), listOf(PlacedExercise(yoga))), rows.map { it.exercises })
 
     val empty = TimelineRows.of(timeline(gap(dayStart, dayEnd)), emptyList(), listOf(yoga))
     assertTrue(empty.rows.isEmpty())

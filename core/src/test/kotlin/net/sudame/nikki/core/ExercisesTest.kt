@@ -31,10 +31,22 @@ class ExercisesTest {
 
   private fun forDay(exercises: List<Exercise>) = Exercises.forDay(DAY, TOKYO, exercises)
 
+  private fun covered(
+    exercise: Exercise,
+    vararg traces: DayTrace,
+    date: java.time.LocalDate = DAY,
+  ) = Exercises.covered(exercise, traces.toList(), DayClock.startOf(date, TOKYO), DayClock.endOf(date, TOKYO))
+
+  /** [traces] を日の行として、運動を添えたときの書き方。 */
   private fun line(
     exercise: Exercise,
-    trace: DayTrace = stay(at(4), at(23)),
-  ) = Exercises.line(exercise, trace, DAY, TOKYO)?.text
+    vararg traces: DayTrace,
+  ) = Exercises.line(PlacedExercise(exercise, covered(exercise, *traces)), DAY, TOKYO)?.text
+
+  private fun attach(
+    rows: List<DayTrace>,
+    exercises: List<Exercise>,
+  ) = Exercises.attach(rows, exercises, DayClock.startOf(DAY, TOKYO), DayClock.endOf(DAY, TOKYO))
 
   @Test
   fun `4時をまたぐ運動はどちらの日にも出す`() {
@@ -63,6 +75,20 @@ class ExercisesTest {
   }
 
   @Test
+  fun `元の種類が違えば、丸めた種類が同じでもまとめない`() {
+    val tennis = Exercise(ExerciseKind.OTHER, null, at(10), at(11), type = 1)
+    val dance = Exercise(ExerciseKind.OTHER, null, at(10), at(11), type = 2)
+    assertEquals(listOf(tennis, dance), forDay(listOf(tennis, dance)))
+  }
+
+  @Test
+  fun `題名がどちらにもあって違えば、同じ種類でもまとめない`() {
+    val squat = Exercise(ExerciseKind.STRENGTH, "脚の日", at(10), at(11), type = 3)
+    val bench = Exercise(ExerciseKind.STRENGTH, "胸の日", at(10, 10), at(11), type = 3)
+    assertEquals(listOf(squat, bench), forDay(listOf(squat, bench)))
+  }
+
+  @Test
   fun `重なりが短いほうの半分に満たない運動と、種類の違う運動はまとめない`() {
     val first = run(at(7), at(8))
     val second = run(at(7, 45), at(8, 45))
@@ -75,28 +101,28 @@ class ExercisesTest {
     val longer = run(at(9, 30), at(10, 30))
     val even = run(at(11), at(13))
     val rows = listOf(stay(at(9), at(9, 45)), move(at(9, 45), at(12)), stay(at(12), at(15)))
-    assertEquals(listOf(emptyList(), listOf(longer, even), emptyList()), Exercises.attach(rows, listOf(longer, even)))
+    assertEquals(listOf(emptyList(), listOf(longer, even), emptyList()), attach(rows, listOf(longer, even)).map { row -> row.map { it.exercise } })
   }
 
   @Test
   fun `行にした記録なしにも添える`() {
     val jog = run(at(7), at(7, 40))
     val rows = listOf(stay(at(5), at(6)), gap(at(6), at(8)), stay(at(8), at(9)))
-    assertEquals(listOf(emptyList(), listOf(jog), emptyList()), Exercises.attach(rows, listOf(jog)))
+    assertEquals(listOf(emptyList(), listOf(jog), emptyList()), attach(rows, listOf(jog)).map { row -> row.map { it.exercise } })
   }
 
   @Test
   fun `どの行にも重ならない運動は時刻のいちばん近い行に添える`() {
     val evening = run(at(20), at(20, 30))
     val rows = listOf(stay(at(9), at(12)), move(at(12), at(12, 30)), stay(at(12, 30), at(19)))
-    assertEquals(listOf(emptyList(), emptyList(), listOf(evening)), Exercises.attach(rows, listOf(evening)))
+    assertEquals(listOf(emptyList(), emptyList(), listOf(evening)), attach(rows, listOf(evening)).map { row -> row.map { it.exercise } })
   }
 
   @Test
   fun `同じ手段の区切りが半分以上を覆う移動では、運動の行を足さない`() {
     val jog = run(at(7), at(7, 40))
     val ran = move(at(6, 50), at(7, 35), MoveMode.RUN)
-    assertTrue(Exercises.covered(jog, ran, DAY, TOKYO))
+    assertTrue(covered(jog, ran))
     assertNull(line(jog, ran))
   }
 
@@ -109,10 +135,10 @@ class ExercisesTest {
   @Test
   fun `手段の違う移動や、覆う時間が半分に満たない移動では運動の行を出す`() {
     val jog = run(at(7), at(8))
-    assertFalse(Exercises.covered(jog, move(at(7), at(8), MoveMode.WALK), DAY, TOKYO))
-    assertFalse(Exercises.covered(jog, move(at(7), at(7, 20), MoveMode.RUN), DAY, TOKYO))
-    assertFalse(Exercises.covered(jog, stay(at(7), at(8)), DAY, TOKYO))
-    assertFalse(Exercises.covered(Exercise(ExerciseKind.SWIMMING, null, at(7), at(8)), move(at(7), at(8)), DAY, TOKYO))
+    assertFalse(covered(jog, move(at(7), at(8), MoveMode.WALK)))
+    assertFalse(covered(jog, move(at(7), at(7, 20), MoveMode.RUN)))
+    assertFalse(covered(jog, stay(at(7), at(8))))
+    assertFalse(covered(Exercise(ExerciseKind.SWIMMING, null, at(7), at(8)), move(at(7), at(8))))
     assertEquals("7:00〜8:00 ランニング", line(jog, move(at(7), at(8), MoveMode.WALK)))
   }
 
@@ -121,16 +147,42 @@ class ExercisesTest {
     val next = DAY.plusDays(1)
     val jog = run(at(3, 0, next), at(4, 20, next))
     // 次の日の窓で切られた移動は 4:00〜4:20 だけだが、その日に入る分はすべてランなので行を足さない
-    assertTrue(Exercises.covered(jog, move(at(4, 0, next), at(4, 20, next), MoveMode.RUN), next, TOKYO))
-    assertTrue(Exercises.covered(jog, move(at(3, 0, next), at(4, 0, next), MoveMode.RUN), DAY, TOKYO))
+    assertTrue(covered(jog, move(at(4, 0, next), at(4, 20, next), MoveMode.RUN), date = next))
+    assertTrue(covered(jog, move(at(3, 0, next), at(4, 0, next), MoveMode.RUN)))
+  }
+
+  @Test
+  fun `途中で休んで移動が 2 つに割れても、同じ手段の区切りを足して判定する`() {
+    val walking = Exercise(ExerciseKind.WALKING, null, at(8), at(8, 40))
+    val first = move(at(8), at(8, 15))
+    val rest = stay(at(8, 15), at(8, 27))
+    val second = move(at(8, 27), at(8, 40))
+    assertTrue(covered(walking, first, rest, second))
+    assertNull(line(walking, first, rest, second))
+
+    val hiking = Exercise(ExerciseKind.HIKING, "尾根歩き", at(9), at(15))
+    val up = move(at(9), at(11, 30))
+    val lunch = stay(at(11, 30), at(12, 30))
+    val down = move(at(12, 30), at(15))
+    assertTrue(covered(hiking, up, lunch, down))
+    assertEquals("尾根歩き", line(hiking, up, lunch, down))
+  }
+
+  @Test
+  fun `移動で言い尽くされた運動は、同じ手段がいちばん長く重なる移動の行に添える`() {
+    // 滞在（25 分）のほうが長く重なっても、題名は同じ手段がいちばん長く重なる徒歩の行（20 分）に出す
+    val walking = Exercise(ExerciseKind.WALKING, "朝の散歩", at(8), at(9))
+    val rows = listOf(move(at(8), at(8, 20)), stay(at(8, 20), at(8, 45)), move(at(8, 45), at(9, 10)))
+    val placed = attach(rows, listOf(walking))
+    assertEquals(listOf(listOf(PlacedExercise(walking, covered = true)), emptyList(), emptyList()), placed)
   }
 
   @Test
   fun `ハイキングとウォーキングは徒歩の移動で言い尽くされる`() {
     val walk = move(at(7), at(8), MoveMode.WALK)
-    assertTrue(Exercises.covered(Exercise(ExerciseKind.WALKING, null, at(7), at(8)), walk, DAY, TOKYO))
-    assertTrue(Exercises.covered(Exercise(ExerciseKind.HIKING, null, at(7), at(8)), walk, DAY, TOKYO))
-    assertTrue(Exercises.covered(Exercise(ExerciseKind.CYCLING, null, at(7), at(8)), move(at(7), at(8), MoveMode.BICYCLE), DAY, TOKYO))
+    assertTrue(covered(Exercise(ExerciseKind.WALKING, null, at(7), at(8)), walk))
+    assertTrue(covered(Exercise(ExerciseKind.HIKING, null, at(7), at(8)), walk))
+    assertTrue(covered(Exercise(ExerciseKind.CYCLING, null, at(7), at(8)), move(at(7), at(8), MoveMode.BICYCLE)))
   }
 
   @Test
@@ -153,7 +205,7 @@ class ExercisesTest {
   fun `日をまたぐ運動は日の外の側の時刻を省く`() {
     val night = run(at(3, 30, DAY.plusDays(1)), at(4, 30, DAY.plusDays(1)))
     assertEquals("27:30〜 ランニング", line(night))
-    assertEquals("〜4:30 ランニング", Exercises.line(night, stay(at(4), at(23)), DAY.plusDays(1), TOKYO)?.text)
+    assertEquals("〜4:30 ランニング", Exercises.line(PlacedExercise(night), DAY.plusDays(1), TOKYO)?.text)
   }
 
   @Test

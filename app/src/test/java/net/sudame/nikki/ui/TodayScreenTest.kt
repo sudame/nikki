@@ -353,6 +353,30 @@ class TodayScreenTest {
     assertTrue(allDay < timed)
   }
 
+  /** 予定と運動を合わせて 4 件になる滞在は、3 件まで出して残りを「ほか 1 件」と畳み、押すと開く。 */
+  @Test
+  fun eventsAndExercisesFoldTogether() {
+    val yoga = Exercise(ExerciseKind.YOGA, null, FakeDays.at(11, 40), FakeDays.at(12, 10))
+    val day = FakeDays.exerciseDay.let { it.copy(exercises = it.exercises + yoga) }
+    val gym = FakeDays.at(9, 15)
+    val toggled = mutableListOf<Long>()
+    var open by mutableStateOf(false)
+    compose.setScreen {
+      val shown = if (open) day.copy(openEvents = setOf(gym)) else day
+      TodayScreen(FakeDays.state(shown), noTodayActions.copy(onToggleEvents = { toggled += it }))
+    }
+    val list = compose.onNode(hasScrollToIndexAction())
+
+    list.performScrollToNode(hasText("ほか 1 件"))
+    compose.onAllNodesWithText("11:40〜12:10 ヨガ").assertCountEquals(0)
+    compose.onNodeWithText("ほか 1 件").performClick()
+    assertEquals(listOf(gym), toggled)
+
+    open = true
+    list.performScrollToNode(hasText("たたむ"))
+    compose.onNodeWithText("11:40〜12:10 ヨガ", useUnmergedTree = true).assertExists()
+  }
+
   @Test
   fun exerciseDuringAShownGapAppearsInTheGapRow() {
     val walk = Exercise(ExerciseKind.WALKING, null, FakeDays.at(11), FakeDays.at(12))
