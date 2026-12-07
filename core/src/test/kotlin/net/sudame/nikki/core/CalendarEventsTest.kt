@@ -275,7 +275,7 @@ class CalendarEventsTest {
   }
 
   @Test
-  fun `はじめてチェックを外すと、ほかの表示中のカレンダーを選んだことになる`() {
+  fun `はじめてチェックを外すと、ほかのカレンダーを選んだことになる`() {
     assertEquals(setOf("a", "c"), CalendarEvents.choose(chosen = null, all = listOf("a", "b", "c"), key = "b", shown = false))
     assertEquals(null, CalendarEvents.choose(chosen = null, all = listOf("a", "b", "c"), key = "b", shown = true))
   }

@@ -141,7 +141,7 @@ PR は CI が通ったら自動でマージしてよい。
 
 Google の施設名（Places API の規約）とカレンダーの予定の中身は、画面に出すだけで保存しない。
 この値は `ShownOnly` の型で持つ。保存する処理（`Repository`）は String しか受け取らないので、この型のままでは渡せない。画面に出すときだけ `forScreen` で取り出す。`toString` は中身を出さないので、ログにも紛れない。
-候補の名前を名前の欄に入れたときは、変えずに保存すれば場所 ID だけを残す（`PlaceEdits`）。
+候補の名前を名前の欄に入れたときは、欄の文字が押した候補の名前と同じなら、途中で書き換えて戻しても場所 ID だけを残す（`PlaceEdits.picked`・`PlaceEdits.fromSheet`）。押した候補はシートが画面の作り直しをまたいで覚える。欄の文字だけ戻って候補を忘れると、施設の名前が本人の名前として残るためである。場所 ID のない候補は、変えずに保存しても何も残さない。
 
 ### 移動の区切り
 
@@ -291,7 +291,7 @@ Google カレンダーの祝日のカレンダー（所有者が `…#holiday@gr
 名前のない予定（空白だけのものを含む）は `arrange` で落とす。
 1 つの滞在に添える予定と見出しの下の予定は、`CalendarEvents.fold` で `MAX_SHOWN`（3 件）までにし、残りは「ほか n 件」と畳む。開いたかどうかは `DayState.openEvents` に持つ。画面の `remember` に持つと、一覧の外へ流れたときに畳まれて行の高さが変わるためである。
 予定を出すカレンダーは設定の画面（`CalendarChoiceCard`）で選び、選んだカレンダーの鍵（`CalendarEvents.calendarKey`）を `CalendarChoices` が SharedPreferences に保存する。鍵はアカウントの種類・アカウント名・所有者・`Calendars.NAME`（なければ表示名）から作る。`Calendars._ID` はアカウントを入れ直すと変わるので使わない。
-まだ一度も選んでいなければ null で、すべて読む。選んだカレンダーが一つも端末になければ、すべて読む（`CalendarEvents.effective`）。端末にあるかは、非表示のものも含めた一覧（`CalendarSource.calendars(visibleOnly = false)`）で見る。鍵がぶつかったカレンダーは、`CalendarEvents.distinctKeys` が行 ID を足して区別する。読むかどうかは `CalendarEvents.reads`、チェックを変えたあとの集合は `CalendarEvents.choose`、読み込みの途中でチェックを変えたときの扱いは `CalendarSelection` が決める。
+まだ一度も選んでいなければ null で、すべて読む。選んだカレンダーが一つも端末になければ、すべて読む（`CalendarEvents.effective`）。端末にあるかは、非表示のものも含めた一覧（`CalendarSource.calendars(visibleOnly = false)`）で見る。鍵がぶつかったカレンダーは、`CalendarEvents.distinctKeys` が行 ID を足して区別する。読むかどうかは `CalendarEvents.reads`、チェックを変えたあとの集合は `CalendarEvents.choose`（まだ選んでいなければ、非表示のものも含めた端末のすべての鍵から外す）、読み込みの途中でチェックを変えたときの扱いは `CalendarSelection` が決める。
 
 ### 天気・祝日・日の出と日の入り
 

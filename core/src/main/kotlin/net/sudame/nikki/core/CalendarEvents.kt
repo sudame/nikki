@@ -216,7 +216,8 @@ object CalendarEvents {
 
   /**
    * カレンダー [key] のチェックを [shown] にしたあとの、選んだカレンダーの鍵。
-   * まだ一度も選んでいなければ（[chosen] が null）、表示中のカレンダー [all] をすべて選んでいたものとして扱う。
+   * まだ一度も選んでいなければ（[chosen] が null）、端末のカレンダー [all] をすべて選んでいたものとして扱う。
+   * [all] には非表示のものも含める。表示中のものだけにすると、非表示のカレンダーを外したことになり、表示に戻しても予定が出ない。
    * すべて出していてチェックを付けただけなら、選んでいないまま（null）にする。
    */
   fun choose(
@@ -242,7 +243,7 @@ class CalendarSelection(
   /** 選んだカレンダーの鍵。null ならすべて出す。 */
   var chosen: Set<String>? = null
     private set
-  private var keys: List<String> = emptyList()
+  private var existing: List<String> = emptyList()
   private var changes = 0
 
   /** 読み込みを始める。返した値を [loaded] に渡す。 */
@@ -252,6 +253,7 @@ class CalendarSelection(
    * 設定に並べる表示中のカレンダーの鍵 [keys] と、保存してあった選択 [stored] を読み終えた。画面に出す選択を返す。
    * [existing] は非表示のものも含めた端末のすべてのカレンダーの鍵で、選んだものが端末にあるかはこれで見る。
    * 選んだカレンダーを非表示にしただけなら、ほかのカレンダーを出し始めないためである。
+   * まだ選んでいないときにチェックを外したら、[existing] のすべてから外す（[CalendarEvents.choose]）。
    */
   fun loaded(
     token: Int,
@@ -259,7 +261,7 @@ class CalendarSelection(
     stored: Set<String>?,
     existing: List<String> = keys,
   ): Set<String>? {
-    this.keys = keys
+    this.existing = existing
     if (token == changes) chosen = CalendarEvents.effective(stored, existing)
     return chosen
   }
@@ -269,7 +271,7 @@ class CalendarSelection(
     key: String,
     shown: Boolean,
   ): Set<String>? {
-    val next = CalendarEvents.choose(chosen, keys, key, shown)
+    val next = CalendarEvents.choose(chosen, existing, key, shown)
     chosen = next
     changes++
     save(next)
