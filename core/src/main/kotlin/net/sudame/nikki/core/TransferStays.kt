@@ -17,6 +17,7 @@ package net.sudame.nikki.core
  * - 名前付きの場所に当たっていれば、その場所が駅そのものである（[stationPlace]）。駅の中の店などを登録していれば、そこに寄ったものとして残す
  * - 手段を分ける前の取り込みの乗り物なら、滞在に接する前後の区切りが、鉄道の駅から大きく離れた所を通らない（[alongRails]）
  * - 前の移動の出発点に戻る往復でない（[roundTrip]）。駅で用を済ませて同じ線で戻った日を、家から家への移動にしない
+ * - 同じ路線に乗り続けた途中の駅でない（[sameLine]）。途中の駅で降りたのなら、乗り換えではなく駅に用があったとみなす
  *
  * 乗り換えが続けば、続けてまとめて 1 つの移動にする。
  */
@@ -109,6 +110,7 @@ object TransferStays {
     if (stay.place != null && !stationPlace(stay.place, railways)) return false
     if (!railways.stationsNear(wait.latitude, wait.longitude, STATION_M).any()) return false
     if (roundTrip(before, wait, after)) return false
+    if (sameLine(beforeMove, wait, afterMove, railways)) return false
     val moving = events.filter { it.kind != ActivityKind.STILL }
     // 前の乗り物の知らせから滞在までの間に、止まっていた知らせがない。前の移動の始まりとは比べない。日の窓の始まりで切った移動では、乗り物の知らせが窓の外にある
     val into = moving.lastOrNull { it.timeMs < wait.startMs } ?: return false
@@ -161,6 +163,24 @@ object TransferStays {
     leg: Leg,
     railways: RailNetwork,
   ): Boolean = leg.path.all { railways.stationsNear(it.latitude, it.longitude, OFF_RAIL_M).isNotEmpty() }
+
+  /**
+   * 滞在の前後で同じ路線に乗り続けていたか。前後の区切りの路線が同じか、滞在のそばの駅が 1 つの路線にしかないときにそうみなす。
+   * 1 つの路線にしかない駅では、乗り換えられない。前後の区切りの路線が分からない日も、これで途中の駅と見分ける。
+   */
+  private fun sameLine(
+    before: DayMove,
+    wait: Stay,
+    after: DayMove,
+    railways: RailNetwork,
+  ): Boolean {
+    val lines = railways.stationsNear(wait.latitude, wait.longitude, STATION_M).map { it.line }.toSet()
+    if (lines.size == 1) return true
+    val into = before.legs.lastOrNull { it.rail != null }?.rail ?: return false
+    val outOf = after.legs.firstOrNull { it.rail != null }?.rail ?: return false
+    val line = into.lines.lastOrNull()
+    return line != null && line == outOf.lines.firstOrNull()
+  }
 
   /**
    * 前の移動の出発点に戻る往復か。乗り換えなら先へ進むので、次の移動の着いた所は出発点より滞在の側にある。

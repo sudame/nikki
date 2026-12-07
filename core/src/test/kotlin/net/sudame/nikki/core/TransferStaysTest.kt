@@ -7,7 +7,7 @@ import org.junit.Test
 class TransferStaysTest {
   private fun spot(northM: Double) = point(0, northM = northM).let { it.latitude to it.longitude }
 
-  /** 北へ 3km の所に「見本中央」駅がある、架空の路線網。 */
+  /** 北へ 3km の所に「見本中央」駅がある、架空の路線網。見本中央と見本北では、南北の見本線から東西の路線に乗り換えられる。 */
   private val railways =
     RailFixture()
       .apply {
@@ -15,7 +15,16 @@ class TransferStaysTest {
         station("見本南", line, 0.0, 0.0)
         station("見本中央", line, 3_000.0, 0.0)
         station("見本北", line, 6_000.0, 0.0)
+        crossing()
+        val north = line("見本北横線", listOf(6_000.0 to -3_000.0, 6_000.0 to 3_000.0))
+        station("見本北", north, 6_000.0, 0.0)
       }.build()
+
+  /** 見本中央を乗り換えのできる駅にする、東西の路線。 */
+  private fun RailFixture.crossing() {
+    val cross = line("見本横線", listOf(3_000.0 to -3_000.0, 3_000.0 to 3_000.0))
+    station("見本中央", cross, 3_000.0, 0.0)
+  }
 
   /**
    * 家から南の駅まで乗り、途中の [middleNorthM] の地点で [waitMin] 分の滞在をはさんで、[endNorthM] の所まで乗った日の取り込み。
@@ -76,6 +85,7 @@ class TransferStaysTest {
         .apply {
           val line = line("見本支線", listOf(3_000.0 to 0.0, 3_000.0 to 100.0))
           station("見本中央", line, 3_000.0, 0.0)
+          crossing()
           val south = line("見本南支線", listOf(0.0 to 1_500.0, 0.0 to 1_600.0))
           station("見本南東", south, 0.0, 1_500.0)
           val north = line("見本北支線", listOf(6_000.0 to 1_500.0, 6_000.0 to 1_600.0))
@@ -300,5 +310,99 @@ class TransferStaysTest {
     // 駅と駅の間が長い路線。駅を出た後の電車が、どの駅からも 3km より離れた所を通った
     val between = listOf(TimelineSegment.Path(listOf(at(9, 40) to point(0, northM = 4_500.0, eastM = 4_000.0).let { it.latitude to it.longitude })))
     assertEquals(joined, kinds(day(extra = between)))
+  }
+
+  /** 南の駅から [stopNorthM] の駅まで乗り、12 分いてから [endNorthM] の駅まで乗った日を、[network] の路線網で組み立てる。どちらの乗車も 10 分で 3km 進む。 */
+  private fun rideTwice(
+    network: RailNetwork,
+    stopNorthM: Double = 3_000.0,
+    endNorthM: Double = 6_000.0,
+  ): DayTimeline {
+    val segments =
+      listOf(
+        TimelineSegment.Visit(at(7), at(9), spot(0.0).first, spot(0.0).second, null),
+        TimelineSegment.Activity(at(9), at(9, 10), spot(0.0), spot(stopNorthM), "IN_TRAIN"),
+        TimelineSegment.Visit(at(9, 10), at(9, 22), spot(stopNorthM).first, spot(stopNorthM).second, null),
+        TimelineSegment.Activity(at(9, 22), at(9, 32), spot(stopNorthM), spot(endNorthM), "IN_TRAIN"),
+        TimelineSegment.Visit(at(9, 32), at(12), spot(endNorthM).first, spot(endNorthM).second, null),
+      )
+    val records = GoogleTimeline.convert(segments)
+    val input = DayInput(records.points, emptyList(), emptyList(), emptyList(), emptyList(), records.activities, network)
+    return Timeline.build(DAY, TOKYO, input)
+  }
+
+  @Test
+  fun `同じ路線の途中の駅での短い滞在は、乗り換えではないのでまとめない`() {
+    // 見本線を南から北へ乗り続け、乗り換えのできる見本中央で 12 分降りていた。
+    // 線路の形は 1km ごとに点を打つ。両端の 2 点だけでは、途中の駅から乗った後の路線が推測されない
+    val straight =
+      RailFixture()
+        .apply {
+          val line = line("見本線", straightLine(0.0 to 0.0, 10_000.0 to 0.0))
+          station("見本南", line, 0.0, 0.0)
+          station("見本中央", line, 3_000.0, 0.0)
+          station("見本北", line, 6_000.0, 0.0)
+          crossing()
+        }.build()
+    val timeline = rideTwice(straight)
+    assertEquals(apart, kinds(timeline))
+    assertEquals(
+      listOf("見本線", "見本線"),
+      timeline.moves.map {
+        it.legs
+          .single()
+          .rail
+          ?.label
+      },
+    )
+    assertTrue(at(9, 10) in timeline.stays.map { it.startMs })
+  }
+
+  @Test
+  fun `路線が変わる乗り換えの駅での短い滞在は、まとめる`() {
+    // 見本中央で、見本南線から見本北線へ乗り換えた
+    val transfer =
+      RailFixture()
+        .apply {
+          val south = line("見本南線", listOf(0.0 to 0.0, 3_000.0 to 0.0))
+          station("見本南", south, 0.0, 0.0)
+          station("見本中央", south, 3_000.0, 0.0)
+          val north = line("見本北線", listOf(3_000.0 to 0.0, 10_000.0 to 0.0))
+          station("見本中央", north, 3_000.0, 0.0)
+          station("見本北", north, 6_000.0, 0.0)
+        }.build()
+    val timeline = rideTwice(transfer)
+    assertEquals(joined, kinds(timeline))
+    assertEquals(
+      listOf("見本南線", "見本北線"),
+      timeline.moves
+        .single()
+        .legs
+        .map { it.rail?.label },
+    )
+  }
+
+  @Test
+  fun `後の区切りの路線が分からなくても、1 つの路線にしかない駅での短い滞在はまとめない`() {
+    // 見本中央に止まる路線が見本線だけで、乗り換えられない
+    val single =
+      RailFixture()
+        .apply {
+          val line = line("見本線", listOf(0.0 to 0.0, 10_000.0 to 0.0))
+          station("見本南", line, 0.0, 0.0)
+          station("見本中央", line, 3_000.0, 0.0)
+          station("見本北", line, 6_000.0, 0.0)
+        }.build()
+    val timeline = day(railways = single)
+    assertEquals(apart, kinds(timeline))
+    assertEquals(
+      listOf("見本線", null),
+      timeline.moves.map {
+        it.legs
+          .single()
+          .rail
+          ?.label
+      },
+    )
   }
 }
