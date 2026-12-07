@@ -491,6 +491,7 @@ private fun Rail(
   time: String,
   dotColor: Color,
   line: RailLine,
+  row: TraceRow,
   onClick: () -> Unit,
   content: @Composable () -> Unit,
 ) {
@@ -509,7 +510,8 @@ private fun Rail(
       modifier = Modifier.width(52.dp).padding(top = 14.dp),
     )
     Canvas(Modifier.width(28.dp).fillMaxHeight()) {
-      drawRail(line, top = true, bottom = true)
+      // 上下に点の細い行が並ぶときは、すき間がないので線を伸ばさない。伸ばすと細い行の線と重なり、破線の刻みが崩れる
+      drawRail(line, top = row.marksAbove.isEmpty(), bottom = row.marksBelow.isEmpty())
       if (line.dash == null) {
         drawCircle(Palette.paper, radius = 10.dp.toPx(), center = Offset(size.width / 2, 22.dp.toPx()))
         drawCircle(dotColor, radius = 6.dp.toPx(), center = Offset(size.width / 2, 22.dp.toPx()))
@@ -543,7 +545,7 @@ private fun StayRow(
   val own = stay.place?.name?.ifBlank { null }
   val name = own ?: autoName?.text?.forScreen ?: "名前のない場所"
   val end = if (ongoing) "いま" else Format.clock(stay.endMs, date, zone)
-  Rail(Format.clock(stay.startMs, date, zone), Palette.stay, railLine(stay), onClick = onClick) {
+  Rail(Format.clock(stay.startMs, date, zone), Palette.stay, railLine(stay), row, onClick = onClick) {
     Card {
       Row(verticalAlignment = Alignment.CenterVertically) {
         StayName(name, first, Modifier.weight(1f))
@@ -605,7 +607,7 @@ private fun MoveRow(
   onClick: () -> Unit,
 ) {
   val total = moveParts(Format.span(move.startMs, move.endMs), move.distanceM, move.steps)
-  Rail(Format.clock(move.startMs, date, zone), move.mode.color(), railLine(move), onClick = onClick) {
+  Rail(Format.clock(move.startMs, date, zone), move.mode.color(), railLine(move), row, onClick = onClick) {
     Column(Modifier.padding(start = 4.dp, top = 10.dp, bottom = 10.dp)) {
       val single = move.legs.singleOrNull()
       if (single != null) {
@@ -648,7 +650,7 @@ private fun GapRow(
       textAlign = TextAlign.End,
       modifier = Modifier.width(52.dp).padding(top = 8.dp),
     )
-    Canvas(Modifier.width(28.dp).fillMaxHeight()) { drawRail(railLine(row.trace), top = true, bottom = true) }
+    Canvas(Modifier.width(28.dp).fillMaxHeight()) { drawRail(railLine(row.trace), top = row.marksAbove.isEmpty(), bottom = row.marksBelow.isEmpty()) }
     Column(
       Modifier
         .weight(1f)

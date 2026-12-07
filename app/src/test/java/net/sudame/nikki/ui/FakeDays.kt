@@ -19,6 +19,8 @@ import net.sudame.nikki.core.MoveMode
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
 import net.sudame.nikki.core.RailRoute
+import net.sudame.nikki.core.RainMark
+import net.sudame.nikki.core.RainMarkKind
 import net.sudame.nikki.core.RainMarks
 import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.SleepMark
@@ -438,7 +440,10 @@ object FakeDays {
     )
   }
 
-  /** 記録が朝の 7 時から始まる日。それより前の日の出は最初の行の上に、起床はその行の下に並ぶ。 */
+  /**
+   * 記録が朝の 7 時から始まる日。それより前の日の出は最初の行の上に、起床はその行の下に並ぶ。
+   * 雨の降り出しは移動の行の下に並び、縦線は移動の破線のまま続く。
+   */
   val lateStartDay: DayState by lazy {
     val late = stay(at(7), at(12), place = known("自宅"))
     val out = move(at(12), at(12, 20), MoveMode.WALK, 0.008)
@@ -450,6 +455,7 @@ object FakeDays {
       dayNoteLoaded = true,
       sleep = listOf(wake),
       sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
+      rain = listOf(RainMark(at(12), RainMarkKind.START)),
     )
   }
 }
