@@ -63,6 +63,7 @@ class DayDigestTest {
     // 同じ場所に戻った滞在は 1 か所と数える
     assertEquals(3, digest.places)
     assertEquals("8,432歩 · 移動 24km · 電車 1時間25分 · 3か所", DayDigests.text(digest))
+    assertEquals(listOf("8,432歩", "移動 24km", "電車 1時間25分", "3か所"), DayDigests.parts(digest))
   }
 
   @Test

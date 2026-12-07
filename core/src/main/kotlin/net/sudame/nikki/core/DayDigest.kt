@@ -32,13 +32,16 @@ object DayDigests {
   }
 
   /** 「8,432歩 · 移動 12km · 電車 45分 · 4か所」。歩数のほかは、ないものを書かない。 */
-  fun text(digest: DayDigest): String =
+  fun text(digest: DayDigest): String = parts(digest).joinToString(" · ")
+
+  /** [text] の項目。「8,432歩」「移動 12km」のように、画面で途中を折り返さない単位に分ける。 */
+  fun parts(digest: DayDigest): List<String> =
     listOfNotNull(
       Format.steps(digest.steps),
       digest.moveDistanceM.takeIf { it >= MIN_DISTANCE_M }?.let { "移動 ${Format.distance(it)}" },
       digest.trainMs.takeIf { it >= MINUTE_MS }?.let { "電車 ${Format.duration(it)}" },
       digest.places.takeIf { it > 0 }?.let { "${it}か所" },
-    ).joinToString(" · ")
+    )
 
   /** 名前付きの場所は場所ごとに、名前のない滞在は近いものをまとめて数える。 */
   private fun countPlaces(stays: List<DayStay>): Int {
