@@ -89,16 +89,40 @@ class StayNamingTest {
   }
 
   @Test
-  fun `本人が付けた名前を外したら、名前がなかった滞在でも引き直す`() {
+  fun `本人が名前を付けた場所を消したら、名前がなかった滞在でも引き直す`() {
     // 本人が名前を付けた滞在は、自動の名前を引かないので「名前がなかった」と覚える
     val home = KnownPlace(1, "架空の家", 35.0, 139.0)
     val naming = StayNaming()
     naming.finished(cafe.copy(place = home), named = false)
     assertEquals(emptyList<NamingKey>(), naming.pending(listOf(cafe.copy(place = home)), shown = emptySet()))
 
-    // 名前を外したあとの読み直しが、引き終える前に定期の読み直しで取り消された
-    val unnamed = cafe.copy(place = home.copy(name = ""))
-    assertEquals(listOf(unnamed), naming.pending(listOf(unnamed), shown = emptySet()))
+    // 場所を消したあとの読み直しが、引き終える前に定期の読み直しで取り消された
+    assertEquals(listOf(cafe), naming.pending(listOf(cafe), shown = emptySet()))
+  }
+
+  @Test
+  fun `本人が名前を付けた場所を候補から選んだ場所に変えたら、名前がなかった滞在でも引き直す`() {
+    val home = KnownPlace(1, "架空の家", 35.0, 139.0)
+    val naming = StayNaming()
+    naming.finished(cafe.copy(place = home), named = false)
+
+    // 候補を選ぶと、同じ場所の名前を空にして場所 ID を覚える
+    val picked = cafe.copy(place = home.copy(name = "", placeId = "架空の場所 ID"))
+    assertEquals(listOf(picked), naming.pending(listOf(picked), shown = emptySet()))
+  }
+
+  @Test
+  fun `続いている滞在は、場所が変わっても定期の読み直しで引き直さない`() {
+    // 続いている滞在は点が増えるたびに中心が動き、名前付きの場所の半径を出入りする。そのたびに Places を引かない
+    val home = KnownPlace(1, "架空の家", 35.0, 139.0)
+    val ongoing = cafe.copy(ongoing = true)
+    val naming = StayNaming()
+    naming.finished(ongoing.copy(place = home), named = false)
+
+    assertEquals(emptyList<NamingKey>(), naming.pending(listOf(ongoing), shown = emptySet()))
+    assertEquals(emptyList<NamingKey>(), naming.pending(listOf(ongoing.copy(place = home)), shown = emptySet()))
+    // 終わったら、1 回だけ引き直す
+    assertEquals(listOf(cafe), naming.pending(listOf(cafe), shown = emptySet()))
   }
 
   @Test

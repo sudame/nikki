@@ -5,7 +5,8 @@ import java.time.LocalDate
 
 /**
  * 名前を引く滞在の鍵。[ongoing] は引いたときに続いていたか。[place] は引いたときに当たっていた名前付きの場所。
- * 本人が場所の名前を外したり、候補から選んだ場所に変えたりすると、別の鍵になって引き直す。
+ * 終わった滞在は、本人が場所を消したり、候補から選んだ場所に変えたりすると、別の鍵になって引き直す。
+ * 続いている滞在は、場所が変わっても引き直さない（[StayNaming.pending]）。
  */
 internal data class NamingKey(
   val date: LocalDate,
@@ -44,8 +45,11 @@ internal class StayNaming {
     keys.filter { key ->
       val (last, named) = found[key.stay()] ?: return@filter true
       when {
-        last != key -> true
+        // 続いている滞在は点が増えるたびに中心が動き、名前付きの場所の半径を出入りする。そのたびに Places や Jev へ問い直さない
+        !key.ongoing && last != key -> true
+
         named -> key.startMs !in shown
+
         else -> false
       }
     }
