@@ -1,5 +1,7 @@
 package net.sudame.nikki.core
 
+import kotlin.math.abs
+
 /**
  * 足どり。滞在（[Stay]）・移動（[Move]）・記録なし（[Gap]）のどれか。
  * 足どりは時刻順に並び、重ならず、すき間なく続く。この決まりは足どりにだけかけ、できごと（[Happening]）にはかけない。
@@ -375,7 +377,46 @@ object StayDetector {
   private const val MIN_VEHICLE_KMH = 5.0
 }
 
+/** 地点。緯度と経度だけを持つ。 */
+data class Spot(
+  val latitude: Double,
+  val longitude: Double,
+)
+
 object Traces {
+  /**
+   * [timeMs] にいた地点。[traces] は時刻順に並んだ足どり。
+   * 滞在ならその中心、移動なら時刻のいちばん近い経路の点にいたとする。
+   * 記録なしなら、前後の足どりのうち時刻の近い方の、記録なしに接する端の地点を使う。隣の足どりがなければ [Gap.before]・[Gap.after] を使う。
+   * 足どりの外の時刻は、いちばん近い端の足どりで決める。手がかりがなければ null。
+   */
+  fun spotAt(
+    traces: List<Trace>,
+    timeMs: Long,
+  ): Spot? {
+    if (traces.isEmpty()) return null
+    val index = traces.indexOfFirst { timeMs <= it.endMs }.let { if (it < 0) traces.lastIndex else it }
+    val trace = traces[index]
+    val at = timeMs.coerceIn(trace.startMs, trace.endMs)
+    if (trace !is Gap) return spotIn(trace, at)
+    val prev = traces.getOrNull(index - 1)?.let { spotIn(it, trace.startMs) } ?: trace.before?.let(::spotOf)
+    val next = traces.getOrNull(index + 1)?.let { spotIn(it, trace.endMs) } ?: trace.after?.let(::spotOf)
+    return if (at - trace.startMs <= trace.endMs - at) prev ?: next else next ?: prev
+  }
+
+  /** 滞在か移動の、[timeMs] の地点。記録なしは null。 */
+  private fun spotIn(
+    trace: Trace,
+    timeMs: Long,
+  ): Spot? =
+    when (trace) {
+      is Stay -> Spot(trace.latitude, trace.longitude)
+      is Move -> trace.path.minByOrNull { abs(it.timeMs - timeMs) }?.let(::spotOf)
+      is Gap -> null
+    }
+
+  private fun spotOf(point: LocationPoint) = Spot(point.latitude, point.longitude)
+
   /** 続いた記録なしを 1 つにまとめる。前の記録なしの [Gap.before] と、後ろの記録なしの [Gap.after] を残す。 */
   fun joinGaps(traces: List<Trace>): List<Trace> =
     traces.fold(mutableListOf()) { joined, trace ->

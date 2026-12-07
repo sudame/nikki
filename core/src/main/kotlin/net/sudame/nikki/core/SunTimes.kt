@@ -10,6 +10,77 @@ import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.tan
 
+enum class SunMarkKind {
+  SUNRISE,
+  SUNSET,
+}
+
+/** 日の出か日の入り。点のできごと。 */
+data class SunMark(
+  override val timeMs: Long,
+  val kind: SunMarkKind,
+) : TimeMark
+
+/**
+ * 1 日の窓（4 時から翌 4 時）にある日の出と日の入りを、その時刻にいた地点で求める。
+ * 地点は足どりから決める（[Traces.spotAt]）。時刻の前後で地点が変わる日は、その時刻を含む滞在か移動の地点を使う。
+ */
+object SunMarks {
+  /** 地点を決め直す回数。移動して地点が変わっても、日の出の時刻のずれは数分なので、決め直しは少なくてよい。 */
+  private const val REFINE = 2
+
+  /** 同じ種類の点がこれより近ければ、同じ日の出（日の入り）を 2 回求めたとみなす。 */
+  private const val SAME_EVENT_MS = 12 * 3_600_000L
+
+  /**
+   * [date] の窓にある日の出と日の入りを、時刻の順に返す。[traces] は時刻順の足どり。
+   * 4 時より前の日の出や、夜中の 0 時を過ぎた日の入りもあるので、前の日・その日・次の日の分を求め、窓の中の時刻だけを残す。
+   * [zone] は、窓の端と暦の日を決めるのにだけ使う。
+   * [nowMs] より後の点は、そのころいる地点がまだ分からないので出さない。
+   * 白夜や極夜で日の出か日の入りがない日の分は出さない。地点が分からなければ何も出さない。
+   */
+  fun of(
+    date: LocalDate,
+    zone: ZoneId,
+    traces: List<Trace>,
+    nowMs: Long = Long.MAX_VALUE,
+  ): List<SunMark> {
+    val start = DayClock.startOf(date, zone)
+    val end = DayClock.endOf(date, zone)
+    val found =
+      listOf(date.minusDays(1), date, date.plusDays(1))
+        .flatMap { day -> SunMarkKind.entries.mapNotNull { kind -> timeOf(day, kind, zone, traces)?.let { SunMark(it, kind) } } }
+        .filter { it.timeMs in start until end && it.timeMs <= nowMs }
+        .sortedBy { it.timeMs }
+    val kept = mutableListOf<SunMark>()
+    for (mark in found) {
+      if (kept.none { it.kind == mark.kind && mark.timeMs - it.timeMs < SAME_EVENT_MS }) kept += mark
+    }
+    return kept
+  }
+
+  /** [day] の日の出か日の入りの時刻。いた地点で求め、求めた時刻にいた地点で求め直す。 */
+  private fun timeOf(
+    day: LocalDate,
+    kind: SunMarkKind,
+    zone: ZoneId,
+    traces: List<Trace>,
+  ): Long? {
+    var timeMs =
+      day
+        .atTime(12, 0)
+        .atZone(zone)
+        .toInstant()
+        .toEpochMilli()
+    repeat(1 + REFINE) {
+      val spot = Traces.spotAt(traces, timeMs) ?: return null
+      val sun = SunTimes.of(day, spot.latitude, spot.longitude, zone) ?: return null
+      timeMs = if (kind == SunMarkKind.SUNRISE) sun.sunriseMs else sun.sunsetMs
+    }
+    return timeMs
+  }
+}
+
 /** 日の出と日の入りの時刻（Unix 時刻のミリ秒）。日の入りは、夜中の 0 時を過ぎて翌日になることがある。 */
 data class SunTimes(
   val sunriseMs: Long,
@@ -45,13 +116,6 @@ data class SunTimes(
       val sunset = event(midnightUtcMs, noonMs, latitude, longitude, rising = false) ?: return null
       return SunTimes(sunrise, sunset)
     }
-
-    /** 「日の出 6:41 · 日の入り 16:28」。夜中の 0 時を過ぎた日の入りは「24:05」のように書く。 */
-    fun text(
-      sun: SunTimes,
-      date: LocalDate,
-      zone: ZoneId,
-    ): String = "日の出 ${Format.clock(sun.sunriseMs, date, zone)} · 日の入り ${Format.clock(sun.sunsetMs, date, zone)}"
 
     private fun event(
       midnightUtcMs: Long,

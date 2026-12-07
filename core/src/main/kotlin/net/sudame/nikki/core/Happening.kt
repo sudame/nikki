@@ -1,13 +1,24 @@
 package net.sudame.nikki.core
 
 /**
- * できごと。足どり（[Trace]）の上に重なり、いくつあってもよい。予定（[CalendarEvent]）、就寝・起床（[SleepMark]）、写真（[Photo]）、一言（[Note]）がある。
+ * できごと。足どり（[Trace]）の上に重なり、いくつあってもよい。
+ * 予定（[CalendarEvent]）、就寝・起床（[SleepMark]）、日の出・日の入り（[SunMark]）、写真（[Photo]）、一言（[Note]）がある。
  * 点のできごとは [startMs] と [endMs] が同じ。
  * できごとは足どりを指さない。どの足どりに添えて見せるかは画面の側で決める（[TimelineRows]）。
  */
 sealed interface Happening {
   val startMs: Long
   val endMs: Long
+}
+
+/**
+ * 時刻だけを持つ点のできごと。就寝・起床（[SleepMark]）と日の出・日の入り（[SunMark]）。
+ * 画面では、時刻を含む行の中に、時刻の順に小さな 1 行でまとめて添える（[Format.marks]）。行を割らない。
+ */
+sealed interface TimeMark : Happening {
+  val timeMs: Long
+  override val startMs: Long get() = timeMs
+  override val endMs: Long get() = timeMs
 }
 
 /** 端末の写真 1 枚。撮った時刻の点のできごと。位置は写真に残っているときだけ入る。 */
