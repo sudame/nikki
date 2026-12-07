@@ -108,7 +108,7 @@ fun PlaceVisitsScreen(
     item {
       when {
         state.visits.isNotEmpty() -> {
-          VisitList(state.visits, today, zone, state.nowMs, actions.onDate)
+          VisitList(state, today, zone, actions.onDate)
         }
 
         state.loading -> {
@@ -166,17 +166,16 @@ private fun MonthBar(
 
 @Composable
 private fun VisitList(
-  visits: List<PlaceVisit>,
+  state: VisitsState,
   today: LocalDate,
   zone: ZoneId,
-  nowMs: Long,
   onDate: (LocalDate) -> Unit,
 ) {
   Card {
-    visits.forEachIndexed { i, visit ->
+    state.visits.forEachIndexed { i, visit ->
       if (i > 0) HorizontalDivider(color = Palette.line)
-      // きょうのいま続いている滞在は、最後の点の時刻を出た時刻にしない
-      val ongoing = visit.date == today && AutoPlace.isOngoing(visit.leaveMs, nowMs)
+      // きょうのいま続いている滞在は、最後の点の時刻を出た時刻にしない。最後の点がその場所のものでなければ、もう出ている
+      val ongoing = visit.date == today && visit.leaveMs == state.lastPointMs && AutoPlace.isOngoing(visit.leaveMs, state.nowMs)
       val leave = if (ongoing) "" else Format.clock(visit.leaveMs, visit.date, zone)
       Row(
         verticalAlignment = Alignment.CenterVertically,

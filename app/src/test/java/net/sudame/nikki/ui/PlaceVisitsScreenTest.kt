@@ -128,9 +128,22 @@ class PlaceVisitsScreenTest {
   fun ongoingStayTodayHasNoLeaveTime() {
     val today = FakeVisits.month.atDay(15)
     val visit = FakeVisits.visit(today, 9, 0, 13, 0)
-    show(VisitsState(FakeVisits.place.id, FakeVisits.month, listOf(visit), loading = false, nowMs = visit.leaveMs + 60_000L), today = today)
+    show(VisitsState(FakeVisits.place.id, FakeVisits.month, listOf(visit), false, visit.leaveMs + 60_000L, lastPointMs = visit.leaveMs), today = today)
 
     compose.onNodeWithText("9:00〜").assertIsDisplayed()
+  }
+
+  @Test
+  fun leftPlaceTodayShowsLeaveTime() {
+    // 出たあとに移動の点がある。最後の点から 20 分たっていなくても、出た時刻を出す
+    val today = FakeVisits.month.atDay(15)
+    val visit = FakeVisits.visit(today, 9, 0, 13, 0)
+    show(
+      VisitsState(FakeVisits.place.id, FakeVisits.month, listOf(visit), false, visit.leaveMs + 5 * 60_000L, lastPointMs = visit.leaveMs + 4 * 60_000L),
+      today = today,
+    )
+
+    compose.onNodeWithText("9:00〜13:00").assertIsDisplayed()
   }
 
   @Test

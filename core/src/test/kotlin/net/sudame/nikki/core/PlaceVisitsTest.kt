@@ -61,14 +61,43 @@ class PlaceVisitsTest {
   }
 
   @Test
-  fun `点のない窓には数えない`() {
-    // 金曜の夜で記録が止まり、月曜の朝に同じ場所で戻ると、1 つの滞在になる
+  fun `点が 12 時間より空いたところは、いた長さに数えない`() {
+    // 金曜の夕方で記録が止まり、月曜の朝に同じ場所で戻ると、1 つの滞在になる
     val friday = LocalDate.of(2026, 12, 4)
     val monday = LocalDate.of(2026, 12, 7)
     val points = still(at(9, 0, friday), at(18, 0, friday), everyMs = 10 * MINUTE) + still(at(9, 0, monday), at(18, 0, monday), everyMs = 10 * MINUTE)
     val gapped = Stay(points.first().timeMs, points.last().timeMs, points.first().latitude, points.first().longitude, points)
 
-    assertEquals(listOf(friday, monday), visits(gapped).map { it.date })
+    val result = visits(gapped)
+
+    assertEquals(
+      listOf(
+        PlaceVisit(friday, at(9, 0, friday), at(18, 0, friday), 9 * 60 * MINUTE),
+        PlaceVisit(monday, at(9, 0, monday), at(18, 0, monday), 9 * 60 * MINUTE),
+      ),
+      result,
+    )
+  }
+
+  @Test
+  fun `記録が止まる前の 1 点だけの夜は数えない`() {
+    val friday = LocalDate.of(2026, 12, 4)
+    val monday = LocalDate.of(2026, 12, 7)
+    val points = listOf(point(at(23, 50, friday))) + still(at(9, 0, monday), at(18, 0, monday), everyMs = 10 * MINUTE)
+    val gapped = Stay(points.first().timeMs, points.last().timeMs, points.first().latitude, points.first().longitude, points)
+
+    assertEquals(listOf(monday), visits(gapped).map { it.date })
+  }
+
+  @Test
+  fun `12 時間までの点の空きは、いた長さに数える`() {
+    // 夜の 10 時間の空きは、タイムラインでも滞在のまま
+    val next = DAY.plusDays(1)
+    val points = still(at(18), at(22)) + still(at(8, 0, next), at(9, 0, next))
+    val stay = Stay(points.first().timeMs, points.last().timeMs, points.first().latitude, points.first().longitude, points)
+
+    assertEquals(PlaceVisit(DAY, at(18), DayClock.endOf(DAY, TOKYO), 10 * 60 * MINUTE), visits(stay).first())
+    assertEquals(listOf(DAY, next), visits(stay).map { it.date })
   }
 
   @Test

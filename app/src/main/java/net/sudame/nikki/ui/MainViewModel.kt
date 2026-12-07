@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -143,7 +144,7 @@ data class MonthState(
 
 /**
  * 場所を訪れた日の一覧。[placeId] の場所の [month] の分を出す。
- * [nowMs] は読んだときの時刻で、いま続いている滞在の出た時刻を出さないのに使う。
+ * [nowMs] は読んだときの時刻、[lastPointMs] は読んだ点のうち最後の点の時刻。いま続いている滞在の出た時刻を出さないのに使う。
  */
 data class VisitsState(
   val placeId: Long,
@@ -151,6 +152,7 @@ data class VisitsState(
   val visits: List<PlaceVisit> = emptyList(),
   val loading: Boolean = true,
   val nowMs: Long = 0,
+  val lastPointMs: Long? = null,
 )
 
 /** タイムラインの取り込みの進み具合。[message] は終わったあとに出す一文。 */
@@ -775,27 +777,30 @@ class MainViewModel(
     }
     visitsJob =
       viewModelScope.launch {
-        val visits =
+        val (visits, lastPointMs) =
           try {
             withContext(Dispatchers.IO) {
               val places = app.repository.places()
-              val place = places.firstOrNull { it.id == placeId } ?: return@withContext emptyList()
+              val place = places.firstOrNull { it.id == placeId } ?: return@withContext emptyList<PlaceVisit>() to null
               val (from, to) = PlaceVisits.pointRange(month, zone)
-              val stays = StayDetector.traces(app.repository.points(from, to)).filterIsInstance<Stay>()
-              PlaceVisits.of(month, zone, place, places, stays)
+              val points = app.repository.points(from, to)
+              // 月を続けて移ったときに、捨てる月の滞在まで判定しない
+              ensureActive()
+              val stays = StayDetector.traces(points).filterIsInstance<Stay>()
+              PlaceVisits.of(month, zone, place, places, stays) to points.lastOrNull()?.timeMs
             }
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
             Log.w(TAG, "訪れた日を数えられなかった", e)
-            emptyList()
+            emptyList<PlaceVisit>() to null
           }
         _state.update {
           val current = it.visits
           if (current == null || current.placeId != placeId || current.month != month) {
             it
           } else {
-            it.copy(visits = VisitsState(placeId, month, visits, loading = false, nowMs = clock()))
+            it.copy(visits = VisitsState(placeId, month, visits, loading = false, nowMs = clock(), lastPointMs = lastPointMs))
           }
         }
       }

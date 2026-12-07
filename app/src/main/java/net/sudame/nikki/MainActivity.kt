@@ -184,7 +184,13 @@ private fun App(
   val state by viewModel.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
   var tab by rememberSaveable { mutableIntStateOf(TODAY_TAB) }
-  LaunchedEffect(setupRequest) { if (setupRequest > 0) tab = SETTINGS_TAB }
+  LaunchedEffect(setupRequest) {
+    if (setupRequest > 0) {
+      tab = SETTINGS_TAB
+      // 許可の一覧は場所の一覧の上にあるので、訪れた日の画面を開いていたら閉じる
+      viewModel.closeVisits()
+    }
+  }
   var openRow by remember { mutableStateOf<TraceRow?>(null) }
   var openNote by remember { mutableStateOf<Note?>(null) }
   var editingDayNote by remember { mutableStateOf(false) }

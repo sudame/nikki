@@ -52,7 +52,9 @@ object PlaceVisits {
    * 滞在は日の窓（4 時区切り）で切り、窓ごとにいた長さを足して [MIN_VISIT_MS] と比べる。日付ごとにまとめるので、同じ日は 1 回しか数えない。
    * 昼に一度出て戻った日も、2 つの滞在の長さを足して 1 日と数える。
    * 窓をまたぐ滞在は、それぞれの窓で [MIN_VISIT_MS] 以上いれば、両方の日に数える。自宅や旅先で夜を越した日を、どちらの日にも訪れたと数えるためである。
-   * ただし、滞在の点が 1 つもない窓には数えない。前後が同じ場所なら点の空きをはさんでも滞在は切れないので、記録の止まった週末を、点のないまま訪れた日と数えないためである。
+   * ただし、点が [MAX_GAP_MS] より空いたところでは、滞在を切って空きをいた長さに数えない。
+   * 前後が同じ場所なら点の空きをはさんでも滞在は切れないが、その日のタイムラインは前後 12 時間の点しか読まないので、それより長い空きは記録なしになる。
+   * 記録の止まった週末や、記録が止まる前の 1 点だけの夜を、訪れた日と数えないためである。
    */
   fun of(
     month: YearMonth,
@@ -72,18 +74,46 @@ object PlaceVisits {
         PlaceVisit(date, parts.minOf { it.arriveMs }, parts.maxOf { it.leaveMs }, stayed)
       }.sortedBy { it.date }
 
-  /** 滞在を日の窓で切ったもの。点が 1 つもない窓は除く。 */
+  /**
+   * 滞在の中で、点がこれより空いたところは、いた長さに数えない。
+   * タイムラインが日の前後に読む点の長さ（12 時間）にそろえる。それより長い空きは、その日のタイムラインでは記録なしになる。
+   */
+  const val MAX_GAP_MS = 12 * 3_600_000L
+
+  /** 滞在を、点の長い空きで切り、さらに日の窓で切ったもの。 */
   private fun pieces(
     stay: Stay,
     zone: ZoneId,
+  ): List<PlaceVisit> = runs(stay).flatMap { (from, to) -> windows(from, to, zone) }
+
+  /** 点が [MAX_GAP_MS] より空かずに続いている時間。始まりと終わりの組で、時刻の順。 */
+  private fun runs(stay: Stay): List<Pair<Long, Long>> {
+    val times = stay.points.map { it.timeMs }.sorted()
+    if (times.isEmpty()) return emptyList()
+    val runs = mutableListOf<Pair<Long, Long>>()
+    var from = times.first()
+    for ((a, b) in times.zipWithNext()) {
+      if (b - a > MAX_GAP_MS) {
+        runs += from to a
+        from = b
+      }
+    }
+    runs += from to times.last()
+    return runs
+  }
+
+  private fun windows(
+    from: Long,
+    to: Long,
+    zone: ZoneId,
   ): List<PlaceVisit> {
-    val last = DayClock.dateOf(stay.endMs, zone)
-    return generateSequence(DayClock.dateOf(stay.startMs, zone)) { it.plusDays(1) }
+    val last = DayClock.dateOf(to, zone)
+    return generateSequence(DayClock.dateOf(from, zone)) { it.plusDays(1) }
       .takeWhile { !it.isAfter(last) }
       .mapNotNull { date ->
-        val start = maxOf(stay.startMs, DayClock.startOf(date, zone))
-        val end = minOf(stay.endMs, DayClock.endOf(date, zone))
-        if (end <= start || stay.points.none { it.timeMs in start..end }) null else PlaceVisit(date, start, end, end - start)
+        val start = maxOf(from, DayClock.startOf(date, zone))
+        val end = minOf(to, DayClock.endOf(date, zone))
+        if (end <= start) null else PlaceVisit(date, start, end, end - start)
       }.toList()
   }
 
