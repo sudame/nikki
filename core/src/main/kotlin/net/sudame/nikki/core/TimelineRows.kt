@@ -8,7 +8,7 @@ data class TraceRow(
   val trace: DayTrace,
   val photos: List<Photo> = emptyList(),
   val notes: List<Note> = emptyList(),
-  /** 就寝・起床と日の出・日の入り。時刻の順。 */
+  /** 就寝・起床、日の出・日の入り、雨の降り始めとやみ。時刻の順。 */
   val marks: List<TimeMark> = emptyList(),
 ) {
   val startMs: Long get() = trace.startMs
@@ -49,7 +49,7 @@ object TimelineRows {
   }
 
   /**
-   * その日の行。写真・一言・時刻の点（就寝と起床、日の出と日の入り）を、時刻を含む行に添える（[attach]）。
+   * その日の行。写真・一言・時刻の点（就寝と起床、日の出と日の入り、雨の降り始めとやみ）を、時刻を含む行に添える（[attach]）。
    * 点のできごとは行の中に添えるだけで、滞在の途中にあっても滞在を 2 行に割らない。
    */
   fun of(

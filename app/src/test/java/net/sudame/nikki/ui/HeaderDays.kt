@@ -3,7 +3,6 @@ package net.sudame.nikki.ui
 import net.sudame.nikki.core.DayClock
 import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.DayWeather
-import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.sources.PlaceName
@@ -16,17 +15,8 @@ import java.time.LocalDate
 object HeaderDays {
   private val zone = FakeDays.zone
 
-  /** [FakeDays.normalDay] に、見出しの天気と滞在ごとの天気を足した日。 */
-  val weatherDay: DayState by lazy {
-    val day = FakeDays.normalDay
-    val stays = day.timeline!!.stays
-    val codes = listOf(1, 3, 61, 61)
-    val temperatures = listOf(9.4, 11.0, 12.3, 13.8)
-    day.copy(
-      weather = DayWeather(61, 14.6, 8.2),
-      stayWeather = stays.mapIndexed { i, s -> s.startMs to HourWeather(s.startMs, temperatures[i], codes[i]) }.toMap(),
-    )
-  }
+  /** [FakeDays.normalDay] に、見出しの天気を足した日。 */
+  val weatherDay: DayState by lazy { FakeDays.normalDay.copy(weather = DayWeather(61, 14.6, 8.2)) }
 
   /** 振替休日（2030 年 5 月 6 日）。滞在だけの短い日で、2 つの滞在の間は 1 時間の記録なし。 */
   val holidayDay: DayState by lazy { simpleDay(LocalDate.of(2030, 5, 6), DayWeather(0, 22.4, 12.9)) }
@@ -54,11 +44,6 @@ object HeaderDays {
       names = mapOf(park.startMs to PlaceName(ShownOnly("川沿いの広場"), fromGoogle = false)),
       dayNoteLoaded = true,
       weather = weather,
-      stayWeather =
-        mapOf(
-          home.startMs to HourWeather(home.startMs, weather.minC, weather.code),
-          park.startMs to HourWeather(park.startMs, weather.maxC, weather.code),
-        ),
     )
   }
 }

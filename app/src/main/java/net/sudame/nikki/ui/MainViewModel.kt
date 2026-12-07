@@ -32,7 +32,6 @@ import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.DayWeather
 import net.sudame.nikki.core.FirstVisit
 import net.sudame.nikki.core.Format
-import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.ImportedVisit
 import net.sudame.nikki.core.ImportedVisits
 import net.sudame.nikki.core.KnownPlace
@@ -41,6 +40,8 @@ import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceCandidates
 import net.sudame.nikki.core.PlaceEdits
 import net.sudame.nikki.core.PlaceNames
+import net.sudame.nikki.core.RainMark
+import net.sudame.nikki.core.RainMarks
 import net.sudame.nikki.core.RankedCandidate
 import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.Sleep
@@ -50,6 +51,7 @@ import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.SunMark
 import net.sudame.nikki.core.SunMarks
 import net.sudame.nikki.core.Timeline
+import net.sudame.nikki.core.Trace
 import net.sudame.nikki.core.Weathers
 import net.sudame.nikki.core.YearsAgo
 import net.sudame.nikki.core.YearsAgoGlance
@@ -98,10 +100,10 @@ data class DayState(
   val weatherLoading: Boolean = false,
   /** 予定を読んでいる途中か。見出しの下にも予定を並べるので、読み終えるまでは見出しの高さを前の日のまま保つ。 */
   val eventsLoading: Boolean = false,
-  /** 滞在の始まりの時刻の天気。鍵は滞在の始まりの時刻。 */
-  val stayWeather: Map<Long, HourWeather> = emptyMap(),
   /** 窓の中の日の出と日の入り。その時刻にいた地点で求める。時刻を含むタイムラインの行に添える。 */
   val sun: List<SunMark> = emptyList(),
+  /** 窓の中の雨の降り始めとやみ。その時刻にいた地点の毎時の天気から求める。時刻を含むタイムラインの行に添える。 */
+  val rain: List<RainMark> = emptyList(),
   /** その日の就寝と起床の点。時刻を含むタイムラインの行に添える。 */
   val sleep: List<SleepMark> = emptyList(),
   /** はじめて来た場所の滞在。滞在の始まりの時刻で引く。 */
@@ -373,9 +375,13 @@ class MainViewModel(
         // 1 日の一言は端末の DB だけから読むので、時間のかかるタイムラインより先に出す
         val dayNote = withContext(Dispatchers.IO) { app.repository.dayNote(date) }
         _state.update { it.copy(day = it.day.copy(date = date, dayNote = dayNote, dayNoteLoaded = true)) }
-        val timeline =
+        // 日の出と日の入りも、タイムラインと一緒に IO で求める。メインスレッドで計算しない
+        val (timeline, sun) =
           try {
-            withContext(Dispatchers.IO) { buildDay(date) }
+            withContext(Dispatchers.IO) {
+              val built = buildDay(date)
+              built to SunMarks.of(date, zone, built.traces.map { it.trace }, nowMs = clock())
+            }
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
@@ -387,14 +393,14 @@ class MainViewModel(
             return@launch
           }
         val stays = timeline.stays.map { it.trace }
-        val sun = SunMarks.of(date, zone, timeline.traces.map { it.trace }, nowMs = clock())
+        val traces = timeline.traces.map { it.trace }
         _state.update {
           it.copy(
             day = it.day.copy(timeline = timeline, sun = sun, weatherLoading = it.day.weatherLoading && Weathers.spots(stays).isNotEmpty()),
           )
         }
         // 天気の問い合わせを、予定を読んだり名前を引いたりするのと並べて走らせる。どれかが遅くても、ほかを待たせない
-        launch { loadWeather(date, stays) }
+        launch { loadWeather(date, stays, traces) }
         val sleep = withContext(Dispatchers.IO) { readSleep(date) }
         _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(sleep = sleep)) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
@@ -619,6 +625,7 @@ class MainViewModel(
   private suspend fun loadWeather(
     date: LocalDate,
     stays: List<Stay>,
+    traces: List<Trace>,
   ) {
     val spots = Weathers.spots(stays)
     if (spots.isEmpty()) return
@@ -636,7 +643,8 @@ class MainViewModel(
       if (it.day.date != date) {
         it
       } else {
-        it.copy(day = it.day.copy(weather = Weathers.dayOf(stays, weathers), stayWeather = Weathers.forStays(stays, weathers), weatherLoading = false))
+        val rain = RainMarks.of(date, zone, traces, weathers, nowMs = clock())
+        it.copy(day = it.day.copy(weather = Weathers.dayOf(stays, weathers), rain = rain, weatherLoading = false))
       }
     }
   }
