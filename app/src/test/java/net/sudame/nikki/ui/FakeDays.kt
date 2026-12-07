@@ -8,10 +8,12 @@ import net.sudame.nikki.core.DayMove
 import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.DayTrace
+import net.sudame.nikki.core.DayWeather
 import net.sudame.nikki.core.Exercise
 import net.sudame.nikki.core.ExerciseKind
 import net.sudame.nikki.core.Exercises
 import net.sudame.nikki.core.Gap
+import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.Leg
 import net.sudame.nikki.core.LocationPoint
@@ -20,11 +22,15 @@ import net.sudame.nikki.core.MoveMode
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
 import net.sudame.nikki.core.RailRoute
+import net.sudame.nikki.core.RainMarks
 import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.SleepMark
 import net.sudame.nikki.core.SleepMarkKind
+import net.sudame.nikki.core.SpotWeather
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.SunMarks
+import net.sudame.nikki.core.WeatherSpot
+import net.sudame.nikki.core.Weathers
 import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.sources.PlaceName
 import java.time.LocalDate
@@ -358,9 +364,11 @@ object FakeDays {
   }
 
   /**
-   * 全部入りの日。日の出・日の入り・起床・就寝・予定・写真・一言・電車の移動・記録なしがある。
+   * 全部入りの日。日の出・日の入り・雨の降り始めとやみ・天気・起床・就寝・予定・写真・一言・電車の移動・記録なしがある。
    * 日の出は朝の自宅の滞在の途中に、日の入りは公園の滞在の途中に入る。どちらも滞在を割らずに、滞在の行に起床や就寝と同じ 1 行で添える。
-   * 日の出と日の入りは、足どりの地点から実際に求める（[SunMarks]）。
+   * 雨は朝の 6 時に降り出し、8 時の 1 時間だけの晴れ間をまたいで 10 時にやむ。夕方は 17 時の 1 時間だけ降る。
+   * 日の出と日の入り、雨の降り始めとやみは、足どりの地点と毎時の天気から実際に求める（[SunMarks]・[RainMarks]）。
+   * 天気と気温は作りもので、どこかの実際の観測値ではない。
    */
   val fullDay: DayState by lazy {
     val morning = stay(at(4), at(8, 10), place = known("自宅"))
@@ -384,6 +392,26 @@ object FakeDays {
         notes = listOf(Note(3, at(12, 30), at(15), "スマホを家に忘れていた")),
         photos = listOf(Photo(11, at(8, 30)), Photo(12, at(17, 50)), Photo(13, at(17, 55))),
       )
+    // 番号はその時刻までの 1 時間の天気。7 時と 8 時の番号は 6〜8 時の雨
+    val wet = setOf(7, 8, 10, 18)
+    val hours =
+      (4 until 28).map { h ->
+        HourWeather(
+          at(h),
+          8.0 + h / 3,
+          if (h in wet) {
+            61
+          } else if (h in 10..14) {
+            3
+          } else {
+            1
+          },
+        )
+      }
+    val weathers =
+      listOf(morning, office, park)
+        .map { WeatherSpot.of(it.trace.latitude, it.trace.longitude) }
+        .associate { it.key to SpotWeather(it, DayWeather(61, 16.0, 8.0), hours) }
     DayState(
       date = date,
       timeline = day,
@@ -391,6 +419,8 @@ object FakeDays {
       dayNoteLoaded = true,
       sleep = listOf(wake, bed),
       sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
+      weather = Weathers.dayOf(day.stays.map { it.trace }, weathers),
+      rain = RainMarks.of(date, zone, day.traces.map { it.trace }, weathers),
       events =
         DayEvents(
           allDay = listOf(CalendarEvent(ShownOnly("資源ごみの日"), 0, 0, allDay = true)),

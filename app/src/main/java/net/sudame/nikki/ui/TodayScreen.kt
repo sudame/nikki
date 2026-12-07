@@ -87,7 +87,6 @@ import net.sudame.nikki.core.ExerciseLine
 import net.sudame.nikki.core.Exercises
 import net.sudame.nikki.core.Format
 import net.sudame.nikki.core.Holidays
-import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.MoveMode
 import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.Photo
@@ -163,8 +162,8 @@ fun TodayScreen(
 ) {
   val day = state.day
   val timeline = day.timeline
-  // どの足どりを行にするか、写真・一言・時刻の点（就寝と起床、日の出と日の入り）・運動をどの行に添えるかは、画面の側で決める
-  val dayRows = timeline?.let { TimelineRows.of(it, day.sleep + day.sun, day.exercises) }
+  // どの足どりを行にするか、写真・一言・時刻の点（就寝と起床、日の出と日の入り、雨の降り始めとやみ）・運動をどの行に添えるかは、画面の側で決める
+  val dayRows = timeline?.let { TimelineRows.of(it, day.sleep + day.sun + day.rain, day.exercises) }
   val rows = dayRows?.rows.orEmpty()
   val listState = rememberLazyListState()
   val scope = rememberCoroutineScope()
@@ -213,7 +212,6 @@ fun TodayScreen(
                 row,
                 endMs,
                 day.names[row.startMs],
-                day.stayWeather[row.startMs],
                 day.events.byStay[row.startMs].orEmpty(),
                 row.startMs in day.openEvents,
                 row.startMs in day.firstVisits,
@@ -295,7 +293,7 @@ private fun DayHeader(
         )
       if (about.isNotEmpty()) DotLine(about, Modifier.padding(top = 2.dp), center = true)
       // Open-Meteo の利用条件で、天気を出すところに出典を添える
-      if (day.weather != null || day.stayWeather.isNotEmpty()) OpenMeteoAttribution()
+      if (day.weather != null || day.rain.isNotEmpty()) OpenMeteoAttribution()
     }
     NavButton("›", enabled = !isToday, onNext)
   }
@@ -550,7 +548,6 @@ private fun StayRow(
   row: TraceRow,
   endMs: Long,
   autoName: PlaceName?,
-  weather: HourWeather?,
   events: List<CalendarEvent>,
   eventsOpen: Boolean,
   first: Boolean,
@@ -577,7 +574,6 @@ private fun StayRow(
           "〜$end",
           Format.duration(Format.span(stay.startMs, endMs)),
           stay.steps.takeIf { it > 0 }?.let(Format::steps),
-          weather?.let(Weathers::hourText),
         )
       DotLine(parts, Modifier.padding(top = 2.dp))
       MarkLine(row.marks, date, zone, Modifier.padding(top = 2.dp))
@@ -708,7 +704,7 @@ private fun MarkLine(
 ) {
   if (marks.isEmpty()) return
   // 点の中では折り返さず、「 · 」の後ろでだけ次の行へ送る。行の頭に「·」が来ない
-  DotLine(marks.map { Format.mark(it, date, zone) }, modifier)
+  DotLine(Format.markParts(marks, date, zone), modifier)
 }
 
 /** 移動と記録なしの行に添える運動。移動で言い尽くされた運動は、題名があれば題名だけを出す（[Exercises.line]）。 */

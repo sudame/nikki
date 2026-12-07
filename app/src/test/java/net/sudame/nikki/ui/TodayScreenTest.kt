@@ -293,6 +293,22 @@ class TodayScreenTest {
     compose.onAllNodesWithText("日の出", substring = true).assertCountEquals(1)
   }
 
+  /**
+   * 雨の降り始めとやみは、その時刻を含む行に、ほかの点と同じ 1 行で添える。滞在を割らない。
+   * 8 時の 1 時間だけの晴れ間は、雨の続きとしてまとめる。
+   */
+  @Test
+  fun rainMarksJoinTheLinesOfTheirRows() {
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.fullDay), noTodayActions) }
+
+    compose.onNodeWithText("天気 Open-Meteo.com").assertIsDisplayed()
+    compose.onNode(hasText("· 雨 6時ごろから · 起床 7:10", substring = true)).assertIsDisplayed()
+    compose.onNodeWithText("〜8:10 · 4時間10分").assertIsDisplayed()
+    compose.onNodeWithText("雨 10時ごろまで").assertIsDisplayed()
+    compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("日の入り", substring = true))
+    compose.onNode(hasText("雨 17〜18時ごろ · 日の入り 18:", substring = true)).assertIsDisplayed()
+  }
+
   @Test
   fun exercisesAppearInTheOverlappingRowsWithoutRepeatingTheMove() {
     compose.setScreen { TodayScreen(FakeDays.state(FakeDays.exerciseDay), noTodayActions) }

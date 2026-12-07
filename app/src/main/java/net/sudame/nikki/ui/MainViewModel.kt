@@ -34,7 +34,6 @@ import net.sudame.nikki.core.Exercise
 import net.sudame.nikki.core.Exercises
 import net.sudame.nikki.core.FirstVisit
 import net.sudame.nikki.core.Format
-import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.ImportedVisit
 import net.sudame.nikki.core.ImportedVisits
 import net.sudame.nikki.core.KnownPlace
@@ -43,6 +42,8 @@ import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceCandidates
 import net.sudame.nikki.core.PlaceEdits
 import net.sudame.nikki.core.PlaceNames
+import net.sudame.nikki.core.RainMark
+import net.sudame.nikki.core.RainMarks
 import net.sudame.nikki.core.RankedCandidate
 import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.Sleep
@@ -52,6 +53,7 @@ import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.SunMark
 import net.sudame.nikki.core.SunMarks
 import net.sudame.nikki.core.Timeline
+import net.sudame.nikki.core.Trace
 import net.sudame.nikki.core.Weathers
 import net.sudame.nikki.core.YearsAgo
 import net.sudame.nikki.core.YearsAgoGlance
@@ -101,10 +103,10 @@ data class DayState(
   val weatherLoading: Boolean = false,
   /** 予定を読んでいる途中か。見出しの下にも予定を並べるので、読み終えるまでは見出しの高さを前の日のまま保つ。 */
   val eventsLoading: Boolean = false,
-  /** 滞在の始まりの時刻の天気。鍵は滞在の始まりの時刻。 */
-  val stayWeather: Map<Long, HourWeather> = emptyMap(),
   /** 窓の中の日の出と日の入り。その時刻にいた地点で求める。時刻を含むタイムラインの行に添える。 */
   val sun: List<SunMark> = emptyList(),
+  /** 窓の中の雨の降り始めとやみ。その時刻にいた地点の毎時の天気から求める。時刻を含むタイムラインの行に添える。 */
+  val rain: List<RainMark> = emptyList(),
   /** その日の就寝と起床の点。時刻を含むタイムラインの行に添える。 */
   val sleep: List<SleepMark> = emptyList(),
   /** はじめて来た場所の滞在。滞在の始まりの時刻で引く。 */
@@ -230,11 +232,11 @@ class MainViewModel(
   private val yearsAgoNameMemo = TimedMemo<DayStay, PlaceName>(YEARS_AGO_NAME_TTL_MS, System::currentTimeMillis)
 
   /**
-   * 名前を引きにいった滞在。日付・滞在の始まりの時刻・引いたときに続いていたかで持つ。
-   * 定期の読み直し（[reloadToday]）では、まだ引きにいっていない滞在だけに名前を付ける。Places API や Jev へ 5 分おきに問い直さないためである。
+   * 名前を引き終えた滞在。日付・滞在の始まりの時刻・引いたときに続いていたかで持つ。
+   * 定期の読み直し（[reloadToday]）では、まだ名前の済んでいない滞在だけを引く。Places API や Jev へ 5 分おきに問い直さないためである。
    * 続いている滞在には仮の名前しか付かないので、終わったら別の鍵になり、1 回だけ引き直す。
    */
-  private val namingTried = ConcurrentHashMap.newKeySet<NamingKey>()
+  private val namingDone = StayNaming()
 
   /** 一言などを書くシートを開いているか。開いている間は、4 時を過ぎてもきょうへ移らない（[advanceToday]）。 */
   private var editing = false
@@ -292,7 +294,7 @@ class MainViewModel(
    * 「きょう」のタブできょうを開いている間に、ときどき呼ぶ。きょうを読み直して、新しい点を「〜いま」に入れる。
    * 読み直さないと、いまも続いている滞在が最後に読んだ点のまま古くなり、「いまここ」が消えてしまう。
    * 4 時を過ぎていたら、新しいきょうへ移る（[advanceToday]）。新しい日なので、名前もすべて引く。
-   * きょうのままなら、まだ引きにいっていない滞在にだけ名前を付ける（[namingTried]）。
+   * きょうのままなら、まだ名前の済んでいない滞在にだけ名前を付ける（[namingDone]）。
    */
   fun reloadToday() {
     if (advanceToday()) return
@@ -364,7 +366,7 @@ class MainViewModel(
     return true
   }
 
-  /** [date] を読む。[periodic] は定期の読み直しで、まだ引きにいっていない滞在にだけ名前を付ける。 */
+  /** [date] を読む。[periodic] は定期の読み直しで、まだ名前の済んでいない滞在にだけ名前を付ける。 */
   fun loadDay(
     date: LocalDate,
     periodic: Boolean = false,
@@ -378,9 +380,13 @@ class MainViewModel(
         // 1 日の一言は端末の DB だけから読むので、時間のかかるタイムラインより先に出す
         val dayNote = withContext(Dispatchers.IO) { app.repository.dayNote(date) }
         _state.update { it.copy(day = it.day.copy(date = date, dayNote = dayNote, dayNoteLoaded = true)) }
-        val timeline =
+        // 日の出と日の入りも、タイムラインと一緒に IO で求める。メインスレッドで計算しない
+        val (timeline, sun) =
           try {
-            withContext(Dispatchers.IO) { buildDay(date) }
+            withContext(Dispatchers.IO) {
+              val built = buildDay(date)
+              built to SunMarks.of(date, zone, built.traces.map { it.trace }, nowMs = clock())
+            }
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
@@ -396,14 +402,14 @@ class MainViewModel(
             return@launch
           }
         val stays = timeline.stays.map { it.trace }
-        val sun = SunMarks.of(date, zone, timeline.traces.map { it.trace }, nowMs = clock())
+        val traces = timeline.traces.map { it.trace }
         _state.update {
           it.copy(
             day = it.day.copy(timeline = timeline, sun = sun, weatherLoading = it.day.weatherLoading && Weathers.spots(stays).isNotEmpty()),
           )
         }
         // 天気の問い合わせを、予定を読んだり名前を引いたりするのと並べて走らせる。どれかが遅くても、ほかを待たせない
-        launch { loadWeather(date, stays) }
+        launch { loadWeather(date, stays, traces) }
         val sleep = withContext(Dispatchers.IO) { readSleep(date) }
         _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(sleep = sleep)) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
@@ -613,16 +619,26 @@ class MainViewModel(
     timeline: DayTimeline,
     periodic: Boolean,
   ) {
-    // 定期の読み直しでは、まだ引きにいっていない滞在（新しく始まった滞在と、続いていて終わった滞在）だけに名前を付ける
+    // 定期の読み直しでは、まだ名前の済んでいない滞在だけに名前を付ける。
+    // 新しく始まった滞在、続いていて終わった滞在、名前を引く途中で取り消されたり日を移ったりして名前の入っていない滞在である
     val nowMs = clock()
     val keys = timeline.stays.associateWith { NamingKey(date, it.startMs, AutoPlace.isOngoing(it.endMs, nowMs)) }
-    val stays = if (periodic) timeline.stays.filter { keys.getValue(it) !in namingTried } else timeline.stays
+    val stays =
+      if (periodic) {
+        val shown = _state.value.day.let { if (it.date == date) it.names.keys else emptySet() }
+        val pending = namingDone.pending(keys.values.toList(), shown).toSet()
+        timeline.stays.filter { keys.getValue(it) in pending }
+      } else {
+        timeline.stays
+      }
     if (stays.isEmpty()) return
     // 取り込んだ日なら、Google の滞在の場所 ID から施設の名前を引ける
     val visits = withContext(Dispatchers.IO) { app.repository.importedVisits(timeline.startMs, timeline.endMs) }
     stays.forEach { stay ->
       // 引き終えてから覚える。途中で取り消された滞在は、次の読み直しで引き直す
-      val name = withContext(Dispatchers.IO) { autoName(stay, visits) }.also { namingTried += keys.getValue(stay) } ?: return@forEach
+      val name = withContext(Dispatchers.IO) { autoName(stay, visits) }
+      namingDone.finished(keys.getValue(stay), named = name != null)
+      if (name == null) return@forEach
       _state.update {
         if (it.day.date != date) it else it.copy(day = it.day.copy(names = it.day.names + (stay.startMs to name)))
       }
@@ -632,6 +648,7 @@ class MainViewModel(
   private suspend fun loadWeather(
     date: LocalDate,
     stays: List<Stay>,
+    traces: List<Trace>,
   ) {
     val spots = Weathers.spots(stays)
     if (spots.isEmpty()) return
@@ -649,7 +666,8 @@ class MainViewModel(
       if (it.day.date != date) {
         it
       } else {
-        it.copy(day = it.day.copy(weather = Weathers.dayOf(stays, weathers), stayWeather = Weathers.forStays(stays, weathers), weatherLoading = false))
+        val rain = RainMarks.of(date, zone, traces, weathers, nowMs = clock())
+        it.copy(day = it.day.copy(weather = Weathers.dayOf(stays, weathers), rain = rain, weatherLoading = false))
       }
     }
   }
@@ -869,13 +887,6 @@ private const val EXERCISE_MARGIN_MS = 24 * 3_600_000L
 
 /** 1 年前の滞在に引いた名前を覚える長さ。失敗した滞在を問い直すまでの間でもある。 */
 private const val YEARS_AGO_NAME_TTL_MS = 5 * 60_000L
-
-/** [MainViewModel] で名前を引きにいった滞在の鍵。[ongoing] は引いたときに続いていたか。 */
-private data class NamingKey(
-  val date: LocalDate,
-  val startMs: Long,
-  val ongoing: Boolean,
-)
 
 /** 1 年前の今日の覚えの鍵。写真を読める範囲が変わったら、組み立て直す。 */
 private data class YearsAgoKey(

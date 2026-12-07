@@ -2,6 +2,7 @@ package net.sudame.nikki.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpotAtTest {
@@ -24,6 +25,25 @@ class SpotAtTest {
     val traces = listOf(homeStay, Move(at(8), at(8, 20), path))
     assertEquals(spotOf(path[1]), Traces.spotAt(traces, at(8, 9)))
     assertEquals(spotOf(path[2]), Traces.spotAt(traces, at(8, 16)))
+  }
+
+  @Test
+  fun `経路の点から 30 分より離れた移動の途中は、どこにいたか分からない`() {
+    // 出発と到着の 2 点しかない 10 時間の移動
+    val path = listOf(point(at(8), northM = 0.0), point(at(18), northM = 5_000_000.0))
+    val traces = listOf(homeStay, Move(at(8), at(18), path))
+    assertEquals(spotOf(path[0]), Traces.spotAt(traces, at(8, 30)))
+    assertNull(Traces.spotAt(traces, at(8, 31)))
+    assertNull(Traces.spotAt(traces, at(13)))
+    assertNull(Traces.spotAt(traces, at(17, 29)))
+    assertEquals(spotOf(path[1]), Traces.spotAt(traces, at(17, 30)))
+  }
+
+  @Test
+  fun `同じ時刻の経路の点が 2 つあれば、先の点にいる`() {
+    val path = listOf(point(at(8), northM = 0.0), point(at(8, 10), northM = 500.0), point(at(8, 10), northM = 900.0), point(at(8, 20), northM = 1000.0))
+    val traces = listOf(homeStay, Move(at(8), at(8, 20), path))
+    assertEquals(spotOf(path[1]), Traces.spotAt(traces, at(8, 10)))
   }
 
   @Test

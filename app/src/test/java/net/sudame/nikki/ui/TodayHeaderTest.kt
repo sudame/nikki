@@ -53,12 +53,13 @@ class TodayHeaderTest {
     assertEquals(0, compose.onAllNodesWithTextCount("日の入り"))
   }
 
+  /** 滞在の行には天気を出さない。雨の移り変わりは、点のできごととして行に添える。 */
   @Test
-  fun stayRowShowsWeatherAtItsStart() {
+  fun stayRowHasNoWeather() {
     show(HeaderDays.weatherDay)
 
-    compose.onNodeWithText("〜11:40 · 2時間35分 · 320歩 · 小雨 12℃").assertIsDisplayed()
-    compose.onNodeWithText("〜8:40 · 15分 · 60歩 · くもり 11℃").assertIsDisplayed()
+    compose.onNodeWithText("〜11:40 · 2時間35分 · 320歩").assertIsDisplayed()
+    compose.onNodeWithText("〜8:40 · 15分 · 60歩").assertIsDisplayed()
   }
 
   @Test
