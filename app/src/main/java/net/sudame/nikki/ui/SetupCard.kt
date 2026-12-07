@@ -24,6 +24,7 @@ data class SetupActions(
   val photos: () -> Unit,
   val steps: () -> Unit,
   val sleep: () -> Unit,
+  val exercise: () -> Unit,
   val calendar: () -> Unit,
 )
 
@@ -56,6 +57,7 @@ fun SetupCard(
     if (setup.stepsAvailable) {
       Item("歩数", "Health Connect の歩数を区間ごとに出します。取り込んだ過去の日の歩数も読みます", setup.steps, enabled = true, actions.steps)
       Item("睡眠", "Health Connect の睡眠から、就寝と起床の時刻をタイムラインに出します", setup.sleep, enabled = true, actions.sleep)
+      Item("運動", "Health Connect の運動の種類と時刻をタイムラインに出します。経路は読みません", setup.exercise, enabled = true, actions.exercise)
     }
     Item("カレンダー", "端末のカレンダーの予定を、その時刻にいた場所に添えます。読むだけで、書き換えも保存もしません", setup.calendar, enabled = true, actions.calendar)
   }

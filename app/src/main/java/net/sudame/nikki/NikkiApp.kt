@@ -8,6 +8,7 @@ import net.sudame.nikki.data.Db
 import net.sudame.nikki.data.Repository
 import net.sudame.nikki.sources.CalendarChoices
 import net.sudame.nikki.sources.CalendarSource
+import net.sudame.nikki.sources.ExerciseSource
 import net.sudame.nikki.sources.JevClient
 import net.sudame.nikki.sources.PhotoSource
 import net.sudame.nikki.sources.PlaceNamer
@@ -24,6 +25,7 @@ class NikkiApp : Application() {
   val repository by lazy { Repository(Db(this)) }
   val steps by lazy { StepSource(this) }
   val sleep by lazy { SleepSource(this) }
+  val exercise by lazy { ExerciseSource(this) }
   val photos by lazy { PhotoSource(this) }
   val calendar by lazy { CalendarSource(this) }
   val calendarChoices by lazy { CalendarChoices(this) }

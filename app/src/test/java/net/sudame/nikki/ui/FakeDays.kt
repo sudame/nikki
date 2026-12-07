@@ -8,6 +8,9 @@ import net.sudame.nikki.core.DayMove
 import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.DayTrace
+import net.sudame.nikki.core.Exercise
+import net.sudame.nikki.core.ExerciseKind
+import net.sudame.nikki.core.Exercises
 import net.sudame.nikki.core.Gap
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.Leg
@@ -21,6 +24,7 @@ import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.SleepMark
 import net.sudame.nikki.core.SleepMarkKind
 import net.sudame.nikki.core.Stay
+import net.sudame.nikki.core.TimelineRows
 import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.sources.PlaceName
 import java.time.LocalDate
@@ -218,6 +222,33 @@ object FakeDays {
               CalendarEvent(ShownOnly("日記を書く"), at(20, 30), at(20, 45)),
             ),
         ),
+    )
+  }
+
+  /**
+   * 運動のある日。朝のランは移動に、筋トレは予定のある滞在に重なり、夜の水泳はどの行にも重ならないので見出しの下に出る。
+   * 運動の添え方は画面と同じ決まり（`Exercises.arrange`）で決める。
+   */
+  val exerciseDay: DayState by lazy {
+    val morning = stay(at(4), at(6, 50), place = known("自宅"))
+    val run = move(at(6, 50), at(7, 35), MoveMode.RUN, 0.01, steps = 5_200)
+    val back = stay(at(7, 35), at(8, 30), place = known("自宅"))
+    val walk = move(at(8, 30), at(8, 45), MoveMode.WALK, 0.005, steps = 1_300)
+    val gym = stay(at(8, 45), at(12), dLat = 0.005, dLon = 0.005, place = known("体育館"), steps = 400)
+    val hourly = List(24) { h -> mapOf(2 to 5_200L, 4 to 1_300L, 5 to 400L)[h] ?: 0L }
+    val timeline = timeline(listOf(morning, run, back, walk, gym), hourly)
+    val exercises =
+      listOf(
+        Exercise(ExerciseKind.RUNNING, "朝の一周", at(6, 55), at(7, 30)),
+        Exercise(ExerciseKind.STRENGTH, null, at(9), at(10)),
+        Exercise(ExerciseKind.SWIMMING, null, at(20), at(20, 45)),
+      )
+    DayState(
+      date = date,
+      timeline = timeline,
+      dayNoteLoaded = true,
+      events = DayEvents(byStay = mapOf(gym.startMs to listOf(CalendarEvent(ShownOnly("体験レッスン"), at(9), at(9, 30))))),
+      exercises = Exercises.arrange(date, zone, exercises, TimelineRows.shown(timeline.traces)),
     )
   }
 

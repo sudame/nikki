@@ -64,6 +64,10 @@ class TodayScreenshotTest {
   @Test
   fun sleepDay() = capture(FakeDays.sleepDay, "sleep_day")
 
+  /** 運動が移動・予定のある滞在に重なり、どの行にも重ならない運動は見出しの下に出る日。 */
+  @Test
+  fun exerciseDay() = capture(FakeDays.exerciseDay, "exercise_day")
+
   @Test
   fun sleepOnlyDay() = capture(FakeDays.sleepOnlyDay, "sleep_only_day")
 }

@@ -24,11 +24,13 @@ import net.sudame.nikki.core.CalendarEvents
 import net.sudame.nikki.core.CalendarSelection
 import net.sudame.nikki.core.DayClock
 import net.sudame.nikki.core.DayEvents
+import net.sudame.nikki.core.DayExercises
 import net.sudame.nikki.core.DayInput
 import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.DaySummary
 import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.DayWeather
+import net.sudame.nikki.core.Exercises
 import net.sudame.nikki.core.FirstVisit
 import net.sudame.nikki.core.Format
 import net.sudame.nikki.core.HourWeather
@@ -48,6 +50,7 @@ import net.sudame.nikki.core.StartTrigger
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.SunTimes
 import net.sudame.nikki.core.Timeline
+import net.sudame.nikki.core.TimelineRows
 import net.sudame.nikki.core.Weathers
 import net.sudame.nikki.core.YearsAgo
 import net.sudame.nikki.core.YearsAgoGlance
@@ -76,6 +79,7 @@ data class Setup(
   val stepsAvailable: Boolean = false,
   val steps: Boolean = false,
   val sleep: Boolean = false,
+  val exercise: Boolean = false,
   val calendar: Boolean = false,
 ) {
   /** 記録そのものに要る許可。欠けていたら「きょう」の画面で知らせる。ほかの許可は設定の画面で扱う。 */
@@ -108,6 +112,8 @@ data class DayState(
   val yearsAgoNamed: Set<YearsAgoGlance> = emptySet(),
   /** 端末のカレンダーの予定。保存せず、開くたびに読む。 */
   val events: DayEvents = DayEvents(),
+  /** Health Connect の運動。保存せず、開くたびに読む。 */
+  val exercises: DayExercises = DayExercises(),
   /** 「ほか n 件」を開いた予定の並び。滞在の始まりの時刻か [HEADER_EVENTS] で持つ。別の日を開くと畳む。 */
   val openEvents: Set<Long> = emptySet(),
 )
@@ -275,8 +281,8 @@ class MainViewModel(
             throw e
           } catch (e: Exception) {
             Log.w(TAG, "タイムラインを組み立てられなかった", e)
-            // 前に読んだ予定を残すと、カレンダーで消した予定が出続ける
-            _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = DayEvents())) }
+            // 前に読んだ予定や運動を残すと、消したものが出続ける
+            _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = DayEvents(), exercises = DayExercises())) }
             return@launch
           }
         val stays = timeline.stays.map { it.trace }
@@ -288,6 +294,8 @@ class MainViewModel(
         _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(sleep = sleep)) }
         val events = withContext(Dispatchers.IO) { readEvents(date, timeline) }
         _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = events)) }
+        val exercises = withContext(Dispatchers.IO) { readExercises(date, timeline) }
+        _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(exercises = exercises)) }
         // 見ている日の名前を、はじめての判定やふり返りを待たずに引き始める。
         // 判定やふり返りが失敗しても、印やふり返りを出さないだけにし、タイムラインはそのまま出す
         launch {
@@ -456,6 +464,18 @@ class MainViewModel(
     val health = app.sleep.read(start - Sleep.MARGIN_MS, end + Sleep.MARGIN_MS)
     val device = app.repository.sleepSegments(start - Sleep.MARGIN_MS, end + Sleep.MARGIN_MS)
     return Sleep.marks(health, device, start, end)
+  }
+
+  /**
+   * Health Connect の運動を読み、時刻の重なる行に添える。読めなければ何も出さない（`ExerciseSource` が空を返す）。
+   * Health Connect が運動を重なりで返すか始まりで返すかに左右されないよう、前の日の分も読んでから日の窓で絞る。
+   */
+  private suspend fun readExercises(
+    date: LocalDate,
+    timeline: DayTimeline,
+  ): DayExercises {
+    val exercises = app.exercise.read(timeline.startMs - EXERCISE_MARGIN_MS, timeline.endMs)
+    return Exercises.arrange(date, zone, exercises, TimelineRows.shown(timeline.traces))
   }
 
   /** カレンダーの予定を読み、滞在に添える。読めなくても、タイムラインはそのまま出す。 */
@@ -711,12 +731,16 @@ class MainViewModel(
       stepsAvailable = app.steps.available(),
       steps = app.steps.grantedAll(),
       sleep = app.sleep.granted(),
+      exercise = app.exercise.granted(),
       calendar = app.calendar.granted(),
     )
   }
 }
 
 private const val TAG = "MainViewModel"
+
+/** 前の日から続く運動を拾うため、日の始まりより前に読む幅。 */
+private const val EXERCISE_MARGIN_MS = 24 * 3_600_000L
 
 /** 1 年前の滞在に引いた名前を覚える長さ。失敗した滞在を問い直すまでの間でもある。 */
 private const val YEARS_AGO_NAME_TTL_MS = 5 * 60_000L

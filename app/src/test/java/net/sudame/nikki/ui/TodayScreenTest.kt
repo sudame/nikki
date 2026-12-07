@@ -276,6 +276,20 @@ class TodayScreenTest {
   }
 
   @Test
+  fun exercisesAppearInTheOverlappingRowsAndTheRestUnderTheHeader() {
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.exerciseDay), noTodayActions) }
+
+    // 見出しの下（どの行にも重ならない運動）
+    compose.onNodeWithText("20:00〜20:45 水泳").assertIsDisplayed()
+    // 移動の行と、予定のある滞在の行
+    compose.onNodeWithText("6:55〜7:30 ランニング · 朝の一周").assertIsDisplayed()
+    val list = compose.onNode(hasScrollAction())
+    list.performScrollToNode(hasText("9:00〜10:00 筋トレ"))
+    compose.onNodeWithText("9:00〜10:00 筋トレ").assertIsDisplayed()
+    compose.onNodeWithText("9:00〜9:30 体験レッスン").assertIsDisplayed()
+  }
+
+  @Test
   fun sleepMarksWithoutAnyStayAppearOnTheirOwnLine() {
     compose.setScreen { TodayScreen(FakeDays.state(FakeDays.sleepOnlyDay), noTodayActions) }
 

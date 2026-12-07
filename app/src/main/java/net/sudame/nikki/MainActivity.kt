@@ -112,6 +112,14 @@ class MainActivity : ComponentActivity() {
       viewModel.refresh()
     }
 
+  private val requestExercise =
+    registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
+      // 睡眠と同じく、運動を読む許可だけで断られたかを見る
+      val count = if (granted.containsAll(nikki.exercise.permissions)) 0 else blocked.getInt(EXERCISE_DENIALS, 0) + 1
+      blocked.edit { putInt(EXERCISE_DENIALS, count) }
+      viewModel.refresh()
+    }
+
   private val setupActions by lazy {
     SetupActions(
       location = { ask(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION) },
@@ -123,6 +131,7 @@ class MainActivity : ComponentActivity() {
       photos = { ask(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.ACCESS_MEDIA_LOCATION) },
       steps = ::askSteps,
       sleep = ::askSleep,
+      exercise = ::askExercise,
       calendar = { ask(Manifest.permission.READ_CALENDAR) },
     )
   }
@@ -163,9 +172,19 @@ class MainActivity : ComponentActivity() {
     requestSleep.launch(nikki.sleep.requested())
   }
 
+  /** 運動の許可も、睡眠と同じく 2 回続けて断られたら Health Connect の設定を開く。 */
+  private fun askExercise() {
+    if (blocked.getInt(EXERCISE_DENIALS, 0) >= 2) {
+      runCatching { startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)) }
+      return
+    }
+    requestExercise.launch(nikki.exercise.requested())
+  }
+
   private companion object {
     const val HEALTH_DENIALS = "health_denials"
     const val SLEEP_DENIALS = "sleep_denials"
+    const val EXERCISE_DENIALS = "exercise_denials"
   }
 
   /** 許可の一覧を開くよう頼まれた回数。位置の許可がなくて記録が止まった通知から開いたときに増え、そのたび設定のタブへ移る。 */

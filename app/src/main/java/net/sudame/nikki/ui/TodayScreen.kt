@@ -75,6 +75,8 @@ import net.sudame.nikki.core.DayEvents
 import net.sudame.nikki.core.DayGap
 import net.sudame.nikki.core.DayMove
 import net.sudame.nikki.core.DayStay
+import net.sudame.nikki.core.Exercise
+import net.sudame.nikki.core.Exercises
 import net.sudame.nikki.core.Format
 import net.sudame.nikki.core.Holidays
 import net.sudame.nikki.core.HourWeather
@@ -149,6 +151,8 @@ fun TodayScreen(
         Column {
           DayHeader(day, isToday, state.zone, actions.onPrev, actions.onNext)
           HeaderEvents(day.events, HEADER_EVENTS in day.openEvents, day.date, state.zone) { actions.onToggleEvents(HEADER_EVENTS) }
+          // 時刻の重なる行がない運動は、行のない予定と同じく見出しの下に出す
+          ExerciseLines(day.exercises.unmatched, day.date, state.zone, Modifier.fillMaxWidth(), TextAlign.Center)
         }
       }
       item(key = "bars") {
@@ -165,6 +169,7 @@ fun TodayScreen(
       if (dayRows != null) {
         val now = System.currentTimeMillis()
         itemsIndexed(rows, key = { _, it -> "${it.trace::class.simpleName}-${it.startMs}" }) { index, row ->
+          val exercises = day.exercises.byRow[row.startMs].orEmpty()
           when (val trace = row.trace) {
             is DayStay -> {
               val ongoing = isToday && index == rows.lastIndex && now - row.endMs < NOW_WINDOW_MS
@@ -175,6 +180,7 @@ fun TodayScreen(
                 day.stayWeather[row.startMs],
                 day.events.byStay[row.startMs].orEmpty(),
                 row.startMs in day.openEvents,
+                exercises,
                 row.startMs in day.firstVisits,
                 ongoing,
                 day.date,
@@ -184,11 +190,11 @@ fun TodayScreen(
             }
 
             is DayMove -> {
-              MoveRow(trace, row, day.date, state.zone) { actions.onRow(row) }
+              MoveRow(trace, row, exercises, day.date, state.zone) { actions.onRow(row) }
             }
 
             is DayGap -> {
-              GapRow(row, day.date, state.zone) { actions.onRow(row) }
+              GapRow(row, exercises, day.date, state.zone) { actions.onRow(row) }
             }
           }
         }
@@ -479,6 +485,7 @@ private fun StayRow(
   weather: HourWeather?,
   events: List<CalendarEvent>,
   eventsOpen: Boolean,
+  exercises: List<Exercise>,
   first: Boolean,
   ongoing: Boolean,
   date: LocalDate,
@@ -514,6 +521,7 @@ private fun StayRow(
       SleepLine(row.sleep, date, zone, Modifier.padding(top = 2.dp))
       // その時刻にあったカレンダーの予定
       EventLines(events, eventsOpen, date, zone, onToggleEvents)
+      ExerciseLines(exercises, date, zone)
       Extras(row.photos, row.notes)
     }
   }
@@ -523,6 +531,7 @@ private fun StayRow(
 private fun MoveRow(
   move: DayMove,
   row: TraceRow,
+  exercises: List<Exercise>,
   date: LocalDate,
   zone: ZoneId,
   onClick: () -> Unit,
@@ -543,6 +552,7 @@ private fun MoveRow(
         }
       }
       SleepLine(row.sleep, date, zone, Modifier.padding(top = 4.dp))
+      ExerciseLines(exercises, date, zone)
       Extras(row.photos, row.notes)
     }
   }
@@ -550,11 +560,12 @@ private fun MoveRow(
 
 /**
  * 記録なし。位置が分からなかった時間を控えめに出す。時刻と文字は薄く小さくし、縦線は細かい点線にして、点は打たない。
- * 添えるできごと（写真・一言・就寝と起床）があれば、ほかの行と同じく下に並べる。
+ * 添えるできごと（写真・一言・就寝と起床・運動）があれば、ほかの行と同じく下に並べる。
  */
 @Composable
 private fun GapRow(
   row: TraceRow,
+  exercises: List<Exercise>,
   date: LocalDate,
   zone: ZoneId,
   onClick: () -> Unit,
@@ -591,6 +602,7 @@ private fun GapRow(
     ) {
       Text("記録なし · ${Format.duration(Format.span(row.startMs, row.endMs))}", fontSize = 12.sp, color = Palette.faint)
       SleepLine(row.sleep, date, zone, Modifier.padding(top = 2.dp))
+      ExerciseLines(exercises, date, zone)
       Extras(row.photos, row.notes)
     }
   }
@@ -606,6 +618,28 @@ private fun SleepLine(
 ) {
   if (marks.isEmpty()) return
   Text(Format.sleep(marks, date, zone), fontSize = 12.sp, color = Palette.sub, modifier = modifier)
+}
+
+/** 運動を予定と同じく「7:00〜7:40 ランニング」のように小さく 1 行ずつ出す。なければ何も出さない。 */
+@Composable
+private fun ExerciseLines(
+  exercises: List<Exercise>,
+  date: LocalDate,
+  zone: ZoneId,
+  modifier: Modifier = Modifier,
+  align: TextAlign = TextAlign.Start,
+) {
+  exercises.forEach {
+    Text(
+      Exercises.text(it, date, zone),
+      fontSize = 12.sp,
+      color = Palette.sub,
+      textAlign = align,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = modifier,
+    )
+  }
 }
 
 private fun moveParts(
