@@ -225,11 +225,11 @@ class MainViewModel(
   private val yearsAgoNameMemo = TimedMemo<DayStay, PlaceName>(YEARS_AGO_NAME_TTL_MS, System::currentTimeMillis)
 
   /**
-   * 名前を引きにいった滞在。日付・滞在の始まりの時刻・引いたときに続いていたかで持つ。
-   * 定期の読み直し（[reloadToday]）では、まだ引きにいっていない滞在だけに名前を付ける。Places API や Jev へ 5 分おきに問い直さないためである。
+   * 名前を引き終えた滞在。日付・滞在の始まりの時刻・引いたときに続いていたかで持つ。
+   * 定期の読み直し（[reloadToday]）では、まだ名前の済んでいない滞在だけを引く。Places API や Jev へ 5 分おきに問い直さないためである。
    * 続いている滞在には仮の名前しか付かないので、終わったら別の鍵になり、1 回だけ引き直す。
    */
-  private val namingTried = ConcurrentHashMap.newKeySet<NamingKey>()
+  private val namingDone = StayNaming()
 
   /** 一言などを書くシートを開いているか。開いている間は、4 時を過ぎてもきょうへ移らない（[advanceToday]）。 */
   private var editing = false
@@ -287,7 +287,7 @@ class MainViewModel(
    * 「きょう」のタブできょうを開いている間に、ときどき呼ぶ。きょうを読み直して、新しい点を「〜いま」に入れる。
    * 読み直さないと、いまも続いている滞在が最後に読んだ点のまま古くなり、「いまここ」が消えてしまう。
    * 4 時を過ぎていたら、新しいきょうへ移る（[advanceToday]）。新しい日なので、名前もすべて引く。
-   * きょうのままなら、まだ引きにいっていない滞在にだけ名前を付ける（[namingTried]）。
+   * きょうのままなら、まだ名前の済んでいない滞在にだけ名前を付ける（[namingDone]）。
    */
   fun reloadToday() {
     if (advanceToday()) return
@@ -359,7 +359,7 @@ class MainViewModel(
     return true
   }
 
-  /** [date] を読む。[periodic] は定期の読み直しで、まだ引きにいっていない滞在にだけ名前を付ける。 */
+  /** [date] を読む。[periodic] は定期の読み直しで、まだ名前の済んでいない滞在にだけ名前を付ける。 */
   fun loadDay(
     date: LocalDate,
     periodic: Boolean = false,
@@ -590,16 +590,26 @@ class MainViewModel(
     timeline: DayTimeline,
     periodic: Boolean,
   ) {
-    // 定期の読み直しでは、まだ引きにいっていない滞在（新しく始まった滞在と、続いていて終わった滞在）だけに名前を付ける
+    // 定期の読み直しでは、まだ名前の済んでいない滞在だけに名前を付ける。
+    // 新しく始まった滞在、続いていて終わった滞在、名前を引く途中で取り消されたり日を移ったりして名前の入っていない滞在である
     val nowMs = clock()
     val keys = timeline.stays.associateWith { NamingKey(date, it.startMs, AutoPlace.isOngoing(it.endMs, nowMs)) }
-    val stays = if (periodic) timeline.stays.filter { keys.getValue(it) !in namingTried } else timeline.stays
+    val stays =
+      if (periodic) {
+        val shown = _state.value.day.let { if (it.date == date) it.names.keys else emptySet() }
+        val pending = namingDone.pending(keys.values.toList(), shown).toSet()
+        timeline.stays.filter { keys.getValue(it) in pending }
+      } else {
+        timeline.stays
+      }
     if (stays.isEmpty()) return
     // 取り込んだ日なら、Google の滞在の場所 ID から施設の名前を引ける
     val visits = withContext(Dispatchers.IO) { app.repository.importedVisits(timeline.startMs, timeline.endMs) }
     stays.forEach { stay ->
       // 引き終えてから覚える。途中で取り消された滞在は、次の読み直しで引き直す
-      val name = withContext(Dispatchers.IO) { autoName(stay, visits) }.also { namingTried += keys.getValue(stay) } ?: return@forEach
+      val name = withContext(Dispatchers.IO) { autoName(stay, visits) }
+      namingDone.finished(keys.getValue(stay), named = name != null)
+      if (name == null) return@forEach
       _state.update {
         if (it.day.date != date) it else it.copy(day = it.day.copy(names = it.day.names + (stay.startMs to name)))
       }
@@ -842,13 +852,6 @@ private const val MAX_HISTORY = 50
 
 /** 1 年前の滞在に引いた名前を覚える長さ。失敗した滞在を問い直すまでの間でもある。 */
 private const val YEARS_AGO_NAME_TTL_MS = 5 * 60_000L
-
-/** [MainViewModel] で名前を引きにいった滞在の鍵。[ongoing] は引いたときに続いていたか。 */
-private data class NamingKey(
-  val date: LocalDate,
-  val startMs: Long,
-  val ongoing: Boolean,
-)
 
 /** 1 年前の今日の覚えの鍵。写真を読める範囲が変わったら、組み立て直す。 */
 private data class YearsAgoKey(
