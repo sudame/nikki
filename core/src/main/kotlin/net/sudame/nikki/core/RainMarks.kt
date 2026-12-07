@@ -108,7 +108,7 @@ object RainMarks {
     val hours = fill(times.map { Hour(it, skyAt(it, traces, weathers.values)) })
     // 最後の 1 時間のあとの 1 時間がまだ来ていなければ、最後まで降っていた雨はいまも続いているかもしれない
     val ongoing = hours.isNotEmpty() && hours.last().endMs + HOUR_MS > nowMs
-    return marksOf(hours, ongoing)
+    return marksOf(hours, start, ongoing)
       .map { mark ->
         when {
           mark.kind != RainMarkKind.SEEN -> mark
@@ -142,9 +142,12 @@ object RainMarks {
     return filled
   }
 
-  /** [ongoing] は、最後の 1 時間まで降っていた雨がいまも続いているかもしれないか。 */
+  /**
+   * [startMs] は窓の頭（4 時）。[ongoing] は、最後の 1 時間まで降っていた雨がいまも続いているかもしれないか。
+   */
   private fun marksOf(
     hours: List<Hour>,
+    startMs: Long,
     ongoing: Boolean,
   ): List<RainMark> {
     val wet = hours.indices.filter { hours[it].wet }
@@ -183,8 +186,9 @@ object RainMarks {
           if (stopped) marks += RainMark(untilMs, RainMarkKind.STOP, lastSnow)
         }
 
-        // 窓の頭から降っていて、やみが分かる
-        spell.first == 0 && stopped -> {
+        // 窓の頭から降っていて、やみが分かる。hours の先頭は値のある最初の時刻なので、窓の頭かは時刻で見る。
+        // 4 時の値がどの地点にもなければ、先頭の雨は分からない時間の直後からの雨である
+        hours[spell.first].endMs == startMs && stopped -> {
           marks += RainMark(untilMs, RainMarkKind.STOP, lastSnow)
         }
 
