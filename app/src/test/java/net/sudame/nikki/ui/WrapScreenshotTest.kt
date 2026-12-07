@@ -53,4 +53,11 @@ class WrapScreenshotTest {
     RuntimeEnvironment.setFontScale(1.3f)
     capture("full_day_large_font", FakeDays.fullDay)
   }
+
+  /** 記録が遅く始まる日を、文字を大きくして撮る。「12時ごろ」が時刻の列に入らなければ「ごろ」の前で折り返すかを見る。 */
+  @Test
+  fun lateStartDayLargeFont() {
+    RuntimeEnvironment.setFontScale(1.3f)
+    capture("late_start_day_large_font", FakeDays.lateStartDay)
+  }
 }
