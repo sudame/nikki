@@ -91,6 +91,23 @@ class SunMarksTest {
   }
 
   @Test
+  fun `いまちょうどの点は出す`() {
+    val traces = listOf(stay(dayStart, at(12), 35.0, 139.0))
+    val sunrise = SunMarks.of(DAY, TOKYO, traces).first()
+    assertEquals(listOf(sunrise), SunMarks.of(DAY, TOKYO, traces, nowMs = sunrise.timeMs))
+    assertEquals(emptyList<SunMark>(), SunMarks.of(DAY, TOKYO, traces, nowMs = sunrise.timeMs - 1))
+  }
+
+  @Test
+  fun `同じ日の出を 2 回求めたら 1 つにし、別の日の日の出や別の種類は残す`() {
+    val sunrise = SunMark(at(6), SunMarkKind.SUNRISE)
+    val again = SunMark(at(6, 1), SunMarkKind.SUNRISE)
+    val sunset = SunMark(at(16), SunMarkKind.SUNSET)
+    val nextSunrise = SunMark(at(6) + 24 * 60 * MINUTE, SunMarkKind.SUNRISE)
+    assertEquals(listOf(sunrise, sunset, nextSunrise), SunMarks.distinct(listOf(sunset, again, nextSunrise, sunrise)))
+  }
+
+  @Test
   fun `位置の分からない日は何も出さない`() {
     assertEquals(emptyList<SunMark>(), SunMarks.of(DAY, TOKYO, listOf(Gap(dayStart, dayEnd))))
   }

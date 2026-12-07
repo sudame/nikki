@@ -51,9 +51,16 @@ object SunMarks {
       listOf(date.minusDays(1), date, date.plusDays(1))
         .flatMap { day -> SunMarkKind.entries.mapNotNull { kind -> timeOf(day, kind, zone, traces)?.let { SunMark(it, kind) } } }
         .filter { it.timeMs in start until end && it.timeMs <= nowMs }
-        .sortedBy { it.timeMs }
+    return distinct(found)
+  }
+
+  /**
+   * 時刻の順に並べ、同じ種類の点が [SAME_EVENT_MS] より近ければ先の 1 つだけを残す。
+   * 端末の時刻帯と地点の経度が 12 時間ほどずれると、隣り合う 2 日の計算が同じ南中を選び、同じ日の出を 2 回求めることがある。
+   */
+  internal fun distinct(marks: List<SunMark>): List<SunMark> {
     val kept = mutableListOf<SunMark>()
-    for (mark in found) {
+    for (mark in marks.sortedBy { it.timeMs }) {
       if (kept.none { it.kind == mark.kind && mark.timeMs - it.timeMs < SAME_EVENT_MS }) kept += mark
     }
     return kept

@@ -282,6 +282,8 @@ class TodayScreenTest {
 
     compose.onNode(hasText("日の出 5:", substring = true) and hasText("· 起床 7:10（6時間30分）", substring = true)).assertIsDisplayed()
     compose.onNodeWithText("〜8:10 · 4時間10分").assertIsDisplayed()
+    // 日の出は行の 1 か所だけに出て、見出しには出ない
+    compose.onAllNodesWithText("日の出", substring = true).assertCountEquals(1)
   }
 
   @Test
