@@ -19,13 +19,16 @@ data class RainMark(
  * 1 日の窓（4 時から翌 4 時）の、雨の降り始めとやんだ時刻を、毎時の天気から求める。
  * 晴れ・くもりの移り変わりは出さない。
  *
- * 各時刻の天気は、その時刻にいた地点（[Traces.spotAt]）にいちばん近い、天気を引いた地点のものを使う。
- * [MAX_SPOT_M] より近くに天気を引いた地点がなければ、その時刻の天気は分からないとする。
+ * Open-Meteo の毎時の天気の番号は、降水についてはその時刻までの 1 時間を表す。14 時の雨の番号は 13〜14 時に降った雨である。
+ * そのため、雨の番号が最初に付いた時刻の 1 時間前を降り始め、雨の番号が最後に付いた時刻をやみとする。
+ * 地点は、その 1 時間の真ん中にいた地点（[Traces.spotAt]）にいちばん近い、天気を引いた地点のものを使う。
+ * [MAX_SPOT_M] より近くに天気を引いた地点がなければ、その 1 時間の天気は分からないとする。
  *
  * 短い晴れ間で降り始めとやみが何度も並ばないよう、[MAX_BREAK_HOURS] 時間以下の晴れ間は雨の続きとみなす。
- * そのため、やみは晴れ間が [MAX_BREAK_HOURS] 時間を超えて続いたと分かってから出す。
- * 降り始めは、その前に降っていなかったと分かっているときだけ出す。
- * 天気の分からない時刻をまたいだ先では、降り始めもやみも出さない。
+ * 晴れ間に天気の分からない時間が混じっていても、長さが [MAX_BREAK_HOURS] 時間以下ならつなぐ。
+ * 降り始めは、その直前の 1 時間に降っていなかったと分かっているときだけ出す。
+ * やみは、そのあと晴れが [MAX_BREAK_HOURS] 時間を超えて続いたと分かってから出す。
+ * 天気の分からない時間の直後から始まった雨は、いつ降り始めたかもいつから降っていたかも分からないので、降り始めもやみも出さない。
  */
 object RainMarks {
   /** これ以下の晴れ間は、雨の続きとみなす。 */
@@ -37,6 +40,14 @@ object RainMarks {
   private const val HOUR_MS = 3_600_000L
 
   private enum class Sky { DRY, RAIN, SNOW, UNKNOWN }
+
+  /** その時刻までの 1 時間の天気。 */
+  private class Hour(
+    val endMs: Long,
+    val sky: Sky,
+  ) {
+    val wet: Boolean get() = sky == Sky.RAIN || sky == Sky.SNOW
+  }
 
   /**
    * [date] の窓の雨の降り始めとやみを、時刻の順に返す。[traces] は時刻順の足どり、[weathers] の鍵は [WeatherSpot.key]。
@@ -54,62 +65,68 @@ object RainMarks {
     val times =
       weathers.values
         .flatMap { weather -> weather.hours.map { it.timeMs } }
-        .filter { it in start until end && it <= nowMs }
+        .filter { it in start..end && it <= nowMs }
         .distinct()
         .sorted()
-    val skies = times.map { skyAt(it, traces, weathers.values) }
-    return runs(times.zip(skies)).flatMap(::marksOf)
+    val hours = fill(times.map { Hour(it, skyAt(it, traces, weathers.values)) })
+    return marksOf(hours).filter { it.timeMs in start until end }
   }
 
-  /** 天気の分かる時刻が 1 時間おきに続いたところ。天気の分からない時刻と、値の抜けた時刻で区切る。 */
-  private fun runs(hours: List<Pair<Long, Sky>>): List<List<Pair<Long, Sky>>> {
-    val runs = mutableListOf<MutableList<Pair<Long, Sky>>>()
-    var current = mutableListOf<Pair<Long, Sky>>()
+  /** 値の抜けた時刻を、天気の分からない 1 時間で埋める。 */
+  private fun fill(hours: List<Hour>): List<Hour> {
+    val filled = mutableListOf<Hour>()
     for (hour in hours) {
-      val skipped = current.isNotEmpty() && hour.first - current.last().first > HOUR_MS
-      if (hour.second == Sky.UNKNOWN || skipped) {
-        if (current.isNotEmpty()) runs += current
-        current = mutableListOf()
+      val last = filled.lastOrNull()
+      if (last != null) {
+        var at = last.endMs + HOUR_MS
+        while (at < hour.endMs) {
+          filled += Hour(at, Sky.UNKNOWN)
+          at += HOUR_MS
+        }
       }
-      if (hour.second != Sky.UNKNOWN) current += hour
+      filled += hour
     }
-    if (current.isNotEmpty()) runs += current
-    return runs
+    return filled
   }
 
-  /** 天気の分かる時刻の続き 1 つの中の、降り始めとやみ。 */
-  private fun marksOf(run: List<Pair<Long, Sky>>): List<RainMark> {
-    val wet = run.indices.filter { run[it].second != Sky.DRY }
+  private fun marksOf(hours: List<Hour>): List<RainMark> {
+    val wet = hours.indices.filter { hours[it].wet }
     if (wet.isEmpty()) return emptyList()
-    // 雨の時刻を、晴れ間が MAX_BREAK_HOURS 以下ならつないで、ひと続きの雨にする
+    // 雨の 1 時間を、あいだが MAX_BREAK_HOURS 以下ならつないで、ひと続きの雨にする
     val spells = mutableListOf(wet.first()..wet.first())
     for (i in wet.drop(1)) {
       val last = spells.last()
       if (i - last.last - 1 <= MAX_BREAK_HOURS) spells[spells.lastIndex] = last.first..i else spells += i..i
     }
     return spells.flatMap { spell ->
+      val before = hours.getOrNull(spell.first - 1)
+      // 直前の 1 時間に降っていなかったと分かれば、降り始めが分かる
+      val started = before?.sky == Sky.DRY
+      // 窓の頭から降っていたなら、やみだけは出せる。分からない時間の直後から始まった雨は、やみも出さない
+      val known = started || spell.first == 0
+      val after = hours.subList(spell.last + 1, hours.size)
+      val stopped = known && after.size > MAX_BREAK_HOURS && after.take(MAX_BREAK_HOURS + 1).all { it.sky == Sky.DRY }
       listOfNotNull(
-        // 続きの頭から降っていたら、いつ降り始めたかは分からない
-        if (spell.first > 0) RainMark(run[spell.first].first, RainMarkKind.START, run[spell.first].second == Sky.SNOW) else null,
-        // 晴れ間が MAX_BREAK_HOURS を超えて続いたと分かるまでは、また降り出すかもしれない
-        if (run.size - spell.last - 1 > MAX_BREAK_HOURS) RainMark(run[spell.last + 1].first, RainMarkKind.STOP, run[spell.last].second == Sky.SNOW) else null,
+        if (started) RainMark(hours[spell.first].endMs - HOUR_MS, RainMarkKind.START, hours[spell.first].sky == Sky.SNOW) else null,
+        if (stopped) RainMark(hours[spell.last].endMs, RainMarkKind.STOP, hours[spell.last].sky == Sky.SNOW) else null,
       )
     }
   }
 
+  /** [endMs] までの 1 時間の天気。地点は、その 1 時間の真ん中にいた地点で決める。 */
   private fun skyAt(
-    timeMs: Long,
+    endMs: Long,
     traces: List<Trace>,
     weathers: Collection<SpotWeather>,
   ): Sky {
-    val spot = Traces.spotAt(traces, timeMs) ?: return Sky.UNKNOWN
+    val spot = Traces.spotAt(traces, endMs - HOUR_MS / 2) ?: return Sky.UNKNOWN
     val nearest =
       weathers
         .map { it to Geo.distanceM(spot.latitude, spot.longitude, it.spot.latitude, it.spot.longitude) }
         .filter { it.second <= MAX_SPOT_M }
         .minByOrNull { it.second }
         ?.first ?: return Sky.UNKNOWN
-    val hour = Weathers.at(nearest.hours, timeMs) ?: return Sky.UNKNOWN
+    val hour = Weathers.at(nearest.hours, endMs) ?: return Sky.UNKNOWN
     return skyOf(hour.code)
   }
 

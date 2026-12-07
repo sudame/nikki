@@ -389,7 +389,8 @@ object FakeDays {
         notes = listOf(Note(3, at(12, 30), at(15), "スマホを家に忘れていた")),
         photos = listOf(Photo(11, at(8, 30)), Photo(12, at(17, 50)), Photo(13, at(17, 55))),
       )
-    val wet = setOf(6, 7, 9, 17)
+    // 番号はその時刻までの 1 時間の天気。7 時と 8 時の番号は 6〜8 時の雨
+    val wet = setOf(7, 8, 10, 18)
     val hours =
       (4 until 28).map { h ->
         HourWeather(
