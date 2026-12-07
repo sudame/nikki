@@ -18,28 +18,33 @@ class TransferStaysTest {
       }.build()
 
   /**
-   * 家から南の駅まで乗り、途中の [middleNorthM] の地点で [waitMin] 分の滞在をはさんで、北の駅まで乗った日の取り込み。
-   * 乗り物の手段は前が [before]、後が [after]。
+   * 家から南の駅まで乗り、途中の [middleNorthM] の地点で [waitMin] 分の滞在をはさんで、[endNorthM] の所まで乗った日の取り込み。
+   * 乗り物の手段は前が [before]、後が [after]。[homeOverlapSec] は家の滞在が前の乗り物の始まりより後ろに延びた秒数、
+   * [earlySec] は次の乗り物が駅での滞在の終わりより前に始まった秒数。
    */
   private fun day(
     waitMin: Int = 12,
     middleNorthM: Double = 3_000.0,
+    endNorthM: Double = 6_000.0,
     before: String = "IN_TRAIN",
     after: String = "IN_TRAIN",
     withRailways: Boolean = true,
     railways: RailNetwork = this.railways,
     steps: List<StepSample> = emptyList(),
     places: List<KnownPlace> = emptyList(),
+    homeOverlapSec: Int = 0,
+    earlySec: Int = 0,
+    extra: List<TimelineSegment> = emptyList(),
   ): DayTimeline {
-    val wait = 9 * 60 + 10 + waitMin
+    val waitEnd = at(9, 10) + waitMin * MINUTE
     val segments =
       listOf(
-        TimelineSegment.Visit(at(7), at(9), spot(0.0).first, spot(0.0).second, null),
+        TimelineSegment.Visit(at(7), at(9) + homeOverlapSec * 1000L, spot(0.0).first, spot(0.0).second, null),
         TimelineSegment.Activity(at(9), at(9, 10), spot(0.0), spot(middleNorthM), before),
-        TimelineSegment.Visit(at(9, 10), at(wait / 60, wait % 60), spot(middleNorthM).first, spot(middleNorthM).second, null),
-        TimelineSegment.Activity(at(wait / 60, wait % 60), at(10), spot(middleNorthM), spot(6_000.0), after),
-        TimelineSegment.Visit(at(10), at(12), spot(6_000.0).first, spot(6_000.0).second, null),
-      )
+        TimelineSegment.Visit(at(9, 10), waitEnd, spot(middleNorthM).first, spot(middleNorthM).second, null),
+        TimelineSegment.Activity(waitEnd - earlySec * 1000L, at(10), spot(middleNorthM), spot(endNorthM), after),
+        TimelineSegment.Visit(at(10), at(12), spot(endNorthM).first, spot(endNorthM).second, null),
+      ) + extra
     val records = GoogleTimeline.convert(segments)
     val input = DayInput(records.points, steps, emptyList(), emptyList(), places, records.activities, railways.takeIf { withRailways })
     return Timeline.build(DAY, TOKYO, input)
@@ -208,5 +213,64 @@ class TransferStaysTest {
     val activities = records.activities.filterNot { it.timeMs == at(9, 10) }
     val input = DayInput(records.points, emptyList(), emptyList(), emptyList(), emptyList(), activities, railways)
     assertEquals(apart, kinds(Timeline.build(DAY, TOKYO, input)))
+  }
+
+  @Test
+  fun `駅そのものを登録した名前付きの場所に当たった滞在はまとめる`() {
+    val named = KnownPlace(2, "見本中央駅", spot(3_000.0).first, spot(3_000.0).second)
+    assertEquals(joined, kinds(day(places = listOf(named))))
+    // 候補から選んだ施設（名前は空）で、中心が駅の上にあるもの
+    val picked = KnownPlace(3, "", spot(3_000.0).first, spot(3_000.0).second, placeId = "station-place")
+    assertEquals(joined, kinds(day(places = listOf(picked))))
+  }
+
+  @Test
+  fun `候補から選んだ施設の中心が駅から離れていれば、駅の中の店とみなしてまとめない`() {
+    // 中心は駅から 80m。半径を広げて、駅での滞在に当たるようにしてある
+    val shop = KnownPlace(4, "", spot(3_080.0).first, spot(3_080.0).second, radiusM = 120.0, placeId = "shop-place")
+    assertEquals(apart, kinds(day(places = listOf(shop))))
+  }
+
+  @Test
+  fun `出発した所へ戻る往復なら、駅での滞在をまとめない`() {
+    assertEquals(apart, kinds(day(endNorthM = 0.0)))
+    assertEquals(apart, kinds(day(endNorthM = 1_000.0)))
+  }
+
+  @Test
+  fun `滞在の端と乗り物の知らせが数十秒ずれていても、まとめる`() {
+    // 次の電車が、駅での滞在の終わりの 20 秒前に始まった
+    assertEquals(joined, kinds(day(earlySec = 20)))
+    // 家の滞在が、前の電車の始まりより 30 秒後ろに延びた
+    assertEquals(joined, kinds(day(homeOverlapSec = 30)))
+    // 2 分ずれていれば、同じ乗り換えとはみなさない
+    assertEquals(apart, kinds(day(earlySec = 120)))
+  }
+
+  @Test
+  fun `手段を分けた後の取り込みで、電車と書いていない乗り物はまとめない`() {
+    assertEquals(apart, kinds(day(after = "FLYING")))
+    // 同じ日に電車・バス・車の知らせがあれば手段を分けた後の取り込みで、乗り物は電車でも車でもない
+    val bus = listOf(TimelineSegment.Activity(at(13), at(13, 30), spot(6_000.0), spot(7_000.0), "IN_BUS"))
+    val stays = day(before = "IN_VEHICLE", after = "IN_VEHICLE", extra = bus).stays.map { it.startMs }
+    assertTrue(at(9, 10) in stays)
+  }
+
+  @Test
+  fun `日の窓の始まりをまたいで乗っていた電車の後の乗り換えもまとめる`() {
+    // 3:50 に乗った電車が 4 時をまたぎ、4:05 から 12 分駅にいて、また乗った。4 時で切った前の移動の始まりより、電車の知らせが前にある
+    val segments =
+      listOf(
+        TimelineSegment.Visit(at(2), at(3, 50), spot(0.0).first, spot(0.0).second, null),
+        TimelineSegment.Activity(at(3, 50), at(4, 5), spot(0.0), spot(3_000.0), "IN_TRAIN"),
+        TimelineSegment.Visit(at(4, 5), at(4, 17), spot(3_000.0).first, spot(3_000.0).second, null),
+        TimelineSegment.Activity(at(4, 17), at(4, 40), spot(3_000.0), spot(6_000.0), "IN_TRAIN"),
+        TimelineSegment.Visit(at(4, 40), at(6), spot(6_000.0).first, spot(6_000.0).second, null),
+      )
+    val records = GoogleTimeline.convert(segments)
+    val input = DayInput(records.points, emptyList(), emptyList(), emptyList(), emptyList(), records.activities, railways)
+    val timeline = Timeline.build(DAY, TOKYO, input)
+    assertEquals(listOf(DayMove::class, DayStay::class), kinds(timeline))
+    assertEquals(at(4) to at(4, 40), timeline.moves.single().let { it.startMs to it.endMs })
   }
 }

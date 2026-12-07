@@ -11,9 +11,11 @@ package net.sudame.nikki.core
  * まとめると、本当に駅で待ち合わせた日も移動になる。それでも乗り換えと見る方が多いので、次のときだけにまとめる。
  * - 滞在が [MAX_TRANSFER_MS] より短い
  * - 滞在の中心から [STATION_M] 以内に駅がある
- * - 前の移動の最後の動きの知らせと、次の移動の最初の動きの知らせが、電車か種類の分からない乗り物。車やバスは店に寄ることがあるので外す
- * - 滞在の間の知らせが、取り込んだ止まっていた知らせだけ。自分で記録した日は Google の区切りではないので、駅で待っていたものとして残す
- * - 滞在が名前付きの場所に当たっていない。駅の中の店などを自分で登録していれば、そこに寄ったものとして残す
+ * - 前の乗り物の知らせと次の乗り物の知らせが、電車とみなせる（[trainLike]）。車やバスは店に寄ることがあるので外す
+ * - 前の乗り物の知らせから滞在までに止まっていた知らせがなく、次の乗り物の知らせが滞在の終わりのそばにある
+ * - 滞在の間の知らせが、取り込んだものだけ。自分で記録した日は Google の区切りではないので、駅で待っていたものとして残す
+ * - 名前付きの場所に当たっていれば、その場所が駅そのものである（[stationPlace]）。駅の中の店などを登録していれば、そこに寄ったものとして残す
+ * - 前の移動の出発点に戻る往復でない（[roundTrip]）。駅で用を済ませて同じ線で戻った日を、家から家への移動にしない
  *
  * 乗り換えが続けば、続けてまとめて 1 つの移動にする。
  */
@@ -24,7 +26,11 @@ object TransferStays {
   /** 滞在の中心からこの距離に駅があれば、駅での滞在とみなす。滞在に駅の名前を付けるときと同じ距離である。 */
   private const val STATION_M = 150.0
 
-  private val transit = setOf(ActivityKind.IN_TRAIN, ActivityKind.IN_VEHICLE)
+  /** 知らせの時刻と滞在の端の時刻の食い違いを、これまで許す。滞在の端は、書き出しの滞在の端より数秒〜数十秒ずれることがある。 */
+  private const val SLACK_MS = 60_000L
+
+  /** 候補から選んだ名前付きの場所は、中心が鉄道データの駅からこの距離にあれば駅とみなす。 */
+  private const val PLACE_STATION_M = 50.0
 
   /** [traces] のうち、乗り換えとみなせる滞在を前後の移動とまとめる。[railways] がなければ駅が分からないので、そのまま返す。 */
   fun join(
@@ -41,7 +47,7 @@ object TransferStays {
       val before = joined.lastOrNull() as? DayMove
       val stay = traces[i] as? DayStay
       val after = traces.getOrNull(i + 1) as? DayMove
-      if (before != null && stay != null && stay.place == null && after != null && transfer(before.trace, stay.trace, after.trace, events, railways)) {
+      if (before != null && stay != null && after != null && transfer(before.trace, stay, after.trace, events, railways)) {
         joined[joined.lastIndex] = merge(before, stay, after, steps)
         i += 2
       } else {
@@ -87,18 +93,68 @@ object TransferStays {
 
   private fun transfer(
     before: Move,
-    stay: Stay,
+    stay: DayStay,
     after: Move,
     events: List<ActivityEvent>,
     railways: RailNetwork,
   ): Boolean {
-    if (stay.endMs - stay.startMs >= MAX_TRANSFER_MS) return false
+    val wait = stay.trace
+    if (wait.endMs - wait.startMs >= MAX_TRANSFER_MS) return false
+    if (stay.place != null && !stationPlace(stay.place, railways)) return false
+    if (!railways.stationsNear(wait.latitude, wait.longitude, STATION_M).any()) return false
+    if (roundTrip(before, wait, after)) return false
     val moving = events.filter { it.kind != ActivityKind.STILL }
-    val into = moving.lastOrNull { it.timeMs < stay.startMs }?.takeIf { it.timeMs >= before.startMs } ?: return false
-    val outOf = moving.firstOrNull { it.timeMs >= stay.startMs }?.takeIf { it.timeMs >= stay.endMs && it.timeMs < after.endMs } ?: return false
-    if (into.kind !in transit || outOf.kind !in transit) return false
-    val during = events.filter { it.timeMs in stay.startMs until stay.endMs }
-    if (during.isEmpty() || !during.all { it.imported }) return false
-    return railways.stationsNear(stay.latitude, stay.longitude, STATION_M).isNotEmpty()
+    // 前の乗り物の知らせから滞在までの間に、止まっていた知らせがない。前の移動の始まりとは比べない。日の窓の始まりで切った移動では、乗り物の知らせが窓の外にある
+    val into = moving.lastOrNull { it.timeMs < wait.startMs } ?: return false
+    if (events.any { it.kind == ActivityKind.STILL && it.timeMs > into.timeMs && it.timeMs < wait.startMs - SLACK_MS }) return false
+    // 次の乗り物の知らせは、滞在の終わりのそばにある。滞在の終わりは、書き出しの滞在の終わりより数秒〜数十秒後ろにずれることがある
+    val outOf = moving.firstOrNull { it.timeMs >= wait.startMs } ?: return false
+    if (outOf.timeMs < wait.endMs - SLACK_MS || outOf.timeMs > wait.endMs + SLACK_MS) return false
+    if (!trainLike(into, events) || !trainLike(outOf, events)) return false
+    val during = events.filter { it.timeMs in wait.startMs until wait.endMs }
+    return during.isNotEmpty() && during.all { it.imported }
+  }
+
+  /**
+   * 電車に乗っていたとみなせる知らせか。電車と書いてあるか、手段を分ける前の取り込み（電車・バス・車の知らせが 1 つもない）の乗り物である。
+   * 手段を分けた後の取り込みの乗り物（[ActivityKind.IN_VEHICLE]）は、飛行機・船・バイクなど電車でも車でもないものなので外す。
+   */
+  private fun trainLike(
+    event: ActivityEvent,
+    events: List<ActivityEvent>,
+  ): Boolean =
+    when (event.kind) {
+      ActivityKind.IN_TRAIN -> true
+      ActivityKind.IN_VEHICLE -> event.imported && events.none { it.kind in split }
+      else -> false
+    }
+
+  /** 手段を分けた後の取り込みにだけある知らせ。 */
+  private val split = setOf(ActivityKind.IN_TRAIN, ActivityKind.IN_BUS, ActivityKind.IN_CAR)
+
+  /**
+   * 名前付きの場所が駅そのものか。駅の中の店を登録した場所は、そこに寄ったものとして残し、駅を登録した場所だけを乗り換えの対象にする。
+   * 名前が「駅」で終わるか、名前がなく（候補から選んだ施設）、中心が鉄道データの駅から [PLACE_STATION_M] 以内にあるものを駅とみなす。
+   */
+  private fun stationPlace(
+    place: KnownPlace,
+    railways: RailNetwork,
+  ): Boolean =
+    place.name.trim().endsWith("駅") ||
+      (place.name.isBlank() && railways.stationsNear(place.latitude, place.longitude, PLACE_STATION_M).isNotEmpty())
+
+  /**
+   * 前の移動の出発点に戻る往復か。乗り換えなら先へ進むので、次の移動の着いた所は出発点より滞在の側にある。
+   * 着いた所が、出発点から滞在までの道のりの半分より出発点に近ければ、駅で用を済ませて戻ったものとしてまとめない。
+   */
+  private fun roundTrip(
+    before: Move,
+    wait: Stay,
+    after: Move,
+  ): Boolean {
+    val from = before.path.firstOrNull() ?: return false
+    val to = after.path.lastOrNull() ?: return false
+    val out = Geo.distanceM(from.latitude, from.longitude, wait.latitude, wait.longitude)
+    return Geo.distanceM(from, to) < out / 2
   }
 }
