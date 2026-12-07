@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,9 +66,25 @@ import java.time.ZoneId
  * 滞在では、どこの滞在かが分かるよう小さな地図を出し、近くの店や施設を候補として並べる。
  * 候補を押すと名前の欄に入り、地図にその場所のピンが立つ。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TraceSheet(
+  row: TraceRow,
+  autoName: PlaceName?,
+  candidates: CandidatesState,
+  date: LocalDate,
+  zone: ZoneId,
+  onDismiss: () -> Unit,
+  onSave: (place: PlaceEdit?, note: String) -> Unit,
+) {
+  // 画面の保存状態は行ごとに分ける。画面を作り直すとシートは閉じ、受け取られなかった前の行の欄の文字や押した候補が、
+  // 次に開いた別の行のシートに渡ってしまう。そのまま保存すると、前の滞在で押した候補の場所 ID が別の滞在に入る
+  val holder = rememberSaveableStateHolder()
+  holder.SaveableStateProvider(row.startMs) { TraceSheetContent(row, autoName, candidates, date, zone, onDismiss, onSave) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TraceSheetContent(
   row: TraceRow,
   autoName: PlaceName?,
   candidates: CandidatesState,
@@ -86,7 +103,8 @@ fun TraceSheet(
   // 最後に押した候補。欄を書き換えても覚えておき、欄の文字が候補の名前と同じなら選んだことにする（PlaceEdits.picked）。
   // 今の名前と同じ候補を選んでも名前付きの場所として残せるよう、押したことを覚える。画面を作り直しても欄と一緒に戻す
   var tapped by rememberSaveable(row.startMs, stateSaver = CandidateSaver) { mutableStateOf<PlaceCandidate?>(null) }
-  val picked = PlaceEdits.picked(placeName, tapped)
+  val shownCandidates = candidates.list.map { it.candidate }
+  val picked = PlaceEdits.picked(placeName, openedName, tapped, shownCandidates)
   // 名前付きの場所に当たった滞在で名前を変えるとき、その場所の名前を変えるか、別の場所として登録するか
   val current = stay?.place
   var separate by rememberSaveable(row.startMs) { mutableStateOf(current != null && PlaceChoice.suggestSeparate(stay.trace, current)) }
@@ -147,7 +165,7 @@ fun TraceSheet(
       Row {
         Spacer(Modifier.weight(1f))
         TextButton(onClick = onDismiss) { Text("やめる") }
-        Button(onClick = { onSave(PlaceEdits.fromSheet(placeName, openedName, tapped, separate).takeIf { stay != null }, text) }) {
+        Button(onClick = { onSave(PlaceEdits.fromSheet(placeName, openedName, tapped, separate, shownCandidates).takeIf { stay != null }, text) }) {
           Text("保存")
         }
       }

@@ -2,6 +2,10 @@ package net.sudame.nikki.ui
 
 import android.app.Application
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -110,17 +114,48 @@ class TraceSheetTest {
     assertEquals(listOf<PlaceEdit?>(null), saved)
   }
 
-  /** 画面を作り直しても押した候補を忘れない。忘れると、欄に残った施設の名前を本人の名前として保存してしまう。 */
+  /** 前に押した候補とは別の候補を押したあと、前の候補の名前に打ち直しても、施設の名前を本人の名前として保存しない。 */
   @Test
-  fun pickedCandidateSurvivesRecreation() {
-    val restoration = StateRestorationTester(compose)
-    restoration.setContent { ScreenContent { Sheet() } }
+  fun typingAnotherCandidateNameSavesItsPlaceId() {
+    open()
 
     compose.onNodeWithText("喫茶みほん").performClick()
-    restoration.emulateSavedInstanceStateRestore()
+    compose.onNodeWithText("みほん公園").performClick()
+    nameField().performTextReplacement("喫茶みほん")
     save()
 
     assertEquals(listOf(PlaceEdit("", "p1", separate = false)), saved)
+  }
+
+  /**
+   * アプリと同じく、押した行のシートを開く（MainActivity の openRow）。
+   * 画面を作り直すとシートは閉じる。そのあと別の滞在のシートを開いても、前の滞在で押した候補や欄の文字を持ち込まない。
+   */
+  @Test
+  fun recreationDoesNotCarrySheetToAnotherStay() {
+    val state = FakeDays.state(FakeDays.normalDay)
+    val restoration = StateRestorationTester(compose)
+    restoration.setContent {
+      ScreenContent {
+        var openRow by remember { mutableStateOf<TraceRow?>(null) }
+        TodayScreen(state, noTodayActions.copy(onRow = { openRow = it }))
+        openRow?.let { open ->
+          TraceSheet(open, state.day.names[open.startMs], candidates, state.day.date, state.zone, onDismiss = { openRow = null }) { place, _ ->
+            saved += place
+            openRow = null
+          }
+        }
+      }
+    }
+
+    compose.onNodeWithText("喫茶こもれび").performClick()
+    compose.onNodeWithText("喫茶みほん").performClick()
+    restoration.emulateSavedInstanceStateRestore()
+    compose.onNodeWithText("みなみ台駅").performClick()
+
+    nameField().assert(hasText("みなみ台駅"))
+    save()
+    assertEquals(listOf<PlaceEdit?>(null), saved)
   }
 
   @Test
