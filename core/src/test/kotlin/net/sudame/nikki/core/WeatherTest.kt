@@ -228,9 +228,20 @@ class WeatherTest {
   fun `数が並べば荒れた方にする`() {
     val half = List(12) { 1 } + List(12) { 63 }
     assertEquals(63, headline(allDayHome, spotWeather(home, half))!!.code)
+    // 晴れ・くもり・霧・降水の順に荒れている
+    assertEquals(3, headline(allDayHome, spotWeather(home, List(12) { 1 } + List(12) { 3 }))!!.code)
+    assertEquals(45, headline(allDayHome, spotWeather(home, List(12) { 3 } + List(12) { 45 }))!!.code)
+    assertEquals(61, headline(allDayHome, spotWeather(home, List(12) { 45 } + List(12) { 61 }))!!.code)
     // 同じ種類の中で並べば、大きい番号にする
     val clear = List(12) { 0 } + List(12) { 2 }
     assertEquals(2, headline(allDayHome, spotWeather(home, clear))!!.code)
+  }
+
+  @Test
+  fun `雨と雪は、降った時間としてまとめて数える`() {
+    // 小雨 7 時間と小雪 6 時間で、晴れの 11 時間より長く降っている
+    val codes = List(7) { 61 } + List(6) { 71 } + List(11) { 1 }
+    assertEquals(61, headline(allDayHome, spotWeather(home, codes))!!.code)
   }
 
   @Test

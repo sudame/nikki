@@ -128,16 +128,17 @@ object Weathers {
   /**
    * 見出しに出す天気。最高・最低気温は、いちばん長くいた滞在の地点の 1 日の値を使う。
    * 天気は、窓の毎時の値をいた地点で引き（[hourAt]）、いちばん多かった天気にする。1 時間ずつ数えるので、いた時間の長さで重みを付けた多数決になる。
-   * 晴れ・くもり・霧・雨・雪の種類で数え、多かった種類の中でいちばん多い番号を使う。数が並べば荒れた方にする。
+   * 晴れ・くもり・霧・降水（雨と雪）の種類で数え、多かった種類の中でいちばん多い番号を使う。
+   * 種類の数が並べば荒れた方（晴れ、くもり、霧、降水の順に荒れている）にし、種類の中で数が並べば番号の大きい方にする。
    * 短い雨は見出しに出ず、タイムラインの雨の点（[RainMarks]）で分かる。
-   * 毎時の値が 1 つも引けなければ、1 日の値の天気を使う。[nowMs] より後の時刻の値は予報なので数えない。
+   * 毎時の値が 1 つも引けなければ、1 日の値の天気を使う。[nowMs] より後の時刻の値は予報なので数えない。過ぎた日は [Long.MAX_VALUE] を渡す。
    */
   fun dayOf(
     date: LocalDate,
     zone: ZoneId,
     traces: List<Trace>,
     weathers: Map<String, SpotWeather>,
-    nowMs: Long = Long.MAX_VALUE,
+    nowMs: Long,
   ): DayWeather? {
     val main = mainStay(traces.filterIsInstance<Stay>()) ?: return null
     val day = weathers[WeatherSpot.of(main.latitude, main.longitude).key]?.day ?: return null
@@ -180,20 +181,19 @@ object Weathers {
     return at(nearest.hours, endMs)
   }
 
-  /** 見出しの天気を数える種類。数が並んだときは後ろ（荒れた方）を選ぶ。雨と雪は [RainMarks] と同じ分け方にする。 */
-  private enum class Kind { CLEAR, CLOUDY, FOG, RAIN, SNOW }
+  /** 見出しの天気を数える種類。数が並んだときは後ろ（荒れた方）を選ぶ。降水は [RainMarks] と同じく、雨と雪を 1 つに数える。 */
+  private enum class Kind { CLEAR, CLOUDY, FOG, PRECIPITATION }
 
   private fun kindOf(code: Int): Kind? =
     when (code) {
       0, 1, 2 -> Kind.CLEAR
       3 -> Kind.CLOUDY
       45, 48 -> Kind.FOG
-      in 51..67, in 80..82, in 95..99 -> Kind.RAIN
-      in 71..77, 85, 86 -> Kind.SNOW
+      in 51..67, in 71..77, in 80..86, in 95..99 -> Kind.PRECIPITATION
       else -> null
     }
 
-  /** 毎時の番号のうち、いちばん多かった種類の中でいちばん多い番号。数が並べば荒れた方（大きい番号）。知らない番号は数えない。 */
+  /** 毎時の番号のうち、いちばん多かった種類の中でいちばん多い番号。種類の中で数が並べば大きい番号。知らない番号は数えない。 */
   private fun mainCode(codes: List<Int>): Int? {
     val known = codes.mapNotNull { code -> kindOf(code)?.let { code to it } }
     val kind =
