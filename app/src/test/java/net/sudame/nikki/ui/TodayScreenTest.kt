@@ -307,6 +307,7 @@ class TodayScreenTest {
 
   /**
    * 雨の降り始めとやみも、ほかの点と同じく細い行で出す。8 時の 1 時間だけの晴れ間は、雨の続きとしてまとめる。
+   * 見出しの天気は、雨の短い日なので晴れにする。
    * 降り始めのすぐ後にやみが続けば 1 行にまとめ、日の入りとは別の行にする。
    */
   @Test
@@ -314,6 +315,9 @@ class TodayScreenTest {
     compose.setScreen { TodayScreen(FakeDays.state(FakeDays.fullDay), noTodayActions) }
 
     compose.onNodeWithText("天気 Open-Meteo.com").assertIsDisplayed()
+    // 降ったのは朝と夕方の 4 時間だけなので、見出しはその日の主な天気の晴れにする。1 日の値の小雨は出さない
+    compose.onNodeWithText("晴れ 最高16℃ 最低8℃", substring = true).assertIsDisplayed()
+    compose.onAllNodesWithText("小雨", substring = true).assertCountEquals(0)
     compose.onNodeWithText("6時ごろ 雨が降り出す").assertIsDisplayed()
     compose.onNodeWithText("〜8:10 · 4時間10分").assertIsDisplayed()
     compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("10時ごろ 雨がやむ"))

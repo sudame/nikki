@@ -712,8 +712,10 @@ class MainViewModel(
         updateDay(date) { it.copy(weatherLoading = false) }
         return
       }
-    val rain = RainMarks.of(date, zone, traces, weathers, nowMs = clock())
-    updateDay(date) { it.copy(weather = Weathers.dayOf(stays, weathers), rain = rain, weatherLoading = false) }
+    val nowMs = clock()
+    val rain = RainMarks.of(date, zone, traces, weathers, nowMs)
+    val weather = Weathers.dayOf(date, zone, traces, weathers, nowMs)
+    updateDay(date) { it.copy(weather = weather, rain = rain, weatherLoading = false) }
   }
 
   /**

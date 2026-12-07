@@ -35,7 +35,9 @@ data class HourWeather(
   val code: Int,
 )
 
-/** 暦の 1 日の天気（その日でいちばん荒れた天気）と、最高・最低気温。 */
+/**
+ * 1 日の天気と、最高・最低気温。Open-Meteo の 1 日の値は暦の 1 日でいちばん荒れた天気なので、見出しでは [Weathers.dayOf] が [code] をその日の主な天気に替える。
+ */
 data class DayWeather(
   val code: Int,
   val maxC: Double,
@@ -67,6 +69,9 @@ object Weathers {
 
   /** Open-Meteo の過去の天気が始まる年。 */
   private const val FIRST_YEAR = 1940
+
+  /** その時刻にいた地点から、天気を引いた地点までの距離の上限。 */
+  const val MAX_SPOT_M = 5_000.0
 
   /** 時刻の天気を使ってよい、毎時の値の時刻からのずれ。 */
   private const val NEAREST_MS = 30 * 60_000L
@@ -120,13 +125,91 @@ object Weathers {
   /** いちばん長くいた滞在。見出しの天気と日の出・日の入りの地点に使う。 */
   fun mainStay(stays: List<Stay>): Stay? = stays.maxByOrNull { it.endMs - it.startMs }
 
-  /** 見出しに出す天気。いちばん長くいた滞在の地点のもの。 */
+  /**
+   * 見出しに出す天気。最高・最低気温は、いちばん長くいた滞在の地点の 1 日の値を使う。
+   * 天気は、窓の毎時の値をいた地点で引き（[hourAt]）、いちばん多かった天気にする。1 時間ずつ数えるので、いた時間の長さで重みを付けた多数決になる。
+   * 晴れ・くもり・霧・雨・雪の種類で数え、多かった種類の中でいちばん多い番号を使う。数が並べば荒れた方にする。
+   * 短い雨は見出しに出ず、タイムラインの雨の点（[RainMarks]）で分かる。
+   * 毎時の値が 1 つも引けなければ、1 日の値の天気を使う。[nowMs] より後の時刻の値は予報なので数えない。
+   */
   fun dayOf(
-    stays: List<Stay>,
+    date: LocalDate,
+    zone: ZoneId,
+    traces: List<Trace>,
     weathers: Map<String, SpotWeather>,
+    nowMs: Long = Long.MAX_VALUE,
   ): DayWeather? {
-    val main = mainStay(stays) ?: return null
-    return weathers[WeatherSpot.of(main.latitude, main.longitude).key]?.day
+    val main = mainStay(traces.filterIsInstance<Stay>()) ?: return null
+    val day = weathers[WeatherSpot.of(main.latitude, main.longitude).key]?.day ?: return null
+    val codes = hourTimes(date, zone, weathers.values, nowMs).mapNotNull { hourAt(it, traces, weathers.values)?.code }
+    return day.copy(code = mainCode(codes) ?: day.code)
+  }
+
+  /** [date] の窓（4 時から翌 4 時）の、毎時の値の時刻。時刻の順に並べる。[nowMs] より後の時刻は入れない。 */
+  fun hourTimes(
+    date: LocalDate,
+    zone: ZoneId,
+    weathers: Collection<SpotWeather>,
+    nowMs: Long,
+  ): List<Long> {
+    val start = DayClock.startOf(date, zone)
+    val end = DayClock.endOf(date, zone)
+    return weathers
+      .flatMap { weather -> weather.hours.map { it.timeMs } }
+      .filter { it in start..end && it <= nowMs }
+      .distinct()
+      .sorted()
+  }
+
+  /**
+   * [endMs] までの 1 時間の天気。地点は、その 1 時間の真ん中にいた地点（[Traces.spotAt]）にいちばん近い、天気を引いた地点。
+   * [MAX_SPOT_M] より近くに天気を引いた地点がなければ null。[traces] は時刻順の足どり。
+   */
+  fun hourAt(
+    endMs: Long,
+    traces: List<Trace>,
+    weathers: Collection<SpotWeather>,
+  ): HourWeather? {
+    val spot = Traces.spotAt(traces, endMs - HOUR_MS / 2) ?: return null
+    val nearest =
+      weathers
+        .map { it to Geo.distanceM(spot.latitude, spot.longitude, it.spot.latitude, it.spot.longitude) }
+        .filter { it.second <= MAX_SPOT_M }
+        .minByOrNull { it.second }
+        ?.first ?: return null
+    return at(nearest.hours, endMs)
+  }
+
+  /** 見出しの天気を数える種類。数が並んだときは後ろ（荒れた方）を選ぶ。雨と雪は [RainMarks] と同じ分け方にする。 */
+  private enum class Kind { CLEAR, CLOUDY, FOG, RAIN, SNOW }
+
+  private fun kindOf(code: Int): Kind? =
+    when (code) {
+      0, 1, 2 -> Kind.CLEAR
+      3 -> Kind.CLOUDY
+      45, 48 -> Kind.FOG
+      in 51..67, in 80..82, in 95..99 -> Kind.RAIN
+      in 71..77, 85, 86 -> Kind.SNOW
+      else -> null
+    }
+
+  /** 毎時の番号のうち、いちばん多かった種類の中でいちばん多い番号。数が並べば荒れた方（大きい番号）。知らない番号は数えない。 */
+  private fun mainCode(codes: List<Int>): Int? {
+    val known = codes.mapNotNull { code -> kindOf(code)?.let { code to it } }
+    val kind =
+      known
+        .groupingBy { it.second }
+        .eachCount()
+        .entries
+        .maxWithOrNull(compareBy({ it.value }, { it.key }))
+        ?.key ?: return null
+    return known
+      .filter { it.second == kind }
+      .groupingBy { it.first }
+      .eachCount()
+      .entries
+      .maxWith(compareBy({ it.value }, { it.key }))
+      .key
   }
 
   /** [timeMs] にいちばん近い時刻の天気。30 分より離れていれば null。 */
