@@ -56,4 +56,11 @@ class CalendarSelectionTest {
     selection.loaded(selection.startLoad(), listOf("a", "b"), stored = setOf("h"), existing = listOf("a", "b", "h"))
     assertEquals(setOf("h"), selection.chosen)
   }
+
+  @Test
+  fun `まだ選んでいないときに外すと、非表示のカレンダーは選んだまま残す`() {
+    // 一覧には表示中の a と b だけが並ぶ。h は非表示だが端末にあり、表示に戻せば予定が出てほしい
+    selection.loaded(selection.startLoad(), listOf("a", "b"), stored = null, existing = listOf("a", "b", "h"))
+    assertEquals(setOf("a", "h"), selection.set("b", shown = false))
+  }
 }

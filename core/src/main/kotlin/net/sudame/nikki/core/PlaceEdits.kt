@@ -18,24 +18,47 @@ data class PlaceEdit(
  */
 object PlaceEdits {
   /**
+   * 名前の欄の文字 [typed] から、選んでいる候補を決める。
+   * 押した候補 [tapped] の名前と同じなら、その候補を選んでいる。欄を書き換えても、文字を候補の名前に戻せばまた選んだことになる。
+   * 開いた時点の名前 [shown] のままなら、何も選んでいない。
+   * それ以外で、シートに出ている候補 [candidates] のどれかの名前と同じなら、その候補を選んでいる。
+   * 欄に施設の名前を打ち直しても、本人の名前として保存しないためである。
+   */
+  fun picked(
+    typed: String,
+    shown: String?,
+    tapped: PlaceCandidate?,
+    candidates: List<PlaceCandidate>,
+  ): PlaceCandidate? {
+    val name = typed.trim()
+    if (tapped != null && name == tapped.name.forScreen) return tapped
+    if (name == shown.orEmpty()) return null
+    return candidates.firstOrNull { it.name.forScreen == name }
+  }
+
+  /**
    * 滞在のシートで保存したときの内容。保存するものがなければ null。
-   * [typed] は名前の欄、[shown] はシートを開いたときに出ていた名前、[picked] は選んだ候補。
+   * [typed] は名前の欄、[shown] はシートを開いたときに出ていた名前、[tapped] は最後に押した候補（欄を書き換えたあとも残す）、
+   * [candidates] はシートに出ている候補。
    */
   fun fromSheet(
     typed: String,
     shown: String?,
-    picked: PlaceCandidate?,
+    tapped: PlaceCandidate?,
     separate: Boolean,
+    candidates: List<PlaceCandidate> = emptyList(),
   ): PlaceEdit? {
     val name = typed.trim()
     if (name.isEmpty()) return null
-    // 自動で付いた名前をそのまま残しただけなら、名前付きの場所は作らない。候補を選んだときは作る
-    if (picked == null && name == shown.orEmpty()) return null
-    return if (picked?.placeId != null && name == picked.name.forScreen) {
-      PlaceEdit(name = "", placeId = picked.placeId, separate = separate)
-    } else {
-      PlaceEdit(name = name, placeId = null, separate = separate)
+    val picked = picked(name, shown, tapped, candidates)
+    if (picked != null) {
+      // 場所 ID がなければ、施設の名前しか残せないので何も保存しない
+      val placeId = picked.placeId ?: return null
+      return PlaceEdit(name = "", placeId = placeId, separate = separate)
     }
+    // 開いた時点の名前のままなら、名前付きの場所は作らない。その名前は Google の施設名のこともある
+    if (name == shown.orEmpty()) return null
+    return PlaceEdit(name = name, placeId = null, separate = separate)
   }
 
   /**
