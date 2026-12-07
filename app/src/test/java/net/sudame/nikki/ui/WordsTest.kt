@@ -41,6 +41,25 @@ class WordsTest {
   }
 
   @Test
+  fun `つなぐのは 9 字の連なりまでで、10 字なら ICU の切れ目を残す`() {
+    assertEquals("ノ\u2060ク\u2060タ\u2060ン\u2060ミ\u2060ル\u2060フ\u2060ォ\u2060レ", gluedWords("ノクタンミルフォレ", listOf(0, 4, 9)))
+    assertEquals("ノ\u2060ク\u2060タ\u2060ンミ\u2060ル\u2060フ\u2060ォ\u2060レ\u2060ス", gluedWords("ノクタンミルフォレス", listOf(0, 4, 10)))
+  }
+
+  @Test
+  fun `半角のカタカナと分かれた濁点も連なりに入れる`() {
+    assertEquals("ｿ\u2060ﾗ\u2060ﾘ\u2060ｴ", gluedWords("ｿﾗﾘｴ", listOf(0, 2, 4)))
+    // 「グランデ」を濁点を分けて書いたもの
+    val name = "ク\u3099ランテ\u3099"
+    assertEquals("ク\u3099\u2060ラ\u2060ン\u2060テ\u3099", gluedWords(name, listOf(0, 2, 6)))
+  }
+
+  @Test
+  fun `ラテン文字とカタカナが隣り合うところでは ICU の切れ目を残す`() {
+    assertEquals("L\u2060u\u2060m\u2060oソ\u2060ラ", gluedWords("Lumoソラ", listOf(0, 4, 6)))
+  }
+
+  @Test
   fun `ラテン文字と数字の続く部分は割らず、空白では折り返せる`() {
     val name = "Cafe24 ＡＢ12号館"
     val glued = gluedWords(name, listOf(0, 4, 6, 7, 9, 11, 12, 13))

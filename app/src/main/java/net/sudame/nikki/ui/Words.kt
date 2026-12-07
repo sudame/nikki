@@ -59,8 +59,8 @@ private fun sameRun(
   b: Char,
 ): Boolean = (isKatakana(a) && isKatakana(b)) || (isLatinOrDigit(a) && isLatinOrDigit(b))
 
-/** カタカナ。長音符「ー」と中黒「・」、半角のカタカナも含む。 */
-private fun isKatakana(c: Char): Boolean = c.code in 0x30A0..0x30FF || c.code in 0x31F0..0x31FF || c.code in 0xFF65..0xFF9F
+/** カタカナ。長音符「ー」と中黒「・」、分かれた濁点・半濁点、半角のカタカナも含む。 */
+private fun isKatakana(c: Char): Boolean = c.code in 0x3099..0x309C || c.code in 0x30A0..0x30FF || c.code in 0x31F0..0x31FF || c.code in 0xFF65..0xFF9F
 
 /** ラテン文字と数字。全角も含む。 */
 private fun isLatinOrDigit(c: Char): Boolean = c.isDigit() || (c.isLetter() && Character.UnicodeScript.of(c.code) == Character.UnicodeScript.LATIN)
