@@ -16,8 +16,8 @@ enum class RainMarkKind {
   /**
    * 降り始めかやみを言い切れない雨。[RainMark.timeMs] から [RainMark.untilMs] までは降っていたと分かる。
    * その前後に降っていたかは分からないので、降り出した・やんだとは書かない。
-   * やみが分からない雨は、[RainMark.untilMs] を [RainMark.timeMs] と同じにして終わりを書かない。
-   * 「（10時ごろまでは）」と書くと、10 時ごろにやんだと読めるためである。
+   * 終わりは「（19時ごろまでは）」と、少なくともそこまでは降っていたと書く。やみが分からなくても終わりは捨てない。
+   * 通勤の移動中はたいてい天気が分からないので、捨てると 1 日じゅう降っていた雨が朝の 1 点に縮む。
    */
   SEEN,
 
@@ -119,7 +119,7 @@ object RainMarks {
           mark.timeMs >= start -> mark
 
           // 窓の頭の 1 時間（3〜4 時）から降っていた雨は、窓の頭から降っていたとして書く
-          else -> mark.copy(timeMs = start, untilMs = maxOf(mark.untilMs, start))
+          else -> mark.copy(timeMs = start)
         }
       }.filter { it.timeMs in start until end }
       .map { it.copy(ongoing = false) }
@@ -188,10 +188,9 @@ object RainMarks {
           marks += RainMark(untilMs, RainMarkKind.STOP, lastSnow)
         }
 
-        // 降り始めを言い切れない雨は、降っていたと分かる時間を書く。やみも分からなければ終わりを持たせない
+        // 降り始めを言い切れない雨は、降っていたと分かる時間を書く
         else -> {
-          val seenUntil = if (stopped) untilMs else fromMs
-          marks += RainMark(fromMs, RainMarkKind.SEEN, firstSnow, seenUntil, lastSnow, ongoing = ongoing && spell.last == hours.lastIndex)
+          marks += RainMark(fromMs, RainMarkKind.SEEN, firstSnow, untilMs, lastSnow, ongoing = ongoing && spell.last == hours.lastIndex)
         }
       }
       open = (started || open) && !stopped
