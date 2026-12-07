@@ -12,12 +12,12 @@ class CalendarEventsTest {
   private fun stay(
     from: Long,
     to: Long,
-  ) = StayEntry(Stay(from, to, 35.68, 139.76, emptyList()), place = null, steps = 0, photos = emptyList(), notes = emptyList())
+  ) = DayStay(Stay(from, to, 35.68, 139.76, emptyList()), place = null, steps = 0)
 
   private fun move(
     from: Long,
     to: Long,
-  ) = MoveEntry(Move(from, to, emptyList()), listOf(Leg(from, to, MoveMode.WALK, emptyList(), 0)), steps = 0, photos = emptyList(), notes = emptyList())
+  ) = DayMove(Move(from, to, emptyList()), listOf(Leg(from, to, MoveMode.WALK, emptyList(), 0)), steps = 0)
 
   private fun event(
     title: String,
@@ -25,7 +25,7 @@ class CalendarEventsTest {
     to: Long,
     canceled: Boolean = false,
     declined: Boolean = false,
-  ) = CalendarEvent(title, from, to, allDay = false, canceled = canceled, declined = declined)
+  ) = CalendarEvent(ShownOnly(title), from, to, allDay = false, canceled = canceled, declined = declined)
 
   /** [date] の終日の予定。カレンダーは終日の予定を UTC の 0 時で持つ。 */
   private fun allDay(
@@ -35,7 +35,7 @@ class CalendarEventsTest {
     canceled: Boolean = false,
     declined: Boolean = false,
   ) = CalendarEvent(
-    title,
+    ShownOnly(title),
     date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
     date
       .plusDays(days)
@@ -49,10 +49,10 @@ class CalendarEventsTest {
 
   private fun arrange(
     events: List<CalendarEvent>,
-    entries: List<Entry> = emptyList(),
+    traces: List<DayTrace> = emptyList(),
     date: LocalDate = DAY,
     zone: ZoneId = TOKYO,
-  ) = CalendarEvents.arrange(date, zone, events, entries)
+  ) = CalendarEvents.arrange(date, zone, events, traces)
 
   @Test
   fun `時刻が重なる滞在に添える`() {
@@ -176,7 +176,7 @@ class CalendarEventsTest {
   @Test
   fun `終わりが始まりと同じ終日の予定もその日に出す`() {
     val start = DAY.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-    val odd = CalendarEvent("締め切り", start, start, allDay = true)
+    val odd = CalendarEvent(ShownOnly("締め切り"), start, start, allDay = true)
     assertEquals(listOf(odd), arrange(listOf(odd)).allDay)
   }
 
@@ -206,7 +206,7 @@ class CalendarEventsTest {
       )
     assertTrue(result.byStay.isEmpty())
     assertTrue(result.allDay.isEmpty())
-    assertEquals(listOf("散歩"), result.unmatched.map { it.title })
+    assertEquals(listOf("散歩"), result.unmatched.map { it.title.forScreen })
   }
 
   @Test

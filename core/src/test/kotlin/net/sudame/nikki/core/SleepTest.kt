@@ -164,37 +164,9 @@ class SleepTest {
   }
 
   @Test
-  fun `点は時刻を含む区間に入れ、すき間なら近い区間に、区間がなければどこにも入れない`() {
-    val home = stayEntry(at(4), at(8))
-    val move = moveEntry(at(8, 30), at(9))
-    val marks = listOf(wake(at(7, 10), 390 * MINUTE), bed(at(8, 20)))
-    val slots = Sleep.assign(listOf(home, move), marks)
-    assertEquals(listOf(listOf(marks[0]), listOf(marks[1])), slots.placed)
-    assertTrue(slots.loose.isEmpty())
-
-    // 区間の境目ちょうどの点は、その時刻に始まる区間に入れる
-    val atBoundary = Sleep.assign(listOf(stayEntry(at(4), at(8)), moveEntry(at(8), at(9))), listOf(bed(at(8))))
-    assertEquals(listOf(emptyList(), listOf(bed(at(8)))), atBoundary.placed)
-
-    val none = Sleep.assign(emptyList(), marks)
-    assertTrue(none.placed.isEmpty())
-    assertEquals(marks, none.loose)
-  }
-
-  @Test
   fun `就寝と起床は時刻と長さを添えて 1 行に書く`() {
     val marks = listOf(wake(at(7, 10), 390 * MINUTE), bed(at(0, 40, next)))
     assertEquals("起床 7:10（6時間30分） · 就寝 24:40", Format.sleep(marks, DAY, TOKYO))
     assertEquals("", Format.sleep(emptyList(), DAY, TOKYO))
   }
-
-  private fun stayEntry(
-    from: Long,
-    to: Long,
-  ) = StayEntry(Stay(from, to, 35.68, 139.76, emptyList()), null, 0, emptyList(), emptyList())
-
-  private fun moveEntry(
-    from: Long,
-    to: Long,
-  ) = MoveEntry(Move(from, to, emptyList()), listOf(Leg(from, to, MoveMode.WALK, emptyList(), 0)), 0, emptyList(), emptyList())
 }

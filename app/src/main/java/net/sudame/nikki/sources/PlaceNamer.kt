@@ -11,6 +11,7 @@ import net.sudame.nikki.core.PastStays
 import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceCandidates
 import net.sudame.nikki.core.PlaceNames
+import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.core.StayFacts
 import net.sudame.nikki.data.Repository
@@ -39,7 +40,7 @@ class PlaceNamer(
   private val now: () -> Long = System::currentTimeMillis,
 ) {
   /** アプリを開いている間だけ覚える名前。値が null なら、その場所 ID からは名前が引けない。 */
-  private val names: MutableMap<String, String?> = java.util.Collections.synchronizedMap(mutableMapOf())
+  private val names: MutableMap<String, ShownOnly?> = java.util.Collections.synchronizedMap(mutableMapOf())
 
   /** キーが使えなかったら、アプリを開いている間は Places API を使わない。 */
   @Volatile private var denied = false
@@ -77,11 +78,11 @@ class PlaceNamer(
         }
       }
     }
-    return geocoded(latitude, longitude)?.let { PlaceName(it, fromGoogle = false) }
+    return geocoded(latitude, longitude)?.let { PlaceName(ShownOnly(it), fromGoogle = false) }
   }
 
   /** 名前付きの場所に覚えた場所 ID から、施設の名前を引く。引けなければ null。 */
-  fun nameOf(placeId: String): String? {
+  fun nameOf(placeId: String): ShownOnly? {
     if (!places.available() || denied) return null
     return (lookupName(placeId) as? Lookup.Found)?.value
   }
@@ -101,7 +102,7 @@ class PlaceNamer(
   }
 
   /** 場所 ID から名前を引く。アプリを開いている間は、見つかった名前と、見つからなかったことを覚える。 */
-  private fun lookupName(placeId: String): Lookup<String> {
+  private fun lookupName(placeId: String): Lookup<ShownOnly> {
     if (names.containsKey(placeId)) return names[placeId]?.let { Lookup.Found(it) } ?: Lookup.None
     val result = places.name(placeId)
     when (result) {
@@ -252,8 +253,11 @@ class PlaceNamer(
     )
 }
 
-/** 滞在に付けた名前。[fromGoogle] なら Places API から引いたもので、画面で「Google Maps」の帰属を示す。 */
+/**
+ * 滞在に付けた名前。[fromGoogle] なら Places API から引いたもので、画面で「Google Maps」の帰属を示す。
+ * Google の施設名は保存できないので、保存する処理に渡せない型で持つ。町名や住所も同じ型にそろえる。
+ */
 data class PlaceName(
-  val text: String,
+  val text: ShownOnly,
   val fromGoogle: Boolean,
 )

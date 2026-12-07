@@ -102,6 +102,8 @@ object GoogleTimeline {
     val points = mutableListOf<LocationPoint>()
     val activities = mutableListOf<ActivityEvent>()
     val visits = mutableListOf<ImportedVisit>()
+    // 移動の区間の、始まりの知らせの位置と終わりの時刻
+    val ends = mutableListOf<Pair<Int, Long>>()
     for (segment in segments) {
       when (segment) {
         is TimelineSegment.Visit -> {
@@ -111,14 +113,16 @@ object GoogleTimeline {
             t += VISIT_STEP_MS
           }
           points += LocationPoint(segment.endMs, segment.latitude, segment.longitude, VISIT_ACCURACY_M)
-          activities += ActivityEvent(segment.startMs, ActivityKind.STILL)
+          activities += ActivityEvent(segment.startMs, ActivityKind.STILL, imported = true)
           segment.placeId?.let { visits += ImportedVisit(segment.startMs, segment.endMs, segment.latitude, segment.longitude, it) }
         }
 
         is TimelineSegment.Activity -> {
           points += LocationPoint(segment.startMs, segment.start.first, segment.start.second, PATH_ACCURACY_M)
           points += LocationPoint(segment.endMs, segment.end.first, segment.end.second, PATH_ACCURACY_M)
-          activityKind(segment.type)?.let { activities += ActivityEvent(segment.startMs, it) }
+          // 手段が書いていなくても、動いていたことは分かる
+          ends += activities.size to segment.endMs
+          activities += ActivityEvent(segment.startMs, activityKind(segment.type) ?: ActivityKind.MOVING, imported = true)
         }
 
         is TimelineSegment.Path -> {
@@ -126,12 +130,34 @@ object GoogleTimeline {
         }
       }
     }
+    val closings = closings(activities, ends, beforeMs)
     return ImportedRecords(
       points = points.filter { it.timeMs < beforeMs }.distinctBy { it.timeMs to (it.latitude to it.longitude) },
-      activities = activities.filter { it.timeMs < beforeMs },
+      activities = (activities.filter { it.timeMs < beforeMs } + closings).sortedBy { it.timeMs },
       visits = visits.filter { it.startMs < beforeMs },
     )
   }
+
+  /**
+   * 移動の区間の終わりで、移動が終わったと知らせる（止まっていた知らせにする）。区間の終わりから先の、Google も分からなかった空きを、
+   * 移動の知らせが覆ってしまわないためである。[ends] は、移動の区間の始まりの知らせの位置と、終わりの時刻。
+   * - 終わりの時刻か、始まりの後から終わりまでに、ほかの区間が始まっていれば閉じない。次の区間が引き継ぐ（重なりは次の区間を優先する）
+   * - 長さのない区間も、自分の始まりは数えずに判定して閉じる
+   * - [beforeMs]（自分で記録を始めた時刻）をまたぐ区間は、そこで閉じる。取り込んだ知らせが、自分の記録の期間に効き続けないためである
+   */
+  private fun closings(
+    activities: List<ActivityEvent>,
+    ends: List<Pair<Int, Long>>,
+    beforeMs: Long,
+  ): List<ActivityEvent> =
+    ends.mapNotNull { (index, endMs) ->
+      val startMs = activities[index].timeMs
+      if (startMs >= beforeMs) return@mapNotNull null
+      val closeMs = minOf(endMs, beforeMs)
+      val others = activities.filterIndexed { i, _ -> i != index }
+      if (others.any { it.timeMs == closeMs || (it.timeMs > startMs && it.timeMs <= closeMs) }) return@mapNotNull null
+      ActivityEvent(closeMs, ActivityKind.STILL, imported = true)
+    }
 
   /** よく行く場所のうち、自宅と職場に名前を付ける。ほかの場所は地名に任せる。 */
   fun namedPlaces(places: List<FrequentPlace>): List<Triple<String, Double, Double>> =

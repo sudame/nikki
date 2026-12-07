@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlaceEditsTest {
-  private val candidate = PlaceCandidate("見本の店", 35.68, 139.76, placeId = "x1")
+  private val candidate = PlaceCandidate(ShownOnly("見本の店"), 35.68, 139.76, placeId = "x1")
 
   @Test
   fun `候補を選んで名前を変えなければ、名前ではなく場所 ID を保存する`() {
@@ -42,13 +42,13 @@ class PlaceEditsTest {
   @Test
   fun `候補から選んだだけの場所を、引いた名前のまま保存しても、施設の名前は保存しない`() {
     val place = KnownPlace(1, "", 35.68, 139.76, placeId = "x1")
-    assertNull(PlaceEdits.rename(place, "見本の店", fetched = "見本の店"))
+    assertNull(PlaceEdits.rename(place, "見本の店", fetched = ShownOnly("見本の店")))
   }
 
   @Test
   fun `場所の一覧で名前を書き換えたら、本人の名前として保存し、場所 ID は残す`() {
     val place = KnownPlace(1, "", 35.68, 139.76, placeId = "x1")
-    assertEquals(place.copy(name = "いつもの店"), PlaceEdits.rename(place, "いつもの店", fetched = "見本の店"))
+    assertEquals(place.copy(name = "いつもの店"), PlaceEdits.rename(place, "いつもの店", fetched = ShownOnly("見本の店")))
   }
 
   @Test

@@ -57,6 +57,10 @@ class TodayScreenshotTest {
   @Test
   fun manyLegs() = capture(FakeDays.manyLegsDay, "many_legs")
 
+  /** 昼に何時間も記録が抜けた日。抜けた間は「記録なし」の控えめな行になり、その間を指す一言を添える。 */
+  @Test
+  fun gapDay() = capture(FakeDays.gapDay, "gap_day")
+
   @Test
   fun sleepDay() = capture(FakeDays.sleepDay, "sleep_day")
 

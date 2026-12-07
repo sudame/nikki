@@ -8,19 +8,20 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 端末のカレンダーの予定 1 件。繰り返しの予定なら 1 回分。
+ * 端末のカレンダーの予定 1 件。繰り返しの予定なら 1 回分。長さのあるできごと（時刻だけの予定は点のできごと）。
  * 終日の予定は、カレンダーの決まりで [startMs] と [endMs] が UTC の 0 時になっている。終わりの日は含まない。
+ * 予定の中身（[title]）は保存しないので、保存する処理に渡せない型で持つ。
  */
 data class CalendarEvent(
-  val title: String,
-  val startMs: Long,
-  val endMs: Long,
+  val title: ShownOnly,
+  override val startMs: Long,
+  override val endMs: Long,
   val allDay: Boolean = false,
   /** 予定そのものが取り消されている。 */
   val canceled: Boolean = false,
   /** 自分が招待を辞退している。 */
   val declined: Boolean = false,
-)
+) : Happening
 
 /** 1 日に出す予定。どれも時刻の順に並べる。 */
 data class DayEvents(
@@ -65,27 +66,27 @@ object CalendarEvents {
     date: LocalDate,
     zone: ZoneId,
     events: List<CalendarEvent>,
-    entries: List<Entry>,
+    traces: List<DayTrace>,
   ): DayEvents {
     val dayStart = DayClock.startOf(date, zone)
     val dayEnd = DayClock.endOf(date, zone)
     val shown =
       events
         .filter { !it.canceled && !it.declined && it.endMs >= it.startMs }
-        .map { it.copy(title = it.title.trim()) }
-        .filter { it.title.isNotEmpty() }
+        .map { it.copy(title = ShownOnly(it.title.forScreen.trim())) }
+        .filter { it.title.forScreen.isNotEmpty() }
         .distinctBy { listOf(it.title, it.startMs, it.endMs, it.allDay) }
 
     val allDay =
       shown
         .filter { it.allDay && onDate(it, date) }
-        .sortedWith(compareBy({ it.startMs }, { it.title }))
+        .sortedWith(compareBy({ it.startMs }, { it.title.forScreen }))
     val timed =
       shown
         .filter { !it.allDay && within(it, dayStart, dayEnd) }
-        .sortedWith(compareBy({ it.startMs }, { it.endMs }, { it.title }))
+        .sortedWith(compareBy({ it.startMs }, { it.endMs }, { it.title.forScreen }))
 
-    val stays = entries.filterIsInstance<StayEntry>()
+    val stays = traces.filterIsInstance<DayStay>()
     val byStay = mutableMapOf<Long, MutableList<CalendarEvent>>()
     val unmatched = mutableListOf<CalendarEvent>()
     for (event in timed) {
@@ -126,8 +127,8 @@ object CalendarEvents {
 
   private fun stayFor(
     event: CalendarEvent,
-    stays: List<StayEntry>,
-  ): StayEntry? {
+    stays: List<DayStay>,
+  ): DayStay? {
     if (event.startMs == event.endMs) return stays.firstOrNull { event.startMs >= it.startMs && event.startMs < it.endMs }
     // maxByOrNull は同じ値なら先のものを返すので、重なりが同じなら早い滞在になる
     return stays

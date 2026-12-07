@@ -38,6 +38,8 @@ class RepositoryTest {
     repository.addActivity(ActivityEvent(600, ActivityKind.IN_VEHICLE))
 
     assertEquals(listOf(ActivityKind.WALKING, ActivityKind.IN_VEHICLE), repository.activities(300, 1000).map { it.kind })
+    // 自分で記録した知らせは、取り込んだものとして扱わない
+    assertTrue(repository.activities(0, 1000).none { it.imported })
   }
 
   @Test
@@ -55,14 +57,17 @@ class RepositoryTest {
 
   @Test
   fun `一言は書き換えられ、空にすると消える`() {
-    repository.saveNote(null, 100, "  朝ごはん  ")
+    repository.saveNote(null, 100, "  朝ごはん  ", writtenMs = 5_000)
     val note = repository.notes(0, 1000).single()
     assertEquals("朝ごはん", note.text)
+    assertEquals(100L, note.atMs)
+    assertEquals(5_000L, note.writtenMs)
 
-    repository.saveNote(note.id, note.timeMs, "昼ごはん")
-    assertEquals("昼ごはん", repository.notes(0, 1000).single().text)
+    // 書き換えても、指す時刻と書いた時刻は変わらない
+    repository.saveNote(note.id, note.atMs, "昼ごはん", writtenMs = 9_000)
+    assertEquals(note.copy(text = "昼ごはん"), repository.notes(0, 1000).single())
 
-    repository.saveNote(note.id, note.timeMs, " ")
+    repository.saveNote(note.id, note.atMs, " ")
     assertEquals(0, repository.notes(0, 1000).size)
   }
 
@@ -117,5 +122,18 @@ class RepositoryTest {
     assertNull(repository.geocoded("1,2"))
     repository.saveGeocoded("1,2", "東京駅")
     assertEquals("東京駅", repository.geocoded("1,2"))
+  }
+
+  @Test
+  fun `同じ時刻の知らせは、入れた順に並べる`() {
+    // 取り込みを区切って入れると、前の区間の終わりと次の区間の始まりが同じ時刻になる。あとで入れた始まりを効かせる
+    repository.replaceImported { sink ->
+      sink.activities(listOf(ActivityEvent(100, ActivityKind.IN_TRAIN, imported = true), ActivityEvent(500, ActivityKind.STILL, imported = true)))
+      sink.activities(listOf(ActivityEvent(500, ActivityKind.WALKING, imported = true)))
+    }
+    assertEquals(listOf(ActivityKind.IN_TRAIN, ActivityKind.STILL, ActivityKind.WALKING), repository.activities(0, 1000).map { it.kind })
+    // 範囲の頭の知らせの前に、直前の 1 件が付く
+    assertEquals(listOf(ActivityKind.IN_TRAIN, ActivityKind.STILL, ActivityKind.WALKING), repository.activities(500, 1000).map { it.kind })
+    assertEquals(ActivityKind.WALKING, repository.activities(600, 1000).single().kind)
   }
 }

@@ -3,7 +3,7 @@ package net.sudame.nikki.core
 /** 1 日のまとめ。見出しに 1 行で出す。 */
 data class DayDigest(
   val steps: Long,
-  /** 移動の区間の道のりの合計（メートル）。 */
+  /** 移動の道のりの合計（メートル）。 */
   val moveDistanceM: Double,
   /** 電車に乗っていた時間の合計。移動のうち電車の区切りの時間だけを足す。 */
   val trainMs: Long,
@@ -20,14 +20,14 @@ object DayDigests {
   private const val MINUTE_MS = 60_000L
 
   fun of(timeline: DayTimeline): DayDigest {
-    val moves = timeline.entries.filterIsInstance<MoveEntry>()
+    val moves = timeline.moves
     return DayDigest(
       steps = timeline.totalSteps,
       // 日の境目で切った移動は、日の中の分だけを数える
       moveDistanceM = moves.sumOf { it.distanceM },
       // 駅までの歩きや乗り換えの待ちを入れないよう、電車の区切りの時間だけを足す。区切りの行と同じく、画面に出す時刻の差で数える
       trainMs = moves.flatMap { it.legs }.filter { it.mode == MoveMode.TRAIN }.sumOf { Format.span(it.startMs, it.endMs) },
-      places = countPlaces(timeline.entries.filterIsInstance<StayEntry>()),
+      places = countPlaces(timeline.stays),
     )
   }
 
@@ -41,10 +41,10 @@ object DayDigests {
     ).joinToString(" · ")
 
   /** 名前付きの場所は場所ごとに、名前のない滞在は近いものをまとめて数える。 */
-  private fun countPlaces(stays: List<StayEntry>): Int {
+  private fun countPlaces(stays: List<DayStay>): Int {
     val known = stays.mapNotNull { it.place?.id }.toSet()
     val spots = mutableListOf<Stay>()
-    for (stay in stays.filter { it.place == null }.map { it.segment }) {
+    for (stay in stays.filter { it.place == null }.map { it.trace }) {
       if (spots.none { Geo.distanceM(it.latitude, it.longitude, stay.latitude, stay.longitude) <= SAME_PLACE_M }) spots += stay
     }
     return known.size + spots.size

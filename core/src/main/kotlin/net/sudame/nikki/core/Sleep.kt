@@ -1,8 +1,6 @@
 package net.sudame.nikki.core
 
-import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 
 /** Health Connect の睡眠の記録（SleepSessionRecord）1 件。 */
 data class SleepSpan(
@@ -33,18 +31,15 @@ enum class SleepMarkKind {
   WAKE,
 }
 
-/** タイムラインに置く、就寝か起床の時刻の点。[sleptMs] は起床の点だけに入る、その眠りで眠っていた長さ。 */
+/** 就寝か起床。点のできごと。[sleptMs] は起床の点だけに入る、その眠りで眠っていた長さ。 */
 data class SleepMark(
   val timeMs: Long,
   val kind: SleepMarkKind,
   val sleptMs: Long? = null,
-)
-
-/** 就寝と起床の点を、タイムラインの区間に割り当てた結果。[placed] は区間と同じ順に並ぶ。 */
-data class SleepSlots(
-  val placed: List<List<SleepMark>>,
-  val loose: List<SleepMark>,
-)
+) : Happening {
+  override val startMs: Long get() = timeMs
+  override val endMs: Long get() = timeMs
+}
 
 /**
  * 睡眠の記録から、就寝と起床の点を作る。
@@ -111,24 +106,5 @@ object Sleep {
     }
     if (open) result += Session(start, end, slept)
     return result.filter { it.sleptMs >= MIN_SLEEP_MS }
-  }
-
-  /**
-   * 点を、時刻を含む区間に入れる（写真や一言と同じ規則）。境目ちょうどの時刻は、その時刻に始まる区間に入れる。
-   * 区間と区間のすき間に落ちた点は、時刻のいちばん近い区間に入れる。区間が 1 つもなければ [SleepSlots.loose] に残す。
-   */
-  fun assign(
-    entries: List<Entry>,
-    marks: List<SleepMark>,
-  ): SleepSlots {
-    if (entries.isEmpty()) return SleepSlots(emptyList(), marks)
-    val placed = List(entries.size) { mutableListOf<SleepMark>() }
-    for (mark in marks) {
-      val t = mark.timeMs
-      val inside = entries.indexOfLast { t >= it.startMs && t <= it.endMs }
-      val index = if (inside >= 0) inside else entries.indices.minBy { min(abs(entries[it].startMs - t), abs(entries[it].endMs - t)) }
-      placed[index] += mark
-    }
-    return SleepSlots(placed, emptyList())
   }
 }

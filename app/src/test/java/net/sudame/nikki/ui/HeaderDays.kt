@@ -1,11 +1,11 @@
 package net.sudame.nikki.ui
 
 import net.sudame.nikki.core.DayClock
-import net.sudame.nikki.core.DayTimeline
+import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.DayWeather
 import net.sudame.nikki.core.HourWeather
+import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.Stay
-import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.SunTimes
 import net.sudame.nikki.sources.PlaceName
 import java.time.LocalDate
@@ -20,7 +20,7 @@ object HeaderDays {
   /** [FakeDays.normalDay] に、見出しの天気・日の出と日の入り・滞在ごとの天気を足した日。 */
   val weatherDay: DayState by lazy {
     val day = FakeDays.normalDay
-    val stays = day.timeline!!.entries.filterIsInstance<StayEntry>()
+    val stays = day.timeline!!.stays
     val codes = listOf(1, 3, 61, 61)
     val temperatures = listOf(9.4, 11.0, 12.3, 13.8)
     day.copy(
@@ -30,7 +30,7 @@ object HeaderDays {
     )
   }
 
-  /** 振替休日（2030 年 5 月 6 日）。滞在だけの短い日。 */
+  /** 振替休日（2030 年 5 月 6 日）。滞在だけの短い日で、2 つの滞在の間は 1 時間の記録なし。 */
   val holidayDay: DayState by lazy { simpleDay(LocalDate.of(2030, 5, 6), DayWeather(0, 22.4, 12.9)) }
 
   /** 名前の長い一度きりの休日（1993 年 6 月 9 日）。見出しの行が折り返しても崩れないかを見る。 */
@@ -47,23 +47,13 @@ object HeaderDays {
     date: LocalDate,
     weather: DayWeather,
   ): DayState {
-    val home = StayEntry(Stay(at(date, 4), at(date, 10), 35.0, 139.0, emptyList()), FakeDays.known("自宅"), 0, emptyList(), emptyList())
-    val park = StayEntry(Stay(at(date, 11), at(date, 15, 30), 35.04, 139.03, emptyList()), null, 0, emptyList(), emptyList())
-    val timeline =
-      DayTimeline(
-        date = date,
-        startMs = DayClock.startOf(date, zone),
-        endMs = DayClock.endOf(date, zone),
-        totalSteps = 0,
-        hourlySteps = List(24) { 0L },
-        entries = listOf(home, park),
-        loosePhotos = emptyList(),
-        looseNotes = emptyList(),
-      )
+    val home = DayStay(Stay(at(date, 4), at(date, 10), 35.0, 139.0, emptyList()), FakeDays.known("自宅"), 0)
+    val park = DayStay(Stay(at(date, 11), at(date, 15, 30), 35.04, 139.03, emptyList()), null, 0)
+    val timeline = FakeDays.timeline(listOf(home, park), day = date)
     return DayState(
       date = date,
       timeline = timeline,
-      names = mapOf(park.startMs to PlaceName("川沿いの広場", fromGoogle = false)),
+      names = mapOf(park.startMs to PlaceName(ShownOnly("川沿いの広場"), fromGoogle = false)),
       dayNoteLoaded = true,
       weather = weather,
       stayWeather =

@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.sudame.nikki.core.KnownPlace
+import net.sudame.nikki.core.ShownOnly
 
 /**
  * 設定の画面。上に記録の許可（[header]）、下に名前を付けた場所の一覧を出す。場所は押すと名前を変えたり消したりできる。
@@ -34,7 +35,7 @@ import net.sudame.nikki.core.KnownPlace
 @Composable
 fun PlacesScreen(
   places: List<KnownPlace>,
-  placeNames: Map<Long, String>,
+  placeNames: Map<Long, ShownOnly>,
   placeNamesLoaded: Boolean,
   onRename: (KnownPlace, String) -> Unit,
   onDelete: (KnownPlace) -> Unit,
@@ -62,7 +63,7 @@ fun PlacesScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
             val own = place.name.ifBlank { null }
-            val fetched = placeNames[place.id]
+            val fetched = placeNames[place.id]?.forScreen
             // 候補から選んだだけの場所で名前が引けないとき（施設が消えた、通信できないなど）は、押して名前を付け直してもらう
             val fallback = if (placeNamesLoaded) "名前を引けません。押して名前を付けてください" else "（名前を読み込んでいます）"
             Text(own ?: fetched ?: fallback, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
@@ -79,7 +80,8 @@ fun PlacesScreen(
     PlaceDialog(
       place,
       place.name.ifBlank {
-        placeNames[place.id].orEmpty()
+        // 引いた名前を欄に入れるが、変えずに保存しても名前は保存しない（PlaceEdits.rename）
+        placeNames[place.id]?.forScreen.orEmpty()
       },
       onDismiss = { editing = null },
       onRename = { onRename(place, it) },

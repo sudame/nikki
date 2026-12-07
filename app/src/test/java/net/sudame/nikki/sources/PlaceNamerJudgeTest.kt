@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import net.sudame.nikki.core.LocationPoint
 import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceNames
+import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.Stay
 import net.sudame.nikki.data.Db
 import net.sudame.nikki.data.Repository
@@ -49,7 +50,7 @@ class PlaceNamerJudgeTest {
     id: String,
     meters: Double,
     types: List<String> = listOf("cafe"),
-  ) = PlaceCandidate("見本の$id", lat + meters / 111_320.0, lon, placeId = id, types = types, primaryType = types.first())
+  ) = PlaceCandidate(ShownOnly("見本の$id"), lat + meters / 111_320.0, lon, placeId = id, types = types, primaryType = types.first())
 
   private val twoShops = listOf(north("a", 10.0), north("b", 25.0))
 
@@ -61,7 +62,7 @@ class PlaceNamerJudgeTest {
 
     override fun available() = true
 
-    override fun name(placeId: String): Lookup<String> = Lookup.Found("見本の店 $placeId")
+    override fun name(placeId: String): Lookup<ShownOnly> = Lookup.Found(ShownOnly("見本の店 $placeId"))
 
     override fun pickCandidates(
       latitude: Double,
@@ -98,7 +99,7 @@ class PlaceNamerJudgeTest {
   private suspend fun PlaceNamer.text(
     stay: Stay? = this@PlaceNamerJudgeTest.stay,
     latitude: Double = lat,
-  ) = name(latitude, lon, stay = stay)?.text
+  ) = name(latitude, lon, stay = stay)?.text?.forScreen
 
   @Test
   fun `規則で決めにくければ Jev の選んだ施設を当て、場所 ID だけを保存する`() =

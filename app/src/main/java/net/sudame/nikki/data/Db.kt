@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class Db(
   context: Context,
   name: String? = "nikki.db",
-) : SQLiteOpenHelper(context, name, null, 11) {
+) : SQLiteOpenHelper(context, name, null, 12) {
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -49,16 +49,7 @@ class Db(
       )
       """,
     )
-    db.execSQL(
-      """
-      CREATE TABLE note (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        time_ms INTEGER NOT NULL,
-        text TEXT NOT NULL
-      )
-      """,
-    )
-    db.execSQL("CREATE INDEX note_time ON note(time_ms)")
+    createNote(db)
     db.execSQL(
       """
       CREATE TABLE day_note (
@@ -80,6 +71,24 @@ class Db(
     createPlaceRef(db)
     createWeather(db)
     createSleepSegment(db)
+  }
+
+  /**
+   * 一言。`time_ms` は指す時刻（タイムラインに置く時刻）、`written_ms` は書いた時刻で、分からなければ NULL。
+   * 版を上げるときにも呼ぶので、表と索引がすでにあれば作らない。
+   */
+  private fun createNote(db: SQLiteDatabase) {
+    db.execSQL(
+      """
+      CREATE TABLE IF NOT EXISTS note (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        time_ms INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        written_ms INTEGER
+      )
+      """,
+    )
+    db.execSQL("CREATE INDEX IF NOT EXISTS note_time ON note(time_ms)")
   }
 
   /**
@@ -219,6 +228,26 @@ class Db(
       db.execSQL("DELETE FROM weather_hour")
       db.execSQL("DELETE FROM weather_day")
     }
+    // 版 12：一言に書いた時刻を残す。前に書いた一言は書いた時刻が分からないので NULL のままにし、指す時刻（time_ms）は変えない
+    if (oldVersion < 12) {
+      createNote(db)
+      addColumn(db, "note", "written_ms", "INTEGER")
+    }
+  }
+
+  /** 列を足す。版の番号がぶつかったビルドで二重に流れても落ちないよう、列がすでにあれば何もしない。 */
+  private fun addColumn(
+    db: SQLiteDatabase,
+    table: String,
+    column: String,
+    type: String,
+  ) {
+    val exists =
+      db.rawQuery("PRAGMA table_info($table)", null).use { cursor ->
+        val nameIndex = cursor.getColumnIndexOrThrow("name")
+        generateSequence { if (cursor.moveToNext()) cursor.getString(nameIndex) else null }.any { it == column }
+      }
+    if (!exists) db.execSQL("ALTER TABLE $table ADD COLUMN $column $type")
   }
 }
 

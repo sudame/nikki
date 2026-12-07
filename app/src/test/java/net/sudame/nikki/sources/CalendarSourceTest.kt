@@ -15,6 +15,7 @@ import android.provider.CalendarContract.Instances
 import androidx.test.core.app.ApplicationProvider
 import net.sudame.nikki.core.CalendarEvent
 import net.sudame.nikki.core.CalendarEvents
+import net.sudame.nikki.core.ShownOnly
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -181,11 +182,11 @@ class CalendarSourceTest {
       )
     assertEquals(
       listOf(
-        CalendarEvent("定例会議", 1_100, 1_200),
-        CalendarEvent("", 1_300, 1_400, allDay = true),
-        CalendarEvent("取り消した会議", 1_100, 1_200, canceled = true),
-        CalendarEvent("確定した会議", 1_100, 1_200),
-        CalendarEvent("断った会議", 1_100, 1_200, declined = true),
+        CalendarEvent(ShownOnly("定例会議"), 1_100, 1_200),
+        CalendarEvent(ShownOnly(""), 1_300, 1_400, allDay = true),
+        CalendarEvent(ShownOnly("取り消した会議"), 1_100, 1_200, canceled = true),
+        CalendarEvent(ShownOnly("確定した会議"), 1_100, 1_200),
+        CalendarEvent(ShownOnly("断った会議"), 1_100, 1_200, declined = true),
       ),
       events,
     )
@@ -198,7 +199,7 @@ class CalendarSourceTest {
         row("祝日の名前", 1_000, 2_000, allDay = 1, owner = "ja.japanese#holiday@group.v.calendar.google.com"),
         row("散歩", 1_100, 1_200, owner = null),
       )
-    assertEquals(listOf("散歩"), events.map { it.title })
+    assertEquals(listOf("散歩"), events.map { it.title.forScreen })
   }
 
   @Test
@@ -214,26 +215,26 @@ class CalendarSourceTest {
         row("定例会議", 1_100, 1_200, calendar = 2),
         row("祝日の名前", 1_000, 2_000, allDay = 1, owner = "ja.japanese#holiday@group.v.calendar.google.com", calendar = 3),
       )
-    assertEquals(listOf("散歩", "定例会議"), read(*rows).map { it.title })
-    assertEquals(listOf("散歩"), read(*rows, chosen = setOf(key("家族", "a@example.com"))).map { it.title })
-    assertEquals(emptyList<String>(), read(*rows, chosen = emptySet()).map { it.title })
+    assertEquals(listOf("散歩", "定例会議"), read(*rows).map { it.title.forScreen })
+    assertEquals(listOf("散歩"), read(*rows, chosen = setOf(key("家族", "a@example.com"))).map { it.title.forScreen })
+    assertEquals(emptyList<String>(), read(*rows, chosen = emptySet()).map { it.title.forScreen })
   }
 
   @Test
   fun `アカウントを入れ直して行 ID が変わっても、選んだカレンダーを読む`() {
     val chosen = setOf(key("家族", "a@example.com"))
     FakeCalendar.calendarRows = listOf(calendarRow(1, "家族", "a@example.com"), calendarRow(2, "仕事", "b@example.com"))
-    assertEquals(listOf("散歩"), read(row("散歩", 1_100, 1_200, calendar = 1), row("会議", 1_100, 1_200, calendar = 2), chosen = chosen).map { it.title })
+    assertEquals(listOf("散歩"), read(row("散歩", 1_100, 1_200, calendar = 1), row("会議", 1_100, 1_200, calendar = 2), chosen = chosen).map { it.title.forScreen })
     // 入れ直すと、同じカレンダーに新しい行 ID が付く
     FakeCalendar.calendarRows = listOf(calendarRow(7, "家族", "a@example.com"), calendarRow(8, "仕事", "b@example.com"))
-    assertEquals(listOf("散歩"), read(row("散歩", 1_100, 1_200, calendar = 7), row("会議", 1_100, 1_200, calendar = 8), chosen = chosen).map { it.title })
+    assertEquals(listOf("散歩"), read(row("散歩", 1_100, 1_200, calendar = 7), row("会議", 1_100, 1_200, calendar = 8), chosen = chosen).map { it.title.forScreen })
   }
 
   @Test
   fun `選んだカレンダーが一つも端末になければ、すべて読む`() {
     FakeCalendar.calendarRows = listOf(calendarRow(1, "仕事", "b@example.com"))
     val events = read(row("会議", 1_100, 1_200, calendar = 1), chosen = setOf(key("消えたカレンダー", "gone@example.com")))
-    assertEquals(listOf("会議"), events.map { it.title })
+    assertEquals(listOf("会議"), events.map { it.title.forScreen })
   }
 
   @Test
@@ -278,7 +279,7 @@ class CalendarSourceTest {
     // 仕事だけを選んだあと、仕事のカレンダーを非表示にした。非表示のカレンダーの予定は、端末が返さない
     FakeCalendar.calendarRows = listOf(calendarRow(1, "家族", "a@example.com"), calendarRow(2, "仕事", "b@example.com", visible = 0))
     val events = read(row("散歩", 1_100, 1_200, calendar = 1), chosen = setOf(key("仕事", "b@example.com")))
-    assertEquals(emptyList<String>(), events.map { it.title })
+    assertEquals(emptyList<String>(), events.map { it.title.forScreen })
   }
 
   @Test
@@ -291,6 +292,6 @@ class CalendarSourceTest {
     val list = source.calendars()
     assertEquals(2, list.map { it.key }.toSet().size)
     val events = read(row("一つ目", 1_100, 1_200, calendar = 1), row("二つ目", 1_100, 1_200, calendar = 2), chosen = setOf(list[0].key))
-    assertEquals(listOf("一つ目"), events.map { it.title })
+    assertEquals(listOf("一つ目"), events.map { it.title.forScreen })
   }
 }

@@ -253,7 +253,7 @@ class MoveLegsTest {
     // 経った時間で端数を配ると 13 分・20 分・9 分になり、8:10 に 13 分を足しても 8:22 にならない
     val bounds = listOf(at(8, 10), at(8, 22) + 50_000, at(8, 43) + 10_000, at(8, 52) + 10_000)
     val legs = bounds.zipWithNext { a, b -> Leg(a, b, MoveMode.WALK, emptyList(), 0) }
-    val entry = MoveEntry(Move(bounds.first(), bounds.last(), emptyList()), legs, 0, emptyList(), emptyList())
+    val entry = DayMove(Move(bounds.first(), bounds.last(), emptyList()), legs, 0)
 
     assertEquals(listOf(12 * MINUTE, 21 * MINUTE, 9 * MINUTE), entry.legDurationsMs)
     assertEquals(Format.span(entry.startMs, entry.endMs), entry.legDurationsMs.sum())
@@ -271,5 +271,56 @@ class MoveLegsTest {
     val inDay = Geo.pathLengthM(ride + point(at(4), northM = 4300.0))
     assertEquals(inDay, legs.sumOf { it.distanceM }, 1.0)
     assertTrue(legs.zipWithNext().all { (a, b) -> a.path.last() == b.path.first() })
+  }
+
+  @Test
+  fun `記録なしに接する移動の徒歩は、道のりと時間の平均が時速 8km を超えたら徒歩にしない`() {
+    // 歩きの知らせのまま 8 分で 1.6km（時速 12km）。点の間は 2 つしかなく、速さの中央値は徒歩に収まる
+    val points = listOf(point(at(8)), point(at(8, 1), northM = 1200.0), point(at(8, 8), northM = 1600.0))
+    val walking = listOf(event(0, ActivityKind.WALKING))
+    assertEquals(listOf(MoveMode.VEHICLE), split(Move(at(8), at(8, 8), points, afterGap = true), walking).map { it.mode })
+    assertEquals(listOf(MoveMode.VEHICLE), split(Move(at(8), at(8, 8), points, beforeGap = true), walking).map { it.mode })
+    // 記録なしに接しない移動は、これまでどおり中央値で見る
+    assertEquals(listOf(MoveMode.WALK), split(Move(at(8), at(8, 8), points), walking).map { it.mode })
+  }
+
+  @Test
+  fun `記録なしに接する端の短い動きは、隣の区切りに吸い込まない`() {
+    // 歩き 2 分のあと乗り物 10 分
+    val move = trip(2 to 60.0, 10 to 500.0)
+    val events = listOf(event(0, ActivityKind.WALKING), event(2, ActivityKind.IN_VEHICLE))
+    assertEquals(listOf(MoveMode.VEHICLE), split(move, events).map { it.mode })
+    assertEquals(listOf(MoveMode.WALK, MoveMode.VEHICLE), split(move.copy(afterGap = true), events).map { it.mode })
+
+    // 尻の側も同じ。乗り物 10 分のあと歩き 2 分
+    val back = trip(10 to 500.0, 2 to 60.0)
+    val backEvents = listOf(event(0, ActivityKind.IN_VEHICLE), event(10, ActivityKind.WALKING))
+    assertEquals(listOf(MoveMode.VEHICLE), split(back, backEvents).map { it.mode })
+    assertEquals(listOf(MoveMode.VEHICLE, MoveMode.WALK), split(back.copy(beforeGap = true), backEvents).map { it.mode })
+  }
+
+  @Test
+  fun `点の多い徒歩の区切りは、端に乗り物で進んだ分が混じっても徒歩のまま`() {
+    // 徒歩 10 分（1 分に 70m）のあと、知らせの遅れで 1 分だけ乗り物で 800m 進んだ分が混じる
+    val legs = split(trip(10 to 70.0, 1 to 800.0), listOf(event(0, ActivityKind.WALKING)))
+    assertEquals(listOf(MoveMode.WALK), legs.map { it.mode })
+  }
+
+  @Test
+  fun `記録なしの後に駅まで歩いて乗っても、知らせの遅れで混じった乗り物の分で徒歩を乗り物にしない`() {
+    // 夜に記録が切れた翌朝。徒歩 10 分（1 分に 70m）、知らせの遅れで乗り物 2 分（1 分に 600m）、乗り物 10 分
+    val move = trip(10 to 70.0, 2 to 600.0, 10 to 600.0).copy(afterGap = true)
+    assertEquals(
+      listOf(MoveMode.WALK, MoveMode.VEHICLE),
+      split(move, listOf(event(0, ActivityKind.WALKING), event(12, ActivityKind.IN_VEHICLE))).map { it.mode },
+    )
+    assertEquals(listOf(MoveMode.WALK, MoveMode.TRAIN), split(move, listOf(event(0, ActivityKind.WALKING), event(12, ActivityKind.IN_TRAIN))).map { it.mode })
+  }
+
+  @Test
+  fun `記録なしに接する端の区切りでも、点の間が 3 つあれば中央値で見る`() {
+    // 8 分で 1.6km（時速 12km）だが、点の間が 3 つあるので中央値（徒歩の速さ）で見て、徒歩のまま残す
+    val points = listOf(point(at(8)), point(at(8, 1), northM = 1200.0), point(at(8, 5), northM = 1400.0), point(at(8, 8), northM = 1600.0))
+    assertEquals(listOf(MoveMode.WALK), split(Move(at(8), at(8, 8), points, afterGap = true), listOf(event(0, ActivityKind.WALKING))).map { it.mode })
   }
 }

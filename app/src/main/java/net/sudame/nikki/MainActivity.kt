@@ -49,22 +49,24 @@ import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import net.sudame.nikki.core.Entry
-import net.sudame.nikki.core.StayEntry
+import net.sudame.nikki.core.DayStay
+import net.sudame.nikki.core.Note
+import net.sudame.nikki.core.TraceRow
 import net.sudame.nikki.tracking.StoppedNotice
 import net.sudame.nikki.ui.CalendarChoiceCard
 import net.sudame.nikki.ui.CalendarScreen
 import net.sudame.nikki.ui.DayNoteSheet
-import net.sudame.nikki.ui.EntrySheet
 import net.sudame.nikki.ui.ImportCard
 import net.sudame.nikki.ui.MainViewModel
 import net.sudame.nikki.ui.NikkiTheme
+import net.sudame.nikki.ui.NoteSheet
 import net.sudame.nikki.ui.Palette
 import net.sudame.nikki.ui.PlacesScreen
 import net.sudame.nikki.ui.SetupActions
 import net.sudame.nikki.ui.SetupCard
 import net.sudame.nikki.ui.TodayActions
 import net.sudame.nikki.ui.TodayScreen
+import net.sudame.nikki.ui.TraceSheet
 
 private val TABS = listOf("きょう", "カレンダー", "設定")
 
@@ -194,7 +196,8 @@ private fun App(
   val state by viewModel.state.collectAsStateWithLifecycle()
   var tab by rememberSaveable { mutableIntStateOf(0) }
   LaunchedEffect(setupRequest) { if (setupRequest > 0) tab = SETTINGS_TAB }
-  var openEntry by remember { mutableStateOf<Entry?>(null) }
+  var openRow by remember { mutableStateOf<TraceRow?>(null) }
+  var openNote by remember { mutableStateOf<Note?>(null) }
   var editingDayNote by remember { mutableStateOf(false) }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
 
@@ -211,7 +214,8 @@ private fun App(
             TodayActions(
               onPrev = { viewModel.selectDate(state.day.date.minusDays(1)) },
               onNext = { viewModel.selectDate(state.day.date.plusDays(1)) },
-              onEntry = { openEntry = it },
+              onRow = { openRow = it },
+              onNote = { openNote = it },
               onDayNote = { editingDayNote = true },
               onToggleEvents = viewModel::toggleEvents,
               onDate = { viewModel.selectDate(it) },
@@ -241,14 +245,22 @@ private fun App(
     }
   }
 
-  openEntry?.let { entry ->
+  openRow?.let { row ->
+    val stay = row.trace as? DayStay
     // 滞在のシートを開いたら、近くの店や施設を候補として読む
-    LaunchedEffect(entry.startMs) { if (entry is StayEntry) viewModel.loadCandidates(entry.segment) }
-    EntrySheet(entry, state.day.names[entry.startMs], state.candidates, state.day.date, state.zone, onDismiss = { openEntry = null }) { edit, note ->
-      if (edit != null && entry is StayEntry) viewModel.namePlace(entry.segment, entry.place, edit.name, edit.placeId, edit.separate)
-      val existing = entry.notes.firstOrNull()
-      if (existing != null || note.isNotBlank()) viewModel.saveNote(existing?.id, existing?.timeMs ?: entry.startMs, note)
-      openEntry = null
+    LaunchedEffect(row.startMs) { if (stay != null) viewModel.loadCandidates(stay.trace) }
+    TraceSheet(row, state.day.names[row.startMs], state.candidates, state.day.date, state.zone, onDismiss = { openRow = null }) { edit, note ->
+      if (edit != null && stay != null) viewModel.namePlace(stay.trace, stay.place, edit.name, edit.placeId, edit.separate)
+      // 新しい一言は、行の足どりの始まりを指す。滞在のシートから書いたら、その滞在の始まりになる
+      val existing = row.ownNote
+      if (existing != null || note.isNotBlank()) viewModel.saveNote(existing?.id, existing?.atMs ?: row.startMs, note)
+      openRow = null
+    }
+  }
+  openNote?.let { note ->
+    NoteSheet(note, state.day.date, state.zone, onDismiss = { openNote = null }) {
+      viewModel.saveNote(note.id, note.atMs, it)
+      openNote = null
     }
   }
   if (editingDayNote) {

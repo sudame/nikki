@@ -1,9 +1,10 @@
 package net.sudame.nikki.ui
 
+import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.LocationPoint
+import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.Stay
-import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.sources.PlaceName
 import org.junit.Assert.assertEquals
@@ -14,9 +15,9 @@ class YearsAgoLabelsTest {
   private fun entry(
     startMs: Long,
     place: KnownPlace? = null,
-  ): StayEntry {
+  ): DayStay {
     val p = LocationPoint(startMs, 35.0, 139.0, 10f)
-    return StayEntry(Stay(startMs, startMs + 3_600_000L, 35.0, 139.0, listOf(p)), place, 0, emptyList(), emptyList())
+    return DayStay(Stay(startMs, startMs + 3_600_000L, 35.0, 139.0, listOf(p)), place, 0)
   }
 
   private val glance =
@@ -29,13 +30,13 @@ class YearsAgoLabelsTest {
 
   @Test
   fun `名前を引き終えるまでは、名前のまだない滞在を「…」で示す`() {
-    val names = mapOf(200L to PlaceName("見本の公園", fromGoogle = true))
+    val names = mapOf(200L to PlaceName(ShownOnly("見本の公園"), fromGoogle = true))
     assertEquals(listOf("見本の図書館", "見本の公園", "…"), yearsAgoLabels(glance, names, named = false))
   }
 
   @Test
   fun `引き終えても名前のない滞在は出さない`() {
-    val names = mapOf(200L to PlaceName("見本の公園", fromGoogle = true))
+    val names = mapOf(200L to PlaceName(ShownOnly("見本の公園"), fromGoogle = true))
     assertEquals(listOf("見本の図書館", "見本の公園"), yearsAgoLabels(glance, names, named = true))
   }
 

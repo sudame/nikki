@@ -30,8 +30,6 @@ import com.google.maps.android.compose.Polyline
 import com.google.maps.android.compose.rememberCameraPositionState
 import net.sudame.nikki.BuildConfig
 import net.sudame.nikki.core.DayTimeline
-import net.sudame.nikki.core.MoveEntry
-import net.sudame.nikki.core.StayEntry
 
 /**
  * その日の経路と滞在地の地図。一覧の中でスクロールを邪魔しないよう、動かせないライトモードで描く。
@@ -47,11 +45,12 @@ fun DayMap(timeline: DayTimeline?) {
     }
     return
   }
-  val stays = timeline?.entries.orEmpty().filterIsInstance<StayEntry>()
-  val moves = timeline?.entries.orEmpty().filterIsInstance<MoveEntry>()
+  // 記録なしは地図に描かない。前後の点を線で結ぶと、通っていない道を通ったように見える
+  val stays = timeline?.stays.orEmpty()
+  val moves = timeline?.moves.orEmpty()
   val all =
-    stays.map { LatLng(it.segment.latitude, it.segment.longitude) } +
-      moves.flatMap { move -> move.segment.path.map { LatLng(it.latitude, it.longitude) } }
+    stays.map { LatLng(it.trace.latitude, it.trace.longitude) } +
+      moves.flatMap { move -> move.trace.path.map { LatLng(it.latitude, it.longitude) } }
   if (all.isEmpty()) return
   if (standIn != null) {
     standIn(shape)
@@ -90,14 +89,14 @@ fun DayMap(timeline: DayTimeline?) {
       }
       stays.forEach { stay ->
         Circle(
-          center = LatLng(stay.segment.latitude, stay.segment.longitude),
+          center = LatLng(stay.trace.latitude, stay.trace.longitude),
           radius = 60.0,
           fillColor = Palette.stay.copy(alpha = 0.35f),
           strokeColor = Palette.stay,
           strokeWidth = 4f,
         )
       }
-      timeline?.entries.orEmpty().flatMap { it.photos }.filter { it.latitude != null && it.longitude != null }.forEach { photo ->
+      timeline?.photos.orEmpty().filter { it.latitude != null && it.longitude != null }.forEach { photo ->
         Circle(
           center = LatLng(photo.latitude!!, photo.longitude!!),
           radius = 20.0,

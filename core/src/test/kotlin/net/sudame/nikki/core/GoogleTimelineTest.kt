@@ -41,20 +41,23 @@ class GoogleTimelineTest {
   fun `滞在は 10 分おきの点と、止まった知らせになる`() {
     val records = GoogleTimeline.convert(listOf(TimelineSegment.Visit(at(9), at(9, 25), home.first, home.second, "HOME")))
     assertEquals(listOf(at(9), at(9, 10), at(9, 20), at(9, 25)), records.points.map { it.timeMs })
-    assertEquals(listOf(ActivityEvent(at(9), ActivityKind.STILL)), records.activities)
+    assertEquals(listOf(ActivityEvent(at(9), ActivityKind.STILL, imported = true)), records.activities)
   }
 
   @Test
-  fun `移動は両端の点と、手段の知らせになる`() {
+  fun `移動は両端の点と、手段の知らせと、終わりの知らせになる`() {
     val records = GoogleTimeline.convert(listOf(TimelineSegment.Activity(at(9), at(9, 20), home, office, "IN_TRAIN")))
     assertEquals(listOf(at(9), at(9, 20)), records.points.map { it.timeMs })
-    assertEquals(listOf(ActivityEvent(at(9), ActivityKind.IN_TRAIN)), records.activities)
+    assertEquals(
+      listOf(ActivityEvent(at(9), ActivityKind.IN_TRAIN, imported = true), ActivityEvent(at(9, 20), ActivityKind.STILL, imported = true)),
+      records.activities,
+    )
   }
 
   @Test
-  fun `手段の分からない移動は知らせにしない`() {
+  fun `手段の分からない移動は、手段の分からない動きの知らせになる`() {
     val records = GoogleTimeline.convert(listOf(TimelineSegment.Activity(at(9), at(9, 20), home, office, null)))
-    assertTrue(records.activities.isEmpty())
+    assertEquals(listOf(ActivityKind.MOVING, ActivityKind.STILL), records.activities.map { it.kind })
   }
 
   @Test
@@ -84,8 +87,9 @@ class GoogleTimelineTest {
       )
     val records = GoogleTimeline.convert(segments, beforeMs = at(9, 15))
     assertEquals(listOf(at(9), at(9, 10)), records.points.map { it.timeMs })
-    // 移動の始まりの知らせは残る。始まったあとのことは、nikki 自身の記録が引き継ぐ
-    assertEquals(listOf(ActivityKind.STILL, ActivityKind.WALKING), records.activities.map { it.kind })
+    // 移動の始まりの知らせは残り、記録を始めた時刻で閉じる。始まったあとのことは、nikki 自身の記録が引き継ぐ
+    assertEquals(listOf(ActivityKind.STILL, ActivityKind.WALKING, ActivityKind.STILL), records.activities.map { it.kind })
+    assertEquals(at(9, 15), records.activities.last().timeMs)
   }
 
   @Test
@@ -99,10 +103,11 @@ class GoogleTimelineTest {
     val records = GoogleTimeline.convert(segments)
     val timeline = Timeline.build(DAY, TOKYO, DayInput(records.points, emptyList(), emptyList(), emptyList(), emptyList(), records.activities))
 
-    assertEquals(listOf(StayEntry::class, MoveEntry::class, StayEntry::class), timeline.entries.map { it::class })
-    assertEquals(MoveMode.TRAIN, (timeline.entries[1] as MoveEntry).mode)
-    assertEquals(at(9), timeline.entries[0].endMs)
-    assertEquals(at(9, 30), timeline.entries[2].startMs)
+    val recorded = timeline.traces.filter { it !is DayGap }
+    assertEquals(listOf(DayStay::class, DayMove::class, DayStay::class), recorded.map { it::class })
+    assertEquals(MoveMode.TRAIN, timeline.moves.single().mode)
+    assertEquals(at(9), recorded[0].endMs)
+    assertEquals(at(9, 30), recorded[2].startMs)
   }
 
   @Test
@@ -114,5 +119,92 @@ class GoogleTimelineTest {
         FrequentPlace(null, 35.2, 139.2),
       )
     assertEquals(listOf(Triple("自宅", 35.0, 139.0), Triple("職場", 35.1, 139.1)), GoogleTimeline.namedPlaces(places))
+  }
+
+  @Test
+  fun `経路の点のない長い乗り物の移動は、記録なしにせず移動のまま残す`() {
+    // 9:00 から 10:30 まで電車で 50km。書き出しに経路の点がなく、両端の点しかない
+    val far = 35.68 + 50_000 / 111_320.0 to 139.76
+    val segments =
+      listOf(
+        TimelineSegment.Visit(at(7), at(9), home.first, home.second, "HOME"),
+        TimelineSegment.Activity(at(9), at(10, 30), home, far, "IN_TRAIN"),
+        TimelineSegment.Visit(at(10, 30), at(12), far.first, far.second, null),
+      )
+    val records = GoogleTimeline.convert(segments)
+    val timeline = Timeline.build(DAY, TOKYO, DayInput(records.points, emptyList(), emptyList(), emptyList(), emptyList(), records.activities))
+
+    val recorded = timeline.traces.filter { it !is DayGap }
+    assertEquals(listOf(DayStay::class, DayMove::class, DayStay::class), recorded.map { it::class })
+    assertEquals(MoveMode.TRAIN, timeline.moves.single().mode)
+    assertEquals(50_000.0, timeline.moves.single().distanceM, 500.0)
+    assertEquals(90 * MINUTE, DayDigests.of(timeline).trainMs)
+  }
+
+  @Test
+  fun `手段の分からない取り込んだ移動も、経路の点がなくても移動のまま残す`() {
+    val far = 35.68 + 30_000 / 111_320.0 to 139.76
+    val segments =
+      listOf(
+        TimelineSegment.Visit(at(8), at(9), home.first, home.second, "HOME"),
+        TimelineSegment.Activity(at(9), at(10, 30), home, far, "UNKNOWN_ACTIVITY_TYPE"),
+        TimelineSegment.Visit(at(10, 30), at(12), far.first, far.second, null),
+      )
+    val records = GoogleTimeline.convert(segments)
+    val timeline = Timeline.build(DAY, TOKYO, DayInput(records.points, emptyList(), emptyList(), emptyList(), emptyList(), records.activities))
+
+    assertEquals(listOf(DayStay::class, DayMove::class, DayStay::class), timeline.traces.filter { it !is DayGap }.map { it::class })
+    assertEquals(30_000.0, timeline.moves.single().distanceM, 300.0)
+  }
+
+  @Test
+  fun `取り込んだ移動の終わりに次の区間がなければ、終わりの知らせを足し、知らせはどれも取り込んだものとする`() {
+    val segments =
+      listOf(
+        TimelineSegment.Visit(at(7), at(9), home.first, home.second, "HOME"),
+        TimelineSegment.Activity(at(9), at(9, 30), home, office, "IN_TRAIN"),
+        TimelineSegment.Visit(at(12), at(13), office.first, office.second, "WORK"),
+      )
+    val activities = GoogleTimeline.convert(segments).activities
+    assertEquals(
+      listOf(at(7) to ActivityKind.STILL, at(9) to ActivityKind.IN_TRAIN, at(9, 30) to ActivityKind.STILL, at(12) to ActivityKind.STILL),
+      activities.map { it.timeMs to it.kind },
+    )
+    assertTrue(activities.all { it.imported })
+  }
+
+  private fun kindsOf(records: ImportedRecords) = records.activities.map { it.timeMs to it.kind }
+
+  @Test
+  fun `自分で記録を始めた時刻をまたぐ移動は、その時刻で閉じる`() {
+    val segments = listOf(TimelineSegment.Activity(at(9), at(10), home, office, "IN_TRAIN"))
+    val records = GoogleTimeline.convert(segments, beforeMs = at(9, 30))
+    assertEquals(listOf(at(9) to ActivityKind.IN_TRAIN, at(9, 30) to ActivityKind.STILL), kindsOf(records))
+  }
+
+  @Test
+  fun `長さのない移動の区間も閉じる`() {
+    val segments =
+      listOf(
+        TimelineSegment.Activity(at(9), at(9), home, home, "WALKING"),
+        TimelineSegment.Visit(at(12), at(13), office.first, office.second, null),
+      )
+    val records = GoogleTimeline.convert(segments)
+    assertEquals(listOf(at(9) to ActivityKind.WALKING, at(9) to ActivityKind.STILL, at(12) to ActivityKind.STILL), kindsOf(records))
+  }
+
+  @Test
+  fun `区間の終わりが次の区間の始まりより後にずれていたら、次の区間を優先して終わりを捨てる`() {
+    val segments =
+      listOf(
+        TimelineSegment.Activity(at(9), at(9, 31), home, office, "WALKING"),
+        TimelineSegment.Activity(at(9, 30), at(11), office, home, "IN_TRAIN"),
+        TimelineSegment.Visit(at(11), at(12), home.first, home.second, null),
+      )
+    val records = GoogleTimeline.convert(segments)
+    assertEquals(
+      listOf(at(9) to ActivityKind.WALKING, at(9, 30) to ActivityKind.IN_TRAIN, at(11) to ActivityKind.STILL),
+      kindsOf(records),
+    )
   }
 }

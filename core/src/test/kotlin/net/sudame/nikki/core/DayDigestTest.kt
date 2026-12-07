@@ -9,9 +9,9 @@ class DayDigestTest {
     to: Long,
     northM: Double,
     place: KnownPlace? = null,
-  ): StayEntry {
+  ): DayStay {
     val p = point(from, northM = northM)
-    return StayEntry(Stay(from, to, p.latitude, p.longitude, listOf(p, point(to, northM = northM))), place, 0, emptyList(), emptyList())
+    return DayStay(Stay(from, to, p.latitude, p.longitude, listOf(p, point(to, northM = northM))), place, 0)
   }
 
   private fun leg(
@@ -29,16 +29,15 @@ class DayDigestTest {
     fromNorthM: Double,
     toNorthM: Double,
     mode: MoveMode,
-  ): MoveEntry = moveOf(leg(from, to, fromNorthM, toNorthM, mode))
+  ): DayMove = moveOf(leg(from, to, fromNorthM, toNorthM, mode))
 
   /** 区切りを順につないだ移動。 */
-  private fun moveOf(vararg legs: Leg): MoveEntry =
-    MoveEntry(Move(legs.first().startMs, legs.last().endMs, legs.flatMap { it.path }), legs.toList(), 0, emptyList(), emptyList())
+  private fun moveOf(vararg legs: Leg): DayMove = DayMove(Move(legs.first().startMs, legs.last().endMs, legs.flatMap { it.path }), legs.toList(), 0)
 
   private fun day(
-    entries: List<Entry>,
+    traces: List<DayTrace>,
     steps: Long = 0,
-  ) = DayTimeline(DAY, at(4), at(4, date = DAY.plusDays(1)), steps, emptyList(), entries, emptyList(), emptyList())
+  ) = dayTimeline(traces, steps)
 
   @Test
   fun `歩数・移動の距離・電車の時間・場所の数をまとめる`() {

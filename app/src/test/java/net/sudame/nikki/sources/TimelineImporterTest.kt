@@ -88,8 +88,10 @@ class TimelineImporterTest {
     assertEquals(13 + 1 + 1, points.size)
     assertEquals(ms("2026-01-10T07:00:00+09:00"), result.fromMs)
     assertEquals(ms("2026-01-10T09:30:00+09:00"), result.toMs)
-    val kinds = repository.activities(0, Long.MAX_VALUE).map { it.kind }
-    assertEquals(listOf(ActivityKind.STILL, ActivityKind.IN_TRAIN), kinds)
+    val activities = repository.activities(0, Long.MAX_VALUE)
+    // 移動のあとに次の区間がないので、移動の終わりに止まっていた知らせを足す
+    assertEquals(listOf(ActivityKind.STILL, ActivityKind.IN_TRAIN, ActivityKind.STILL), activities.map { it.kind })
+    assertTrue(activities.all { it.imported })
     // 場所 ID のある滞在は、施設の名前を引くために残す
     assertEquals(listOf("place-home"), repository.importedVisits(0, Long.MAX_VALUE).map { it.placeId })
   }
@@ -113,7 +115,7 @@ class TimelineImporterTest {
     TimelineImporter(repository).import(sample.byteInputStream())
     TimelineImporter(repository).import(sample.byteInputStream())
     assertEquals(15, repository.points(0, Long.MAX_VALUE).size)
-    assertEquals(2, repository.activities(0, Long.MAX_VALUE).size)
+    assertEquals(3, repository.activities(0, Long.MAX_VALUE).size)
   }
 
   @Test

@@ -41,30 +41,33 @@ import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.rememberCameraPositionState
 import com.google.maps.android.compose.rememberUpdatedMarkerState
 import net.sudame.nikki.BuildConfig
-import net.sudame.nikki.core.Entry
+import net.sudame.nikki.core.DayGap
+import net.sudame.nikki.core.DayMove
+import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.Format
-import net.sudame.nikki.core.MoveEntry
+import net.sudame.nikki.core.Note
 import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceChoice
 import net.sudame.nikki.core.PlaceEdit
 import net.sudame.nikki.core.PlaceEdits
 import net.sudame.nikki.core.RankedCandidate
-import net.sudame.nikki.core.StayEntry
+import net.sudame.nikki.core.TraceRow
 import net.sudame.nikki.sources.PlaceName
 import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * 区間を押したときのシート。滞在なら場所の名前、どちらも一言を書ける。
- * 一言は区間の最初の一言を書き換え、なければ区間の始まりの時刻で足す。
+ * タイムラインの行を押したときのシート。滞在なら場所の名前を、どの行でも一言を書ける。
+ * 一言は、行の足どりの始まりを指す一言を書き換え、なければその時刻を指す一言を足す。
+ * 行にはほかの時刻を指す一言も添えて見せるが、それはここでは書き換えない（一言を押して開く [NoteSheet] で書き換える）。
  *
  * 滞在では、どこの滞在かが分かるよう小さな地図を出し、近くの店や施設を候補として並べる。
  * 候補を押すと名前の欄に入り、地図にその場所のピンが立つ。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EntrySheet(
-  entry: Entry,
+fun TraceSheet(
+  row: TraceRow,
   autoName: PlaceName?,
   candidates: CandidatesState,
   date: LocalDate,
@@ -72,18 +75,18 @@ fun EntrySheet(
   onDismiss: () -> Unit,
   onSave: (place: PlaceEdit?, note: String) -> Unit,
 ) {
-  val note = entry.notes.firstOrNull()
-  val stay = entry as? StayEntry
-  val shownName = stay?.place?.name?.ifBlank { null } ?: autoName?.text
+  val note = row.ownNote
+  val stay = row.trace as? DayStay
+  val shownName = stay?.place?.name?.ifBlank { null } ?: autoName?.text?.forScreen
   // 開いた時点の名前を覚えておき、保存するときはこれと比べる。開いている間に自動の名前が変わっても、本人が触っていなければ保存しない
-  val openedName by rememberSaveable(entry.startMs) { mutableStateOf(shownName.orEmpty()) }
-  var placeName by rememberSaveable(entry.startMs) { mutableStateOf(openedName) }
-  var text by rememberSaveable(entry.startMs) { mutableStateOf(note?.text.orEmpty()) }
+  val openedName by rememberSaveable(row.startMs) { mutableStateOf(shownName.orEmpty()) }
+  var placeName by rememberSaveable(row.startMs) { mutableStateOf(openedName) }
+  var text by rememberSaveable(row.startMs) { mutableStateOf(note?.text.orEmpty()) }
   // 候補を選んだかどうか。今の名前と同じ候補を選んでも、名前付きの場所として残すために覚える
-  var picked by remember(entry.startMs) { mutableStateOf<PlaceCandidate?>(null) }
+  var picked by remember(row.startMs) { mutableStateOf<PlaceCandidate?>(null) }
   // 名前付きの場所に当たった滞在で名前を変えるとき、その場所の名前を変えるか、別の場所として登録するか
   val current = stay?.place
-  var separate by rememberSaveable(entry.startMs) { mutableStateOf(current != null && PlaceChoice.suggestSeparate(stay.segment, current)) }
+  var separate by rememberSaveable(row.startMs) { mutableStateOf(current != null && PlaceChoice.suggestSeparate(stay.trace, current)) }
 
   ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Palette.paper) {
     Column(
@@ -95,20 +98,21 @@ fun EntrySheet(
         .imePadding(),
     ) {
       val title =
-        when (entry) {
-          is StayEntry -> shownName ?: "名前のない場所"
-          is MoveEntry -> entry.summary
+        when (val trace = row.trace) {
+          is DayStay -> shownName ?: "名前のない場所"
+          is DayMove -> trace.summary
+          is DayGap -> "記録なし"
         }
       Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
       if (stay?.place?.name.isNullOrBlank() && autoName?.fromGoogle == true) GoogleMapsAttribution()
       Text(
-        "${Format.clock(entry.startMs, date, zone)}〜${Format.clock(entry.endMs, date, zone)}",
+        "${Format.clock(row.startMs, date, zone)}〜${Format.clock(row.endMs, date, zone)}",
         fontSize = 13.sp,
         color = Palette.sub,
       )
       Spacer(Modifier.height(16.dp))
       if (stay != null) {
-        StayMap(stay.segment.latitude, stay.segment.longitude, picked)
+        StayMap(stay.trace.latitude, stay.trace.longitude, picked)
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
           value = placeName,
@@ -127,7 +131,8 @@ fun EntrySheet(
         }
         CandidateList(candidates, picked) {
           picked = it.candidate
-          placeName = it.candidate.name
+          // 欄に入れた名前は、変えずに保存すれば場所 ID だけを残す（PlaceEdits.fromSheet）
+          placeName = it.candidate.name.forScreen
         }
         Spacer(Modifier.height(8.dp))
       }
@@ -145,6 +150,45 @@ fun EntrySheet(
         Button(onClick = { onSave(PlaceEdits.fromSheet(placeName, openedName, picked, separate).takeIf { stay != null }, text) }) {
           Text("保存")
         }
+      }
+    }
+  }
+}
+
+/** 添えた一言 1 つを書き換えるシート。空にして保存すると消す。指す時刻は変えない。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NoteSheet(
+  note: Note,
+  date: LocalDate,
+  zone: ZoneId,
+  onDismiss: () -> Unit,
+  onSave: (String) -> Unit,
+) {
+  var text by rememberSaveable(note.id) { mutableStateOf(note.text) }
+  ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Palette.paper) {
+    Column(
+      Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 20.dp)
+        .padding(bottom = 24.dp)
+        .imePadding(),
+    ) {
+      Text("${Format.clock(note.atMs, date, zone)}の一言", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
+      Spacer(Modifier.height(16.dp))
+      OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        label = { Text("一言") },
+        supportingText = { Text("空にして保存すると消します") },
+        minLines = 2,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      Spacer(Modifier.height(16.dp))
+      Row {
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onDismiss) { Text("やめる") }
+        Button(onClick = { onSave(text) }) { Text("保存") }
       }
     }
   }
@@ -219,7 +263,7 @@ private fun StayMap(
       strokeColor = Palette.stay,
       strokeWidth = 4f,
     )
-    picked?.let { Marker(state = rememberUpdatedMarkerState(LatLng(it.latitude, it.longitude)), title = it.name) }
+    picked?.let { Marker(state = rememberUpdatedMarkerState(LatLng(it.latitude, it.longitude)), title = it.name.forScreen) }
   }
 }
 
@@ -260,7 +304,7 @@ private fun CandidateList(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Column(Modifier.weight(1f)) {
-            Text(ranked.candidate.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
+            Text(ranked.candidate.name.forScreen, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
             Text(
               listOfNotNull(ranked.candidate.type, Format.distance(ranked.distanceM)).joinToString(" · "),
               fontSize = 12.sp,

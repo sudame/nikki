@@ -1,8 +1,8 @@
 package net.sudame.nikki.core
 
-/** 滞在の近くにある店や施設。場所の名前を選ぶ候補として出す。 */
+/** 滞在の近くにある店や施設。場所の名前を選ぶ候補として出す。名前は Places API の規約で保存できないので、保存する処理に渡せない型で持つ。 */
 data class PlaceCandidate(
-  val name: String,
+  val name: ShownOnly,
   val latitude: Double,
   val longitude: Double,
   /** Google の場所 ID。選んだ候補の施設を覚えておくのに使う。 */
@@ -45,7 +45,7 @@ object PlaceCandidates {
     candidates: List<PlaceCandidate>,
   ): List<RankedCandidate> =
     candidates
-      .filter { it.name.isNotBlank() }
+      .filter { it.name.forScreen.isNotBlank() }
       .map { RankedCandidate(it, Geo.distanceM(latitude, longitude, it.latitude, it.longitude)) }
       .sortedWith(compareBy({ !(it.candidate.isStation && it.distanceM <= STATION_RADIUS_M) }, { it.distanceM }))
       .distinctBy { it.candidate.name }

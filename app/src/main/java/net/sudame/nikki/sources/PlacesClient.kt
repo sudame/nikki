@@ -6,6 +6,7 @@ import android.util.Log
 import net.sudame.nikki.core.Geo
 import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceCandidates
+import net.sudame.nikki.core.ShownOnly
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -42,8 +43,8 @@ sealed interface Lookup<out T> {
 interface PlaceLookup {
   fun available(): Boolean
 
-  /** 場所 ID から名前を引く。 */
-  fun name(placeId: String): Lookup<String>
+  /** 場所 ID から名前を引く。名前は保存できないので、保存する処理に渡せない型で返す。 */
+  fun name(placeId: String): Lookup<ShownOnly>
 
   /**
    * 滞在に自動で当てる施設の候補を引く。名前は引かず、場所 ID・位置・種類だけを受け取る。
@@ -74,9 +75,9 @@ class PlacesClient(
 ) : PlaceLookup {
   override fun available(): Boolean = apiKey.isNotBlank()
 
-  override fun name(placeId: String): Lookup<String> =
+  override fun name(placeId: String): Lookup<ShownOnly> =
     request("$BASE/places/${URLEncoder.encode(placeId, "UTF-8")}?languageCode=ja", "displayName", null)
-      .parse(byId = true, read = ::displayNameOf)
+      .parse(byId = true) { json -> displayNameOf(json)?.let(::ShownOnly) }
 
   override fun pickCandidates(
     latitude: Double,
@@ -329,7 +330,7 @@ class PlacesClient(
           if ((requireName && name.isEmpty()) || !location.has("latitude") || !location.has("longitude")) return@mapNotNull null
           val types = place.optJSONArray("types") ?: JSONArray()
           PlaceCandidate(
-            name = name,
+            name = ShownOnly(name),
             latitude = location.getDouble("latitude"),
             longitude = location.getDouble("longitude"),
             placeId = place.optString("id").takeIf { it.isNotEmpty() },

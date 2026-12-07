@@ -15,14 +15,6 @@ data class StepSample(
   val count: Long,
 )
 
-/** 端末の写真 1 枚。位置は写真に残っているときだけ入る。 */
-data class Photo(
-  val id: Long,
-  val takenMs: Long,
-  val latitude: Double? = null,
-  val longitude: Double? = null,
-)
-
 /** 自分で名前を付けた場所。中心から [radiusM] 以内の滞在にこの名前を使う。 */
 data class KnownPlace(
   val id: Long,
@@ -39,13 +31,6 @@ data class KnownPlace(
   }
 }
 
-/** タイムラインに書く一言。[timeMs] を含む区間に出す。 */
-data class Note(
-  val id: Long,
-  val timeMs: Long,
-  val text: String,
-)
-
 /**
  * 動きの種類。Activity Recognition が知らせるのは [IN_VEHICLE] までで、乗り物の種類は分からない。
  * [IN_TRAIN]・[IN_BUS]・[IN_CAR] は、取り込んだ Google のタイムラインに手段が書いてあるときだけ使う。
@@ -61,10 +46,17 @@ enum class ActivityKind {
   IN_TRAIN,
   IN_BUS,
   IN_CAR,
+
+  /** 動いていたが、手段が分からない。取り込んだ Google のタイムラインの移動で、手段が書いていないときだけ使う。 */
+  MOVING,
 }
 
-/** [timeMs] から [kind] の動きが始まったという知らせ。 */
+/**
+ * [timeMs] から [kind] の動きが始まったという知らせ。[imported] なら、取り込んだ Google のタイムラインの区間から作ったもの。
+ * 取り込んだ知らせは区間の始まりと終わりがはっきりしていて、次の知らせまでが 1 つの区間になる（`GoogleTimeline.convert`）。
+ */
 data class ActivityEvent(
   val timeMs: Long,
   val kind: ActivityKind,
+  val imported: Boolean = false,
 )

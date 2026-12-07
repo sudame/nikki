@@ -3,20 +3,24 @@ package net.sudame.nikki.ui
 import net.sudame.nikki.core.CalendarEvent
 import net.sudame.nikki.core.DayClock
 import net.sudame.nikki.core.DayEvents
+import net.sudame.nikki.core.DayGap
+import net.sudame.nikki.core.DayMove
+import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.DayTimeline
-import net.sudame.nikki.core.Entry
+import net.sudame.nikki.core.DayTrace
+import net.sudame.nikki.core.Gap
 import net.sudame.nikki.core.KnownPlace
 import net.sudame.nikki.core.Leg
 import net.sudame.nikki.core.LocationPoint
 import net.sudame.nikki.core.Move
-import net.sudame.nikki.core.MoveEntry
 import net.sudame.nikki.core.MoveMode
 import net.sudame.nikki.core.Note
+import net.sudame.nikki.core.Photo
 import net.sudame.nikki.core.RailRoute
+import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.SleepMark
 import net.sudame.nikki.core.SleepMarkKind
 import net.sudame.nikki.core.Stay
-import net.sudame.nikki.core.StayEntry
 import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.sources.PlaceName
 import java.time.LocalDate
@@ -51,8 +55,13 @@ object FakeDays {
     dLon: Double = 0.0,
     place: KnownPlace? = null,
     steps: Long = 0,
-    notes: List<Note> = emptyList(),
-  ) = StayEntry(Stay(from, to, 35.0 + dLat, 139.0 + dLon, emptyList()), place, steps, emptyList(), notes)
+  ) = DayStay(Stay(from, to, 35.0 + dLat, 139.0 + dLon, emptyList()), place, steps)
+
+  /** 記録なし。 */
+  fun gap(
+    from: Long,
+    to: Long,
+  ) = DayGap(Gap(from, to))
 
   fun move(
     from: Long,
@@ -61,9 +70,9 @@ object FakeDays {
     distanceDeg: Double,
     steps: Long = 0,
     rail: RailRoute? = null,
-  ): MoveEntry {
+  ): DayMove {
     val path = listOf(point(from, 0.0, 0.0), point(to, distanceDeg, distanceDeg))
-    return MoveEntry(Move(from, to, path), listOf(Leg(from, to, mode, path, steps, rail)), steps, emptyList(), emptyList())
+    return DayMove(Move(from, to, path), listOf(Leg(from, to, mode, path, steps, rail)), steps)
   }
 
   /** 移動の 1 区切りの見本。[minutes] 分と [seconds] 秒で、北東へ [distanceDeg] 度だけ進む。 */
@@ -80,7 +89,7 @@ object FakeDays {
   fun trip(
     from: Long,
     vararg specs: LegSpec,
-  ): MoveEntry {
+  ): DayMove {
     var t = from
     var d = 0.0
     val legs =
@@ -91,29 +100,36 @@ object FakeDays {
         Leg(start.timeMs, t, spec.mode, listOf(start, point(t, d, d)), spec.steps, spec.rail)
       }
     val path = listOf(legs.first().path.first()) + legs.map { it.path.last() }
-    return MoveEntry(Move(from, t, path), legs, legs.sumOf { it.steps }, emptyList(), emptyList())
+    return DayMove(Move(from, t, path), legs, legs.sumOf { it.steps })
   }
 
   /** 名前を付けた場所。名前ごとに ID を変え、別の場所が同じ場所と数えられないようにする（見出しの「何か所」）。 */
   fun known(name: String) = KnownPlace(id = name.hashCode().toLong(), name = name, latitude = 35.0, longitude = 139.0)
 
   /**
-   * 見出しの歩数の合計は [hourly] の和から出る。区間の歩数とは別に数えるので、
-   * 区間に歩数を書いたら、その時刻の [hourly] にも同じだけ入れて合計をそろえる。
+   * 足どりを時刻順に並べた 1 日。前後とすき間は記録なしで埋める（足どりは 1 日をすき間なく埋めるため）。
+   * 見出しの歩数の合計は [hourly] の和から出る。足どりの歩数とは別に数えるので、
+   * 足どりに歩数を書いたら、その時刻の [hourly] にも同じだけ入れて合計をそろえる。
    */
   fun timeline(
-    entries: List<Entry>,
+    traces: List<DayTrace>,
     hourly: List<Long> = List(24) { 0L },
-  ) = DayTimeline(
-    date = date,
-    startMs = DayClock.startOf(date, zone),
-    endMs = DayClock.endOf(date, zone),
-    totalSteps = hourly.sum(),
-    hourlySteps = hourly,
-    entries = entries,
-    loosePhotos = emptyList(),
-    looseNotes = emptyList(),
-  )
+    notes: List<Note> = emptyList(),
+    photos: List<Photo> = emptyList(),
+    day: LocalDate = date,
+  ): DayTimeline {
+    val start = DayClock.startOf(day, zone)
+    val end = DayClock.endOf(day, zone)
+    val filled = mutableListOf<DayTrace>()
+    var cursor = start
+    for (trace in traces) {
+      if (trace.startMs > cursor) filled += gap(cursor, trace.startMs)
+      filled += trace
+      cursor = trace.endMs
+    }
+    if (cursor < end) filled += gap(cursor, end)
+    return DayTimeline(day, start, end, hourly.sum(), hourly, filled, photos, notes)
+  }
 
   /**
    * 画面に渡す状態。[today] を表示する日の翌日にしておく。
@@ -129,15 +145,8 @@ object FakeDays {
 
   /** 滞在・移動・一言があり、写真はない、ふつうの日。 */
   val home = stay(at(4), at(8, 10), place = known("自宅"))
-  val cafe =
-    stay(
-      at(9, 5),
-      at(11, 40),
-      dLat = 0.03,
-      dLon = 0.02,
-      steps = 320,
-      notes = listOf(Note(1, at(9, 5), "窓ぎわの席で本を読んだ")),
-    )
+  val cafe = stay(at(9, 5), at(11, 40), dLat = 0.03, dLon = 0.02, steps = 320)
+  val cafeNote = Note(1, at(9, 5), at(10), "窓ぎわの席で本を読んだ")
   val normalDay: DayState by lazy {
     val walk = move(at(8, 10), at(8, 25), MoveMode.WALK, 0.008, steps = 1_480)
     val station = stay(at(8, 25), at(8, 40), dLat = 0.008, dLon = 0.008, steps = 60)
@@ -147,19 +156,19 @@ object FakeDays {
     val hourly = List(24) { h -> listOf(0L, 0L, 0L, 0L, 1_600L, 220L, 100L, 150L, 900L).getOrElse(h) { 0L } }
     DayState(
       date = date,
-      timeline = timeline(listOf(home, walk, station, train, cafe, back, park), hourly),
+      timeline = timeline(listOf(home, walk, station, train, cafe, back, park), hourly, notes = listOf(cafeNote)),
       names =
         mapOf(
-          station.startMs to PlaceName("みなみ台駅", fromGoogle = true),
-          cafe.startMs to PlaceName("喫茶こもれび", fromGoogle = true),
+          station.startMs to PlaceName(ShownOnly("みなみ台駅"), fromGoogle = true),
+          cafe.startMs to PlaceName(ShownOnly("喫茶こもれび"), fromGoogle = true),
         ),
       firstVisits = setOf(park.startMs),
       dayNote = "よく晴れて、歩くのが気持ちよかった。",
       dayNoteLoaded = true,
       events =
         DayEvents(
-          allDay = listOf(CalendarEvent("資源ごみの日", 0, 0, allDay = true)),
-          byStay = mapOf(cafe.startMs to listOf(CalendarEvent("読書会", at(10), at(11)))),
+          allDay = listOf(CalendarEvent(ShownOnly("資源ごみの日"), 0, 0, allDay = true)),
+          byStay = mapOf(cafe.startMs to listOf(CalendarEvent(ShownOnly("読書会"), at(10), at(11)))),
         ),
     )
   }
@@ -168,10 +177,10 @@ object FakeDays {
   val busyDay: DayState by lazy {
     val office = stay(at(8, 50), at(20, 30), place = known("仕事場"), steps = 2_100)
     val hourly = List(24) { h -> mapOf(4 to 300L, 8 to 600L, 13 to 400L, 16 to 800L)[h] ?: 0L }
-    val events = (0 until 12).map { i -> CalendarEvent("打ち合わせ ${i + 1}", at(9 + i), at(9 + i, 45)) }
+    val events = (0 until 12).map { i -> CalendarEvent(ShownOnly("打ち合わせ ${i + 1}"), at(9 + i), at(9 + i, 45)) }
     DayState(
       date = date,
-      timeline = timeline(listOf(home.copy(segment = home.segment.copy(endMs = at(8, 30))), office), hourly),
+      timeline = timeline(listOf(home.copy(trace = home.trace.copy(endMs = at(8, 30))), office), hourly),
       dayNoteLoaded = true,
       events = DayEvents(byStay = mapOf(office.startMs to events)),
     )
@@ -189,24 +198,24 @@ object FakeDays {
     val walk = move(at(12), at(12, 20), MoveMode.WALK, 0.005)
     val office3 =
       listOf(
-        CalendarEvent("朝会", at(9), at(9, 30)),
-        CalendarEvent("資料づくり", at(10), at(10, 30)),
-        CalendarEvent("昼前の確認", at(11, 30), at(11, 45)),
+        CalendarEvent(ShownOnly("朝会"), at(9), at(9, 30)),
+        CalendarEvent(ShownOnly("資料づくり"), at(10), at(10, 30)),
+        CalendarEvent(ShownOnly("昼前の確認"), at(11, 30), at(11, 45)),
       )
-    val library6 = (1..6).map { CalendarEvent("勉強会 $it", at(12, 30) + (it - 1) * 40 * 60_000L, at(13) + (it - 1) * 40 * 60_000L) }
+    val library6 = (1..6).map { CalendarEvent(ShownOnly("勉強会 $it"), at(12, 30) + (it - 1) * 40 * 60_000L, at(13) + (it - 1) * 40 * 60_000L) }
     DayState(
       date = date,
       timeline = timeline(listOf(office, walk, library)),
       dayNoteLoaded = true,
       events =
         DayEvents(
-          allDay = listOf(CalendarEvent("資源ごみの日", 0, 0, allDay = true), CalendarEvent("町内の清掃", 0, 0, allDay = true)),
+          allDay = listOf(CalendarEvent(ShownOnly("資源ごみの日"), 0, 0, allDay = true), CalendarEvent(ShownOnly("町内の清掃"), 0, 0, allDay = true)),
           byStay = mapOf(office.startMs to office3, library.startMs to library6),
           unmatched =
             listOf(
-              CalendarEvent("夕方の電話", at(18), at(18, 15)),
-              CalendarEvent("夜の連絡", at(19), at(19, 10)),
-              CalendarEvent("日記を書く", at(20, 30), at(20, 45)),
+              CalendarEvent(ShownOnly("夕方の電話"), at(18), at(18, 15)),
+              CalendarEvent(ShownOnly("夜の連絡"), at(19), at(19, 10)),
+              CalendarEvent(ShownOnly("日記を書く"), at(20, 30), at(20, 45)),
             ),
         ),
     )
@@ -220,14 +229,14 @@ object FakeDays {
     DayState(
       date = date,
       timeline = timeline(listOf(own, train, auto)),
-      names = mapOf(auto.startMs to PlaceName("架空の総合文化センター 大ホール棟 2 階 北側ロビー 臨時受付カウンター", fromGoogle = true)),
+      names = mapOf(auto.startMs to PlaceName(ShownOnly("架空の総合文化センター 大ホール棟 2 階 北側ロビー 臨時受付カウンター"), fromGoogle = true)),
       // 長い名前でも「はじめて」が押し出されて消えないかを見る
       firstVisits = setOf(own.startMs, auto.startMs),
       dayNote = "",
       dayNoteLoaded = true,
       events =
         DayEvents(
-          byStay = mapOf(auto.startMs to listOf(CalendarEvent("とても長い題名の予定で、1 行に収まらないときは末尾が省略される", at(10, 30), at(11, 30)))),
+          byStay = mapOf(auto.startMs to listOf(CalendarEvent(ShownOnly("とても長い題名の予定で、1 行に収まらないときは末尾が省略される"), at(10, 30), at(11, 30)))),
         ),
     )
   }
@@ -236,14 +245,14 @@ object FakeDays {
   val emptyDay: DayState by lazy {
     val yearAgo = date.minusYears(1)
     val shift = DayClock.startOf(yearAgo, zone) - DayClock.startOf(date, zone)
-    val stays = listOf(home, cafe).map { it.copy(segment = it.segment.copy(startMs = it.startMs + shift, endMs = it.endMs + shift)) }
+    val stays = listOf(home, cafe).map { it.copy(trace = it.trace.copy(startMs = it.startMs + shift, endMs = it.endMs + shift)) }
     val glance = YearsAgoGlance(years = 1, date = yearAgo, stays = stays, photos = emptyList())
     DayState(
       date = date,
       timeline = timeline(emptyList()),
       dayNoteLoaded = true,
       yearsAgo = listOf(glance),
-      yearsAgoNames = mapOf(stays[1].startMs to PlaceName("喫茶こもれび", fromGoogle = true)),
+      yearsAgoNames = mapOf(stays[1].startMs to PlaceName(ShownOnly("喫茶こもれび"), fromGoogle = true)),
       yearsAgoNamed = setOf(glance),
     )
   }
@@ -292,13 +301,13 @@ object FakeDays {
       LegSpec(25, MoveMode.BICYCLE, 0.04),
     )
   val manyLegsDay: DayState by lazy {
-    val start = home.copy(segment = home.segment.copy(endMs = longTrip.startMs))
+    val start = home.copy(trace = home.trace.copy(endMs = longTrip.startMs))
     val goal = stay(longTrip.endMs, at(15), dLat = 0.3, dLon = 0.3)
     val hourly = List(24) { h -> mapOf(5 to 1_800L)[h] ?: 0L }
     DayState(
       date = date,
       timeline = timeline(listOf(start, longTrip, goal), hourly),
-      names = mapOf(goal.startMs to PlaceName("みなと公園", fromGoogle = true)),
+      names = mapOf(goal.startMs to PlaceName(ShownOnly("みなと公園"), fromGoogle = true)),
       dayNoteLoaded = true,
     )
   }
@@ -319,8 +328,28 @@ object FakeDays {
     )
   }
 
-  /** 位置の記録はないが、眠りの記録だけある日。点は区間に入れられないので、単独の 1 行で出る。 */
+  /** 位置の記録はないが、眠りの記録だけある日。添える行がないので、単独の 1 行で出る。 */
   val sleepOnlyDay: DayState by lazy {
     DayState(date = date, timeline = timeline(emptyList()), dayNoteLoaded = true, sleep = listOf(wake, bed))
+  }
+
+  /**
+   * 昼に何時間も記録が抜けた日。抜けた間に別の場所へ移っていたので、移動ではなく記録なしとして出る。
+   * 記録なしの間を指す一言は、記録なしの行に添える。夜の終わりの記録なしは行にしない。
+   */
+  val gapDay: DayState by lazy {
+    val walk = move(at(8, 10), at(8, 25), MoveMode.WALK, 0.008, steps = 1_480)
+    val office = stay(at(8, 25), at(10, 40), dLat = 0.008, dLon = 0.008, place = known("仕事場"), steps = 120)
+    val lost = gap(at(10, 40), at(13, 5))
+    val park = stay(at(13, 5), at(14, 30), dLat = 0.05, dLon = 0.04, steps = 300)
+    val back = move(at(14, 30), at(15, 10), MoveMode.TRAIN, 0.05, rail = RailRoute(listOf("さくら線")))
+    val night = stay(at(15, 10), at(22), place = known("自宅"))
+    val hourly = List(24) { h -> mapOf(4 to 1_480L, 6 to 120L, 9 to 300L)[h] ?: 0L }
+    DayState(
+      date = date,
+      timeline = timeline(listOf(home, walk, office, lost, park, back, night), hourly, notes = listOf(Note(2, at(10, 40), at(13, 20), "電池が切れていた"))),
+      names = mapOf(park.startMs to PlaceName(ShownOnly("みどり公園"), fromGoogle = true)),
+      dayNoteLoaded = true,
+    )
   }
 }
