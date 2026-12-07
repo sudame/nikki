@@ -24,12 +24,12 @@ import net.sudame.nikki.core.CalendarEvents
 import net.sudame.nikki.core.CalendarSelection
 import net.sudame.nikki.core.DayClock
 import net.sudame.nikki.core.DayEvents
-import net.sudame.nikki.core.DayExercises
 import net.sudame.nikki.core.DayInput
 import net.sudame.nikki.core.DayStay
 import net.sudame.nikki.core.DaySummary
 import net.sudame.nikki.core.DayTimeline
 import net.sudame.nikki.core.DayWeather
+import net.sudame.nikki.core.Exercise
 import net.sudame.nikki.core.Exercises
 import net.sudame.nikki.core.FirstVisit
 import net.sudame.nikki.core.Format
@@ -48,9 +48,9 @@ import net.sudame.nikki.core.Sleep
 import net.sudame.nikki.core.SleepMark
 import net.sudame.nikki.core.StartTrigger
 import net.sudame.nikki.core.Stay
-import net.sudame.nikki.core.SunTimes
+import net.sudame.nikki.core.SunMark
+import net.sudame.nikki.core.SunMarks
 import net.sudame.nikki.core.Timeline
-import net.sudame.nikki.core.TimelineRows
 import net.sudame.nikki.core.Weathers
 import net.sudame.nikki.core.YearsAgo
 import net.sudame.nikki.core.YearsAgoGlance
@@ -98,8 +98,8 @@ data class DayState(
   val weather: DayWeather? = null,
   /** 滞在の始まりの時刻の天気。鍵は滞在の始まりの時刻。 */
   val stayWeather: Map<Long, HourWeather> = emptyMap(),
-  /** いちばん長くいた滞在の地点での、日の出と日の入り。 */
-  val sun: SunTimes? = null,
+  /** 窓の中の日の出と日の入り。その時刻にいた地点で求める。時刻を含むタイムラインの行に添える。 */
+  val sun: List<SunMark> = emptyList(),
   /** その日の就寝と起床の点。時刻を含むタイムラインの行に添える。 */
   val sleep: List<SleepMark> = emptyList(),
   /** はじめて来た場所の滞在。滞在の始まりの時刻で引く。 */
@@ -112,8 +112,8 @@ data class DayState(
   val yearsAgoNamed: Set<YearsAgoGlance> = emptySet(),
   /** 端末のカレンダーの予定。保存せず、開くたびに読む。 */
   val events: DayEvents = DayEvents(),
-  /** Health Connect の運動。保存せず、開くたびに読む。 */
-  val exercises: DayExercises = DayExercises(),
+  /** その日にかかる Health Connect の運動。時刻の重なる行に添える。保存せず、開くたびに読む。 */
+  val exercises: List<Exercise> = emptyList(),
   /** 「ほか n 件」を開いた予定の並び。滞在の始まりの時刻か [HEADER_EVENTS] で持つ。別の日を開くと畳む。 */
   val openEvents: Set<Long> = emptySet(),
 )
@@ -282,11 +282,11 @@ class MainViewModel(
           } catch (e: Exception) {
             Log.w(TAG, "タイムラインを組み立てられなかった", e)
             // 前に読んだ予定や運動を残すと、消したものが出続ける
-            _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = DayEvents(), exercises = DayExercises())) }
+            _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = DayEvents(), exercises = emptyList())) }
             return@launch
           }
         val stays = timeline.stays.map { it.trace }
-        val sun = Weathers.mainStay(stays)?.let { SunTimes.of(date, it.latitude, it.longitude, zone) }
+        val sun = SunMarks.of(date, zone, timeline.traces.map { it.trace }, nowMs = System.currentTimeMillis())
         _state.update { it.copy(day = it.day.copy(timeline = timeline, sun = sun)) }
         // 天気の問い合わせを、予定を読んだり名前を引いたりするのと並べて走らせる。どれかが遅くても、ほかを待たせない
         launch { loadWeather(date, stays) }
@@ -467,15 +467,15 @@ class MainViewModel(
   }
 
   /**
-   * Health Connect の運動を読み、時刻の重なる行に添える。読めなければ何も出さない（`ExerciseSource` が空を返す）。
-   * Health Connect が運動を重なりで返すか始まりで返すかに左右されないよう、前後の日の分も読んでから日の窓で絞る。
+   * その日にかかる Health Connect の運動。読めなければ何も出さない（`ExerciseSource` が空を返す）。
+   * Health Connect が運動を重なりで返すか、範囲に収まるものだけを返すかに左右されないよう、前後の日の分も読んでから日の窓で絞る。
    */
   private suspend fun readExercises(
     date: LocalDate,
     timeline: DayTimeline,
-  ): DayExercises {
+  ): List<Exercise> {
     val exercises = app.exercise.read(timeline.startMs - EXERCISE_MARGIN_MS, timeline.endMs + EXERCISE_MARGIN_MS)
-    return Exercises.arrange(date, zone, exercises, TimelineRows.shown(timeline.traces))
+    return Exercises.forDay(date, zone, exercises)
   }
 
   /** カレンダーの予定を読み、滞在に添える。読めなくても、タイムラインはそのまま出す。 */

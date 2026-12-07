@@ -214,7 +214,7 @@ class CalendarEventsTest {
     val events = (1..3).map { event("会議$it", at(9 + it), at(10 + it)) }
     assertEquals(FoldedEvents(events, hidden = 0, toggle = null), CalendarEvents.fold(events))
     assertEquals(FoldedEvents(events, hidden = 0, toggle = null), CalendarEvents.fold(events, open = true))
-    assertEquals(FoldedEvents(emptyList(), hidden = 0, toggle = null), CalendarEvents.fold(emptyList()))
+    assertEquals(FoldedEvents(emptyList<CalendarEvent>(), hidden = 0, toggle = null), CalendarEvents.fold(emptyList<CalendarEvent>()))
   }
 
   @Test

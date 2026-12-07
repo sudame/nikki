@@ -22,6 +22,22 @@ class FormatTest {
   }
 
   @Test
+  fun `折り返さない文字列は字の間に WORD JOINER を挟み、空白を NO-BREAK SPACE にする`() {
+    assertEquals("日\u2060の\u2060入\u2060り\u2060\u00A0\u20601\u20607\u2060:\u20603\u20600", Format.unbreakable("日の入り 17:30"))
+    assertEquals("", Format.unbreakable(""))
+  }
+
+  @Test
+  fun `サロゲートペアや絵文字のつながりの間には WORD JOINER を挟まない`() {
+    // サロゲートペアの漢字、ZWJ でつないだ家族、異体字セレクタ付きの晴れ、国旗、肌の色を変えた手
+    listOf("\uD867\uDE3D", "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67", "\u2600\uFE0F", "\uD83C\uDDEF\uD83C\uDDF5", "\uD83D\uDC4D\uD83C\uDFFD")
+      .forEach { emoji ->
+        assertEquals(emoji, Format.unbreakable(emoji))
+        assertEquals("a\u2060$emoji\u2060b", Format.unbreakable("a${emoji}b"))
+      }
+  }
+
+  @Test
   fun `長さは時間と分で書く`() {
     assertEquals("1分未満", Format.duration(30_000))
     assertEquals("45分", Format.duration(45 * MINUTE))

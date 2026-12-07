@@ -1,8 +1,11 @@
 package net.sudame.nikki.ui
 
 import android.app.Application
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollToNode
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
 import org.junit.Test
@@ -64,10 +67,30 @@ class TodayScreenshotTest {
   @Test
   fun sleepDay() = capture(FakeDays.sleepDay, "sleep_day")
 
-  /** 運動が移動・予定のある滞在に重なり、どの行にも重ならない運動は見出しの下に出る日。 */
+  /** 運動もある全部入りの日の上半分。ランの移動には題名だけを添え、体育館では予定と運動を時刻の順に並べる。 */
   @Test
-  fun exerciseDay() = capture(FakeDays.exerciseDay, "exercise_day")
+  fun exerciseDayTop() = capture(FakeDays.exerciseDay, "exercise_day_top")
+
+  /** 運動もある全部入りの日の下半分。夜の水泳は記録なしの行に添える。 */
+  @Test
+  fun exerciseDayBottom() {
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.exerciseDay), noTodayActions) }
+    compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("就寝", substring = true))
+    compose.onRoot().captureRoboImage("today/today_exercise_day_bottom.png")
+  }
 
   @Test
   fun sleepOnlyDay() = capture(FakeDays.sleepOnlyDay, "sleep_only_day")
+
+  /** 全部入りの日の上半分。日の出は朝の自宅の行に、起床と同じ 1 行で入る。 */
+  @Test
+  fun fullDayTop() = capture(FakeDays.fullDay, "full_day_top")
+
+  /** 全部入りの日の下半分。日の入りは公園の行に、就寝は夜の自宅の行に入る。 */
+  @Test
+  fun fullDayBottom() {
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.fullDay), noTodayActions) }
+    compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("就寝", substring = true))
+    compose.onRoot().captureRoboImage("today/today_full_day_bottom.png")
+  }
 }

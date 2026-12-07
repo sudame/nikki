@@ -33,13 +33,10 @@ enum class SleepMarkKind {
 
 /** 就寝か起床。点のできごと。[sleptMs] は起床の点だけに入る、その眠りで眠っていた長さ。 */
 data class SleepMark(
-  val timeMs: Long,
+  override val timeMs: Long,
   val kind: SleepMarkKind,
   val sleptMs: Long? = null,
-) : Happening {
-  override val startMs: Long get() = timeMs
-  override val endMs: Long get() = timeMs
-}
+) : TimeMark
 
 /**
  * 睡眠の記録から、就寝と起床の点を作る。

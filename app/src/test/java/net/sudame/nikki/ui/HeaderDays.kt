@@ -6,18 +6,17 @@ import net.sudame.nikki.core.DayWeather
 import net.sudame.nikki.core.HourWeather
 import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.Stay
-import net.sudame.nikki.core.SunTimes
 import net.sudame.nikki.sources.PlaceName
 import java.time.LocalDate
 
 /**
- * 見出しの天気・まとめ・祝日・日の出と日の入りを見るための、架空の日。
+ * 見出しの天気・まとめ・祝日を見るための、架空の日。
  * 天気と気温は作りもので、どこかの実際の観測値ではない。
  */
 object HeaderDays {
   private val zone = FakeDays.zone
 
-  /** [FakeDays.normalDay] に、見出しの天気・日の出と日の入り・滞在ごとの天気を足した日。 */
+  /** [FakeDays.normalDay] に、見出しの天気と滞在ごとの天気を足した日。 */
   val weatherDay: DayState by lazy {
     val day = FakeDays.normalDay
     val stays = day.timeline!!.stays
@@ -26,7 +25,6 @@ object HeaderDays {
     day.copy(
       weather = DayWeather(61, 14.6, 8.2),
       stayWeather = stays.mapIndexed { i, s -> s.startMs to HourWeather(s.startMs, temperatures[i], codes[i]) }.toMap(),
-      sun = SunTimes.of(FakeDays.date, 35.0, 139.0, zone),
     )
   }
 
@@ -61,7 +59,6 @@ object HeaderDays {
           home.startMs to HourWeather(home.startMs, weather.minC, weather.code),
           park.startMs to HourWeather(park.startMs, weather.maxC, weather.code),
         ),
-      sun = SunTimes.of(date, 35.0, 139.0, zone),
     )
   }
 }

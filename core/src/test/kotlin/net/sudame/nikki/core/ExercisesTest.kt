@@ -1,6 +1,9 @@
 package net.sudame.nikki.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExercisesTest {
@@ -12,7 +15,8 @@ class ExercisesTest {
   private fun move(
     from: Long,
     to: Long,
-  ) = DayMove(Move(from, to, emptyList()), listOf(Leg(from, to, MoveMode.WALK, emptyList(), 0)), steps = 0)
+    mode: MoveMode = MoveMode.WALK,
+  ) = DayMove(Move(from, to, emptyList()), listOf(Leg(from, to, mode, emptyList(), 0)), steps = 0)
 
   private fun gap(
     from: Long,
@@ -25,117 +29,127 @@ class ExercisesTest {
     title: String? = null,
   ) = Exercise(ExerciseKind.RUNNING, title, from, to)
 
-  private fun arrange(
-    exercises: List<Exercise>,
-    traces: List<DayTrace> = emptyList(),
-  ) = Exercises.arrange(DAY, TOKYO, exercises, traces)
+  private fun forDay(exercises: List<Exercise>) = Exercises.forDay(DAY, TOKYO, exercises)
 
-  @Test
-  fun `時刻が重なる滞在に添える`() {
-    val gym = Exercise(ExerciseKind.STRENGTH, null, at(10), at(11))
-    val result = arrange(listOf(gym), listOf(stay(at(9), at(12))))
-    assertEquals(mapOf(at(9) to listOf(gym)), result.byRow)
-    assertEquals(emptyList<Exercise>(), result.unmatched)
-  }
-
-  @Test
-  fun `移動にも添える`() {
-    val jog = run(at(7), at(7, 40))
-    val result = arrange(listOf(jog), listOf(stay(at(4), at(6, 55)), move(at(6, 55), at(7, 45)), stay(at(7, 45), at(12))))
-    assertEquals(mapOf(at(6, 55) to listOf(jog)), result.byRow)
-  }
-
-  @Test
-  fun `行にした記録なしにも添える`() {
-    val jog = run(at(7), at(7, 40))
-    val result = arrange(listOf(jog), listOf(stay(at(5), at(6)), gap(at(6), at(8)), stay(at(8), at(9))))
-    assertEquals(mapOf(at(6) to listOf(jog)), result.byRow)
-  }
-
-  @Test
-  fun `重なりがいちばん長い行に添え、同じ長さなら早い行に添える`() {
-    val longer = run(at(9, 30), at(10, 30))
-    val even = run(at(11), at(13))
-    val traces = listOf(stay(at(9), at(9, 45)), move(at(9, 45), at(12)), stay(at(12), at(15)))
-    val result = arrange(listOf(longer, even), traces)
-    assertEquals(mapOf(at(9, 45) to listOf(longer, even)), result.byRow)
-  }
-
-  @Test
-  fun `重なる行がなければ見出しに回す`() {
-    val jog = run(at(20), at(20, 30))
-    val result = arrange(listOf(jog), listOf(stay(at(9), at(12))))
-    assertEquals(emptyMap<Long, List<Exercise>>(), result.byRow)
-    assertEquals(listOf(jog), result.unmatched)
-  }
-
-  @Test
-  fun `行のない日はすべて見出しに回す`() {
-    val jog = run(at(7), at(7, 40))
-    assertEquals(listOf(jog), arrange(listOf(jog)).unmatched)
-  }
+  private fun line(
+    exercise: Exercise,
+    trace: DayTrace = stay(at(4), at(23)),
+  ) = Exercises.line(exercise, trace, DAY, TOKYO)?.text
 
   @Test
   fun `4時をまたぐ運動はどちらの日にも出す`() {
     val night = run(at(3, 30, DAY.plusDays(1)), at(4, 30, DAY.plusDays(1)))
-    val today = Exercises.arrange(DAY, TOKYO, listOf(night), emptyList())
-    val next = Exercises.arrange(DAY.plusDays(1), TOKYO, listOf(night), emptyList())
-    assertEquals(listOf(night), today.unmatched)
-    assertEquals(listOf(night), next.unmatched)
+    assertEquals(listOf(night), Exercises.forDay(DAY, TOKYO, listOf(night)))
+    assertEquals(listOf(night), Exercises.forDay(DAY.plusDays(1), TOKYO, listOf(night)))
   }
 
   @Test
   fun `日の窓にかからない運動と長さのない運動は出さない`() {
-    val before = run(at(2), at(3))
-    val touching = run(at(3), at(4))
-    val empty = run(at(10), at(10))
-    val reversed = run(at(11), at(10))
-    assertEquals(DayExercises(), arrange(listOf(before, touching, empty, reversed)))
-  }
-
-  @Test
-  fun `同じ種類と時刻の運動は 1 つにまとめ、題名のあるものを残す`() {
-    val plain = run(at(7), at(7, 40))
-    val titled = run(at(7), at(7, 40), title = "朝の一周")
-    val walk = Exercise(ExerciseKind.WALKING, null, at(7), at(7, 40))
-    val result = arrange(listOf(plain, titled, walk))
-    assertEquals(listOf(titled, walk), result.unmatched)
+    assertEquals(emptyList<Exercise>(), forDay(listOf(run(at(2), at(3)), run(at(3), at(4)), run(at(10), at(10)), run(at(11), at(10)))))
   }
 
   @Test
   fun `時刻の順に並べる`() {
     val late = run(at(18), at(18, 30))
     val early = run(at(7), at(7, 30))
-    assertEquals(listOf(early, late), arrange(listOf(late, early)).unmatched)
+    assertEquals(listOf(early, late), forDay(listOf(late, early)))
+  }
+
+  @Test
+  fun `同じ種類で大きく重なる運動は 1 つにまとめ、両方を覆う時間にする`() {
+    val watch = run(at(7), at(7, 40))
+    val phone = run(at(7, 0) + 8_000, at(7, 40) + 5_000, title = "朝の一周")
+    assertEquals(listOf(run(at(7), at(7, 40) + 5_000, "朝の一周")), forDay(listOf(watch, phone)))
+  }
+
+  @Test
+  fun `重なりが短いほうの半分に満たない運動と、種類の違う運動はまとめない`() {
+    val first = run(at(7), at(8))
+    val second = run(at(7, 45), at(8, 45))
+    val walk = Exercise(ExerciseKind.WALKING, null, at(7, 10), at(8))
+    assertEquals(listOf(first, walk, second), forDay(listOf(second, walk, first)))
+  }
+
+  @Test
+  fun `重なりがいちばん長い行に添え、同じ長さなら早い行に添える`() {
+    val longer = run(at(9, 30), at(10, 30))
+    val even = run(at(11), at(13))
+    val rows = listOf(stay(at(9), at(9, 45)), move(at(9, 45), at(12)), stay(at(12), at(15)))
+    assertEquals(listOf(emptyList(), listOf(longer, even), emptyList()), Exercises.attach(rows, listOf(longer, even)))
+  }
+
+  @Test
+  fun `行にした記録なしにも添える`() {
+    val jog = run(at(7), at(7, 40))
+    val rows = listOf(stay(at(5), at(6)), gap(at(6), at(8)), stay(at(8), at(9)))
+    assertEquals(listOf(emptyList(), listOf(jog), emptyList()), Exercises.attach(rows, listOf(jog)))
+  }
+
+  @Test
+  fun `どの行にも重ならない運動は時刻のいちばん近い行に添える`() {
+    val evening = run(at(20), at(20, 30))
+    val rows = listOf(stay(at(9), at(12)), move(at(12), at(12, 30)), stay(at(12, 30), at(19)))
+    assertEquals(listOf(emptyList(), emptyList(), listOf(evening)), Exercises.attach(rows, listOf(evening)))
+  }
+
+  @Test
+  fun `同じ手段の区切りが半分以上を覆う移動では、運動の行を足さない`() {
+    val jog = run(at(7), at(7, 40))
+    val ran = move(at(6, 50), at(7, 35), MoveMode.RUN)
+    assertTrue(Exercises.covered(jog, ran))
+    assertNull(line(jog, ran))
+  }
+
+  @Test
+  fun `移動で言い尽くされた運動も、題名があれば題名だけを添える`() {
+    val jog = run(at(7), at(7, 40), title = "朝の一周")
+    assertEquals("朝の一周", line(jog, move(at(6, 50), at(7, 35), MoveMode.RUN)))
+  }
+
+  @Test
+  fun `手段の違う移動や、覆う時間が半分に満たない移動では運動の行を出す`() {
+    val jog = run(at(7), at(8))
+    assertFalse(Exercises.covered(jog, move(at(7), at(8), MoveMode.WALK)))
+    assertFalse(Exercises.covered(jog, move(at(7), at(7, 20), MoveMode.RUN)))
+    assertFalse(Exercises.covered(jog, stay(at(7), at(8))))
+    assertFalse(Exercises.covered(Exercise(ExerciseKind.SWIMMING, null, at(7), at(8)), move(at(7), at(8))))
+    assertEquals("7:00〜8:00 ランニング", line(jog, move(at(7), at(8), MoveMode.WALK)))
+  }
+
+  @Test
+  fun `ハイキングとウォーキングは徒歩の移動で言い尽くされる`() {
+    val walk = move(at(7), at(8), MoveMode.WALK)
+    assertTrue(Exercises.covered(Exercise(ExerciseKind.WALKING, null, at(7), at(8)), walk))
+    assertTrue(Exercises.covered(Exercise(ExerciseKind.HIKING, null, at(7), at(8)), walk))
+    assertTrue(Exercises.covered(Exercise(ExerciseKind.CYCLING, null, at(7), at(8)), move(at(7), at(8), MoveMode.BICYCLE)))
   }
 
   @Test
   fun `時刻と種類を 1 行で書く`() {
-    assertEquals("7:00〜7:40 ランニング", Exercises.text(run(at(7), at(7, 40)), DAY, TOKYO))
+    assertEquals("7:00〜7:40 ランニング", line(run(at(7), at(7, 40))))
   }
 
   @Test
   fun `題名があれば種類のあとに添える`() {
-    assertEquals("7:00〜7:40 ランニング · 朝の一周", Exercises.text(run(at(7), at(7, 40), " 朝の一周 "), DAY, TOKYO))
+    assertEquals("7:00〜7:40 ランニング · 朝の一周", line(run(at(7), at(7, 40), " 朝の一周 ")))
   }
 
   @Test
   fun `空の題名と種類と同じ題名は添えない`() {
-    assertEquals("7:00〜7:40 ランニング", Exercises.text(run(at(7), at(7, 40), "  "), DAY, TOKYO))
-    assertEquals("7:00〜7:40 ランニング", Exercises.text(run(at(7), at(7, 40), "ランニング"), DAY, TOKYO))
+    assertEquals("7:00〜7:40 ランニング", line(run(at(7), at(7, 40), "  ")))
+    assertEquals("7:00〜7:40 ランニング", line(run(at(7), at(7, 40), "ランニング")))
   }
 
   @Test
   fun `日をまたぐ運動は日の外の側の時刻を省く`() {
     val night = run(at(3, 30, DAY.plusDays(1)), at(4, 30, DAY.plusDays(1)))
-    assertEquals("27:30〜 ランニング", Exercises.text(night, DAY, TOKYO))
-    assertEquals("〜4:30 ランニング", Exercises.text(night, DAY.plusDays(1), TOKYO))
+    assertEquals("27:30〜 ランニング", line(night))
+    assertEquals("〜4:30 ランニング", Exercises.line(night, stay(at(4), at(23)), DAY.plusDays(1), TOKYO)?.text)
   }
 
   @Test
   fun `日をまるごと覆う運動は終日とする`() {
-    val long = run(at(3), at(5, date = DAY.plusDays(1)))
-    assertEquals("終日 ランニング", Exercises.text(long, DAY, TOKYO))
+    assertEquals("終日 ランニング", line(run(at(3), at(5, date = DAY.plusDays(1)))))
   }
 
   @Test

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -25,9 +26,7 @@ import com.github.takahirom.roborazzi.captureScreenRoboImage
 import net.sudame.nikki.core.DayGap
 import net.sudame.nikki.core.Exercise
 import net.sudame.nikki.core.ExerciseKind
-import net.sudame.nikki.core.Exercises
 import net.sudame.nikki.core.Note
-import net.sudame.nikki.core.TimelineRows
 import net.sudame.nikki.core.TraceRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -279,31 +278,56 @@ class TodayScreenTest {
     compose.onNodeWithText("就寝 24:40").assertExists()
   }
 
+  /** 日の出は滞在を割らずに、朝の自宅の行に起床と同じ 1 行で、時刻の順に添える。見出しには出さない。 */
   @Test
-  fun exercisesAppearInTheOverlappingRowsAndTheRestUnderTheHeader() {
+  fun sunriseJoinsTheWakeLineInsideTheMorningStay() {
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.fullDay), noTodayActions) }
+
+    compose.onNode(hasText("日の出 5:", substring = true) and hasText("· 起床 7:10（6時間30分）", substring = true)).assertIsDisplayed()
+    compose.onNodeWithText("〜8:10 · 4時間10分").assertIsDisplayed()
+    // 日の出は行の 1 か所だけに出て、見出しには出ない
+    compose.onAllNodesWithText("日の出", substring = true).assertCountEquals(1)
+  }
+
+  @Test
+  fun exercisesAppearInTheOverlappingRowsWithoutRepeatingTheMove() {
     compose.setScreen { TodayScreen(FakeDays.state(FakeDays.exerciseDay), noTodayActions) }
 
-    // 見出しの下（どの行にも重ならない運動）
+    // ランの移動に重なるランは、題名だけを添える。徒歩に重なるウォーキングは何も出さない
+    compose.onNodeWithText("朝の一周").assertIsDisplayed()
+    compose.onAllNodesWithText("ランニング", substring = true).assertCountEquals(0)
+    compose.onAllNodesWithText("ウォーキング", substring = true).assertCountEquals(0)
+    // 体育館では予定と運動を時刻の順に並べる
+    val list = compose.onNode(hasScrollToIndexAction())
+    list.performScrollToNode(hasText("10:30〜11:30 体験レッスン"))
+    val first =
+      compose
+        .onNodeWithText("9:20〜9:30 受付で会員証を受け取る", useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .positionInRoot.y
+    val gym =
+      compose
+        .onNodeWithText("9:30〜10:15 筋トレ", useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .positionInRoot.y
+    val last =
+      compose
+        .onNodeWithText("10:30〜11:30 体験レッスン", useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .positionInRoot.y
+    assertTrue(first < gym && gym < last)
+    // 夜の水泳は記録なしの行に添える
+    list.performScrollToNode(hasText("20:00〜20:45 水泳"))
     compose.onNodeWithText("20:00〜20:45 水泳").assertIsDisplayed()
-    // 移動の行と、予定のある滞在の行
-    compose.onNodeWithText("6:55〜7:30 ランニング · 朝の一周").assertIsDisplayed()
-    val list = compose.onNode(hasScrollAction())
-    list.performScrollToNode(hasText("9:00〜10:00 筋トレ"))
-    compose.onNodeWithText("9:00〜10:00 筋トレ").assertIsDisplayed()
-    compose.onNodeWithText("9:00〜9:30 体験レッスン").assertIsDisplayed()
   }
 
   @Test
   fun exerciseDuringAShownGapAppearsInTheGapRow() {
-    val day = FakeDays.gapDay
     val walk = Exercise(ExerciseKind.WALKING, null, FakeDays.at(11), FakeDays.at(12))
-    val exercises = Exercises.arrange(day.date, FakeDays.zone, listOf(walk), TimelineRows.shown(day.timeline!!.traces))
-    compose.setScreen { TodayScreen(FakeDays.state(day.copy(exercises = exercises)), noTodayActions) }
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.gapDay.copy(exercises = listOf(walk))), noTodayActions) }
 
-    compose.onNode(hasScrollAction()).performScrollToNode(hasText("11:00〜12:00 ウォーキング"))
+    compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("11:00〜12:00 ウォーキング"))
     compose.onNodeWithText("11:00〜12:00 ウォーキング").assertIsDisplayed()
-    // 記録なしの行に添えたので、見出しの下には出ない
-    assertEquals(listOf(FakeDays.at(10, 40)), exercises.byRow.keys.toList())
   }
 
   @Test

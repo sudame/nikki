@@ -24,7 +24,7 @@ import net.sudame.nikki.core.ShownOnly
 import net.sudame.nikki.core.SleepMark
 import net.sudame.nikki.core.SleepMarkKind
 import net.sudame.nikki.core.Stay
-import net.sudame.nikki.core.TimelineRows
+import net.sudame.nikki.core.SunMarks
 import net.sudame.nikki.core.YearsAgoGlance
 import net.sudame.nikki.sources.PlaceName
 import java.time.LocalDate
@@ -225,33 +225,6 @@ object FakeDays {
     )
   }
 
-  /**
-   * 運動のある日。朝のランは移動に、筋トレは予定のある滞在に重なり、夜の水泳はどの行にも重ならないので見出しの下に出る。
-   * 運動の添え方は画面と同じ決まり（`Exercises.arrange`）で決める。
-   */
-  val exerciseDay: DayState by lazy {
-    val morning = stay(at(4), at(6, 50), place = known("自宅"))
-    val run = move(at(6, 50), at(7, 35), MoveMode.RUN, 0.01, steps = 5_200)
-    val back = stay(at(7, 35), at(8, 30), place = known("自宅"))
-    val walk = move(at(8, 30), at(8, 45), MoveMode.WALK, 0.005, steps = 1_300)
-    val gym = stay(at(8, 45), at(12), dLat = 0.005, dLon = 0.005, place = known("体育館"), steps = 400)
-    val hourly = List(24) { h -> mapOf(2 to 5_200L, 4 to 1_300L, 5 to 400L)[h] ?: 0L }
-    val timeline = timeline(listOf(morning, run, back, walk, gym), hourly)
-    val exercises =
-      listOf(
-        Exercise(ExerciseKind.RUNNING, "朝の一周", at(6, 55), at(7, 30)),
-        Exercise(ExerciseKind.STRENGTH, null, at(9), at(10)),
-        Exercise(ExerciseKind.SWIMMING, null, at(20), at(20, 45)),
-      )
-    DayState(
-      date = date,
-      timeline = timeline,
-      dayNoteLoaded = true,
-      events = DayEvents(byStay = mapOf(gym.startMs to listOf(CalendarEvent(ShownOnly("体験レッスン"), at(9), at(9, 30))))),
-      exercises = Exercises.arrange(date, zone, exercises, TimelineRows.shown(timeline.traces)),
-    )
-  }
-
   /** 場所や路線の名前がとても長い日。折り返しと省略を見る。 */
   val longNamesDay: DayState by lazy {
     val own = stay(at(7), at(9), place = known("とても長い名前を付けてしまった、川沿いの公園の東側にある大きなけやきの木の下のベンチ"))
@@ -381,6 +354,116 @@ object FakeDays {
       timeline = timeline(listOf(home, walk, office, lost, park, back, night), hourly, notes = listOf(Note(2, at(10, 40), at(13, 20), "電池が切れていた"))),
       names = mapOf(park.startMs to PlaceName(ShownOnly("みどり公園"), fromGoogle = true)),
       dayNoteLoaded = true,
+    )
+  }
+
+  /**
+   * 全部入りの日。日の出・日の入り・起床・就寝・予定・写真・一言・電車の移動・記録なしがある。
+   * 日の出は朝の自宅の滞在の途中に、日の入りは公園の滞在の途中に入る。どちらも滞在を割らずに、滞在の行に起床や就寝と同じ 1 行で添える。
+   * 日の出と日の入りは、足どりの地点から実際に求める（[SunMarks]）。
+   */
+  val fullDay: DayState by lazy {
+    val morning = stay(at(4), at(8, 10), place = known("自宅"))
+    val go =
+      trip(
+        at(8, 10),
+        LegSpec(10, MoveMode.WALK, 0.006, steps = 1_100),
+        LegSpec(22, MoveMode.TRAIN, 0.06, rail = RailRoute(listOf("さくら線"), listOf(listOf("みなみ台"), listOf("きた浜")))),
+        LegSpec(8, MoveMode.WALK, 0.004, steps = 800),
+      )
+    val office = stay(go.endMs, at(12, 30), dLat = 0.07, dLon = 0.07, place = known("仕事場"), steps = 300)
+    val lost = gap(at(12, 30), at(14, 30))
+    val park = stay(at(14, 30), at(18, 40), dLat = 0.06, dLon = 0.05, steps = 1_200)
+    val back = move(at(18, 40), at(19, 10), MoveMode.VEHICLE, 0.06)
+    val night = stay(at(19, 10), at(28), place = known("自宅"))
+    val hourly = List(24) { h -> mapOf(4 to 1_900L, 5 to 300L, 10 to 1_200L)[h] ?: 0L }
+    val day =
+      timeline(
+        listOf(morning, go, office, lost, park, back, night),
+        hourly,
+        notes = listOf(Note(3, at(12, 30), at(15), "スマホを家に忘れていた")),
+        photos = listOf(Photo(11, at(8, 30)), Photo(12, at(17, 50)), Photo(13, at(17, 55))),
+      )
+    DayState(
+      date = date,
+      timeline = day,
+      names = mapOf(park.startMs to PlaceName(ShownOnly("みどり公園"), fromGoogle = true)),
+      dayNoteLoaded = true,
+      sleep = listOf(wake, bed),
+      sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
+      events =
+        DayEvents(
+          allDay = listOf(CalendarEvent(ShownOnly("資源ごみの日"), 0, 0, allDay = true)),
+          byStay = mapOf(office.startMs to listOf(CalendarEvent(ShownOnly("朝会"), at(9), at(9, 30)))),
+        ),
+    )
+  }
+
+  /**
+   * 運動もある全部入りの日。日の出・日の入り・起床・就寝・予定・運動・写真・ランの移動がある。
+   * - 朝のランは、ウォッチとスマホが数秒ずれて同じランを書いたものを 1 つにまとめる。ランの移動で言い尽くされるので、題名だけを添える。
+   * - 駅までの徒歩に重なる自動記録のウォーキングは、徒歩の移動で言い尽くされ、題名もないので何も出さない。
+   * - 体育館では、筋トレと予定を時刻の順に混ぜて並べる。
+   * - 夜の水泳は、行にした記録なしに添える。
+   * 運動の添え方は画面と同じ決まり（`Exercises.forDay`・`TimelineRows`）で決める。
+   */
+  val exerciseDay: DayState by lazy {
+    val morning = stay(at(4), at(7, 20), place = known("自宅"))
+    val run = move(at(7, 20), at(8), MoveMode.RUN, 0.01, steps = 5_200)
+    val back = stay(at(8), at(9), place = known("自宅"))
+    val walk = move(at(9), at(9, 15), MoveMode.WALK, 0.005, steps = 1_300)
+    val gym = stay(at(9, 15), at(12, 30), dLat = 0.005, dLon = 0.005, place = known("体育館"), steps = 400)
+    val bus = move(at(12, 30), at(13), MoveMode.VEHICLE, 0.03)
+    val park = stay(at(13), at(18, 40), dLat = 0.03, dLon = 0.02, steps = 900)
+    val home = move(at(18, 40), at(19, 5), MoveMode.VEHICLE, 0.03)
+    val lost = gap(at(19, 5), at(21))
+    val night = stay(at(21), at(28), place = known("自宅"))
+    val hourly = List(24) { h -> mapOf(3 to 5_200L, 5 to 1_300L, 6 to 400L, 10 to 900L)[h] ?: 0L }
+    val day =
+      timeline(
+        listOf(morning, run, back, walk, gym, bus, park, home, lost, night),
+        hourly,
+        photos = listOf(Photo(21, at(10, 20)), Photo(22, at(17, 30))),
+      )
+    val exercises =
+      listOf(
+        Exercise(ExerciseKind.RUNNING, null, at(7, 22), at(7, 58)),
+        Exercise(ExerciseKind.RUNNING, "朝の一周", at(7, 22) + 4_000, at(7, 58) + 3_000),
+        Exercise(ExerciseKind.WALKING, null, at(9, 1), at(9, 14)),
+        Exercise(ExerciseKind.STRENGTH, null, at(9, 30), at(10, 15)),
+        Exercise(ExerciseKind.SWIMMING, null, at(20), at(20, 45)),
+      )
+    DayState(
+      date = date,
+      timeline = day,
+      dayNoteLoaded = true,
+      sleep = listOf(SleepMark(at(6, 50), SleepMarkKind.WAKE, sleptMs = 420 * 60_000L), bed),
+      sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
+      events =
+        DayEvents(
+          allDay = listOf(CalendarEvent(ShownOnly("資源ごみの日"), 0, 0, allDay = true)),
+          byStay =
+            mapOf(
+              gym.startMs to
+                listOf(
+                  CalendarEvent(ShownOnly("受付で会員証を受け取る"), at(9, 20), at(9, 30)),
+                  CalendarEvent(ShownOnly("体験レッスン"), at(10, 30), at(11, 30)),
+                ),
+            ),
+        ),
+      exercises = Exercises.forDay(date, zone, exercises),
+    )
+  }
+
+  /** 1 日じゅう家にいた日。日の出・起床・日の入り・就寝の 4 つが、1 つの滞在の行に入る。 */
+  val homeDay: DayState by lazy {
+    val day = timeline(listOf(stay(at(4), at(28), place = known("自宅"))))
+    DayState(
+      date = date,
+      timeline = day,
+      dayNoteLoaded = true,
+      sleep = listOf(wake, bed),
+      sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
     )
   }
 }
