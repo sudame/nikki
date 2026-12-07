@@ -319,7 +319,7 @@ object FakeDays {
     )
   }
 
-  /** 自宅で起きて出かけ、帰って寝た日。起床は朝の自宅の滞在に、就寝は夜の自宅の滞在に出る。 */
+  /** 自宅で起きて出かけ、帰って寝た日。起床は朝の自宅の滞在の下に、就寝は夜の自宅の滞在の下に、細い行で出る。 */
   val wake = SleepMark(at(7, 10), SleepMarkKind.WAKE, sleptMs = 390 * 60_000L)
   val bed = SleepMark(at(24, 40), SleepMarkKind.BED)
   val sleepDay: DayState by lazy {
@@ -335,7 +335,7 @@ object FakeDays {
     )
   }
 
-  /** 位置の記録はないが、眠りの記録だけある日。添える行がないので、単独の 1 行で出る。 */
+  /** 位置の記録はないが、眠りの記録だけある日。並べる先の行がないので、細い行だけが並ぶ。 */
   val sleepOnlyDay: DayState by lazy {
     DayState(date = date, timeline = timeline(emptyList()), dayNoteLoaded = true, sleep = listOf(wake, bed))
   }
@@ -362,7 +362,7 @@ object FakeDays {
 
   /**
    * 全部入りの日。日の出・日の入り・雨の降り始めとやみ・天気・起床・就寝・予定・写真・一言・電車の移動・記録なしがある。
-   * 日の出は朝の自宅の滞在の途中に、日の入りは公園の滞在の途中に入る。どちらも滞在を割らずに、滞在の行に起床や就寝と同じ 1 行で添える。
+   * 日の出は朝の自宅の滞在の途中に、日の入りは公園の滞在の途中に入る。どちらも滞在を割らずに、滞在の行のすぐ下に、起床や就寝と同じ細い行で並ぶ。
    * 雨は朝の 6 時に降り出し、8 時の 1 時間だけの晴れ間をまたいで 10 時にやむ。夕方は 17 時の 1 時間だけ降る。
    * 日の出と日の入り、雨の降り始めとやみは、足どりの地点と毎時の天気から実際に求める（[SunMarks]・[RainMarks]）。
    * 天気と気温は作りもので、どこかの実際の観測値ではない。
@@ -426,7 +426,7 @@ object FakeDays {
     )
   }
 
-  /** 1 日じゅう家にいた日。日の出・起床・日の入り・就寝の 4 つが、1 つの滞在の行に入る。 */
+  /** 1 日じゅう家にいた日。日の出・起床・日の入り・就寝の 4 つが、1 つの滞在の行の下に並ぶ。 */
   val homeDay: DayState by lazy {
     val day = timeline(listOf(stay(at(4), at(28), place = known("自宅"))))
     DayState(
@@ -434,6 +434,21 @@ object FakeDays {
       timeline = day,
       dayNoteLoaded = true,
       sleep = listOf(wake, bed),
+      sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
+    )
+  }
+
+  /** 記録が朝の 7 時から始まる日。それより前の日の出は最初の行の上に、起床はその行の下に並ぶ。 */
+  val lateStartDay: DayState by lazy {
+    val late = stay(at(7), at(12), place = known("自宅"))
+    val out = move(at(12), at(12, 20), MoveMode.WALK, 0.008)
+    val park = stay(at(12, 20), at(15), dLat = 0.008, dLon = 0.008)
+    val day = timeline(listOf(gap(at(4), at(7)), late, out, park, gap(at(15), at(28))))
+    DayState(
+      date = date,
+      timeline = day,
+      dayNoteLoaded = true,
+      sleep = listOf(wake),
       sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
     )
   }

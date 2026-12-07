@@ -63,66 +63,56 @@ object Format {
   }
 
   /**
-   * 「日の出 6:41 · 雨 6〜9時ごろ · 起床 7:10（6時間30分）」。渡した順に並べる。点がなければ空。
-   * 雨の降り始めのすぐ後にやみが続けば、「雨 6〜9時ごろ」と 1 つにまとめる。
+   * 点のできごとを、タイムラインの細い行 1 つずつの時刻と言葉にする。渡した順に並べる。
+   * 雨の降り始めのすぐ後にやみが続けば、「17時ごろ 雨（18時ごろまで）」と 1 行にまとめる。
    */
-  fun marks(
+  fun markLines(
     marks: List<TimeMark>,
     date: LocalDate,
     zone: ZoneId,
-  ): String = markParts(marks, date, zone).joinToString(" · ")
-
-  /**
-   * 点を 1 つずつ書いた並び。雨の降り始めのすぐ後にやみが続けば、「雨 17〜18時ごろ」と 1 つにまとめる。
-   * 画面では、この 1 つずつの間でだけ折り返す。
-   */
-  fun markParts(
-    marks: List<TimeMark>,
-    date: LocalDate,
-    zone: ZoneId,
-  ): List<String> {
-    val parts = mutableListOf<String>()
+  ): List<MarkText> {
+    val lines = mutableListOf<MarkText>()
     var i = 0
     while (i < marks.size) {
       val mark = marks[i]
       val next = marks.getOrNull(i + 1)
       if (mark is RainMark && mark.kind == RainMarkKind.START && next is RainMark && next.kind == RainMarkKind.STOP) {
-        parts += rainSpan(mark.timeMs, next.timeMs, mark.snow, next.snow, date, zone)
+        lines += rainSpan(mark.timeMs, next.timeMs, mark.snow, next.snow, date, zone)
         i += 2
       } else {
-        parts += mark(mark, date, zone)
+        lines += markLine(mark, date, zone)
         i += 1
       }
     }
-    return parts
+    return lines
   }
 
-  /** 点 1 つ。「日の出 6:41」「起床 7:10（6時間30分）」「雨 6時ごろから」。 */
-  fun mark(
+  /** 点 1 つ。「6:41 日の出」「7:10 起床（6時間30分）」「6時ごろ 雨が降り出す」。 */
+  private fun markLine(
     mark: TimeMark,
     date: LocalDate,
     zone: ZoneId,
-  ): String {
+  ): MarkText {
     val time = clock(mark.timeMs, date, zone)
     return when (mark) {
       is SleepMark -> {
         when (mark.kind) {
-          SleepMarkKind.BED -> "就寝 $time"
-          SleepMarkKind.WAKE -> "起床 $time" + (mark.sleptMs?.let { "（${duration(it)}）" } ?: "")
+          SleepMarkKind.BED -> MarkText(time, "就寝")
+          SleepMarkKind.WAKE -> MarkText(time, "起床" + (mark.sleptMs?.let { "（${duration(it)}）" } ?: ""))
         }
       }
 
       is SunMark -> {
         when (mark.kind) {
-          SunMarkKind.SUNRISE -> "日の出 $time"
-          SunMarkKind.SUNSET -> "日の入り $time"
+          SunMarkKind.SUNRISE -> MarkText(time, "日の出")
+          SunMarkKind.SUNSET -> MarkText(time, "日の入り")
         }
       }
 
       is RainMark -> {
         when (mark.kind) {
-          RainMarkKind.START -> "${rainWord(mark.snow)} ${hour(mark.timeMs, date, zone)}時ごろから"
-          RainMarkKind.STOP -> "${rainWord(mark.snow)} ${hour(mark.timeMs, date, zone)}時ごろまで"
+          RainMarkKind.START -> MarkText(about(mark.timeMs, date, zone), "${rainWord(mark.snow)}が降り出す")
+          RainMarkKind.STOP -> MarkText(about(mark.timeMs, date, zone), "${rainWord(mark.snow)}がやむ")
           RainMarkKind.SPAN -> rainSpan(mark.timeMs, mark.untilMs, mark.snow, mark.untilSnow, date, zone)
         }
       }
@@ -135,7 +125,10 @@ object Format {
    */
   fun unbreakable(text: String): String = GRAPHEME.findAll(text.replace(' ', '\u00A0')).joinToString("\u2060") { it.value }
 
-  /** 「雨 17〜18時ごろ」。 */
+  /**
+   * 「17時ごろ 雨（18時ごろまで）」。始まりだけを時刻の列に出す。
+   * 「17〜18時ごろ」は幅 52dp の時刻の列に入らず、途中で折り返すためである。
+   */
   private fun rainSpan(
     fromMs: Long,
     untilMs: Long,
@@ -143,19 +136,26 @@ object Format {
     untilSnow: Boolean,
     date: LocalDate,
     zone: ZoneId,
-  ): String {
+  ): MarkText {
     val from = hour(fromMs, date, zone)
     val until = hour(untilMs, date, zone)
     return when {
       // 窓の頭で切った雨は、始まりと終わりが同じ時刻になる
-      fromMs >= untilMs -> "${rainWord(untilSnow)} ${until}時ごろまで"
+      fromMs >= untilMs -> MarkText(about(untilMs, date, zone), "${rainWord(untilSnow)}がやむ")
 
       // 夏時間の戻りで同じ時が 2 回来る日は、1 時間の雨の始まりと終わりが同じ時の文字列になる
-      from == until -> "${rainWord(fromSnow, untilSnow)} ${until}時ごろ"
+      from == until -> MarkText("${until}時ごろ", rainWord(fromSnow, untilSnow))
 
-      else -> "${rainWord(fromSnow, untilSnow)} $from〜${until}時ごろ"
+      else -> MarkText("${from}時ごろ", "${rainWord(fromSnow, untilSnow)}（${until}時ごろまで）")
     }
   }
+
+  /** 「6時ごろ」。 */
+  private fun about(
+    timeMs: Long,
+    date: LocalDate,
+    zone: ZoneId,
+  ): String = "${hour(timeMs, date, zone)}時ごろ"
 
   /** 「雨」「雪」。降り始めとやみで違えば「雨と雪」。 */
   private fun rainWord(vararg snow: Boolean): String =
@@ -174,4 +174,13 @@ object Format {
 
   /** 「12月6日（日）」。 */
   fun date(date: LocalDate): String = "${date.monthValue}月${date.dayOfMonth}日（${date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.JAPAN)}）"
+}
+
+/** タイムラインの点のできごとの細い行 1 つ。[time] は左の時刻の列に、[label] は縦線の右に出す。 */
+data class MarkText(
+  val time: String,
+  val label: String,
+) {
+  /** 「6:41 日の出」。読み上げとテストに使う。 */
+  val text: String get() = "$time $label"
 }

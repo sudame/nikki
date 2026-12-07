@@ -6,15 +6,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -269,45 +274,72 @@ class TodayScreenTest {
   }
 
   @Test
-  fun sleepMarksAppearInsideTheStaysAtThoseTimes() {
+  fun sleepMarksAppearAsTheirOwnLines() {
     compose.setScreen { TodayScreen(FakeDays.state(FakeDays.sleepDay), noTodayActions) }
 
-    compose.onNodeWithText("起床 7:10（6時間30分）").assertIsDisplayed()
-    compose.onNodeWithText("就寝 24:40").assertExists()
+    compose.onNodeWithText("7:10 起床（6時間30分）").assertIsDisplayed()
+    compose.onNodeWithText("24:40 就寝").assertExists()
   }
 
-  /** 日の出は滞在を割らずに、朝の自宅の行に起床と同じ 1 行で、時刻の順に添える。見出しには出さない。 */
+  /**
+   * 点のできごとは滞在の行の中に入れず、行のすぐ下に時刻の細い行として 1 つずつ並べる。滞在は割らない。
+   * 並びは、朝の自宅、日の出、雨の降り出し、起床、次の移動の順になる。見出しには出さない。
+   */
   @Test
-  fun sunriseJoinsTheWakeLineInsideTheMorningStay() {
+  fun marksStandAsTheirOwnLinesBelowTheMorningStay() {
     compose.setScreen { TodayScreen(FakeDays.state(FakeDays.fullDay), noTodayActions) }
 
-    compose.onNode(hasText("日の出 5:", substring = true) and hasText("· 起床 7:10（6時間30分）", substring = true)).assertIsDisplayed()
-    compose.onNodeWithText("〜8:10 · 4時間10分").assertIsDisplayed()
-    // 日の出は行の 1 か所だけに出て、見出しには出ない
+    // 滞在の行（押せるまとまり）の中には、点のできごとの言葉が入らない
+    compose.onNode(hasClickAction() and hasText("〜8:10 · 4時間10分")).assert(!hasText("日の出", substring = true))
+    compose.onAllNodes(hasClickAction() and hasText("日の出", substring = true)).assertCountEquals(0)
+    compose.onAllNodes(hasClickAction() and hasText("起床", substring = true)).assertCountEquals(0)
+
+    val stay = compose.onNodeWithText("〜8:10 · 4時間10分").top()
+    val sunrise = compose.onNode(hasText("日の出", substring = true)).top()
+    val rain = compose.onNodeWithText("6時ごろ 雨が降り出す").top()
+    val wake = compose.onNodeWithText("7:10 起床（6時間30分）").top()
+    val move = compose.onAllNodesWithText("8:10").onFirst().top()
+    assertTrue("$stay $sunrise $rain $wake $move", stay < sunrise && sunrise < rain && rain < wake && wake < move)
+    // 日の出は 1 か所だけに出て、見出しには出ない
     compose.onAllNodesWithText("日の出", substring = true).assertCountEquals(1)
   }
 
   /**
-   * 雨の降り始めとやみは、その時刻を含む行に、ほかの点と同じ 1 行で添える。滞在を割らない。
-   * 8 時の 1 時間だけの晴れ間は、雨の続きとしてまとめる。
+   * 雨の降り始めとやみも、ほかの点と同じく細い行で出す。8 時の 1 時間だけの晴れ間は、雨の続きとしてまとめる。
+   * 降り始めのすぐ後にやみが続けば 1 行にまとめ、日の入りとは別の行にする。
    */
   @Test
-  fun rainMarksJoinTheLinesOfTheirRows() {
+  fun rainMarksStandAsTheirOwnLines() {
     compose.setScreen { TodayScreen(FakeDays.state(FakeDays.fullDay), noTodayActions) }
 
     compose.onNodeWithText("天気 Open-Meteo.com").assertIsDisplayed()
-    compose.onNode(hasText("· 雨 6時ごろから · 起床 7:10", substring = true)).assertIsDisplayed()
+    compose.onNodeWithText("6時ごろ 雨が降り出す").assertIsDisplayed()
     compose.onNodeWithText("〜8:10 · 4時間10分").assertIsDisplayed()
-    compose.onNodeWithText("雨 10時ごろまで").assertIsDisplayed()
+    compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("10時ごろ 雨がやむ"))
+    compose.onNodeWithText("10時ごろ 雨がやむ").assertIsDisplayed()
     compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("日の入り", substring = true))
-    compose.onNode(hasText("雨 17〜18時ごろ · 日の入り 18:", substring = true)).assertIsDisplayed()
+    val rain = compose.onNodeWithText("17時ごろ 雨（18時ごろまで）").top()
+    val sunset = compose.onNode(hasText("日の入り", substring = true)).top()
+    assertTrue("$rain $sunset", rain < sunset)
+  }
+
+  /** 記録が始まる前の日の出は、最初の行の上に並べる。時刻の順を崩さない。 */
+  @Test
+  fun marksBeforeTheFirstRecordStandAboveTheFirstRow() {
+    compose.setScreen { TodayScreen(FakeDays.state(FakeDays.lateStartDay), noTodayActions) }
+
+    val sunrise = compose.onNode(hasText("日の出", substring = true)).top()
+    val stay = compose.onNodeWithText("7:00").top()
+    val wake = compose.onNodeWithText("7:10 起床（6時間30分）").top()
+    assertTrue("$sunrise $stay $wake", sunrise < stay && stay < wake)
   }
 
   @Test
-  fun sleepMarksWithoutAnyStayAppearOnTheirOwnLine() {
+  fun sleepMarksWithoutAnyStayAppearOnTheirOwnLines() {
     compose.setScreen { TodayScreen(FakeDays.state(FakeDays.sleepOnlyDay), noTodayActions) }
 
-    compose.onNodeWithText("起床 7:10（6時間30分） · 就寝 24:40").assertIsDisplayed()
+    compose.onNodeWithText("7:10 起床（6時間30分）").assertIsDisplayed()
+    compose.onNodeWithText("24:40 就寝").assertIsDisplayed()
   }
 
   /** 何時間も記録が抜けた間は、移動ではなく「記録なし」の控えめな行で出し、その間を指す一言を添える。日の終わりの記録なしは行にしない。 */
@@ -402,3 +434,6 @@ class TodayScreenTest {
     compose.onNodeWithText("窓ぎわの席で本を読んだ").assertIsDisplayed()
   }
 }
+
+/** ノードの上端の位置。並びの順を比べるのに使う。 */
+private fun SemanticsNodeInteraction.top() = getUnclippedBoundsInRoot().top
