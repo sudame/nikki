@@ -252,17 +252,22 @@ object StayDetector {
     return traces.filterNot { it is Move && it.endMs <= it.startMs }
   }
 
-  private fun moveOf(path: List<LocationPoint>): Move = Move(path.first().timeMs, path.last().timeMs, path)
-
   /**
-   * 記録なしに接する移動。記録なしで切られて短くなるので、同じ時刻に並んだ点を 1 つにする（[oneAtATime]）。
-   * 切られた短い移動では、ずれた点の飛びが道のりと速さを大きく狂わせ、徒歩を乗り物にしたり、乗る前の駅を見失わせたりする。
+   * 移動の経路では、同じ時刻に大きくずれて並んだ点を 1 つにする（[oneAtATime]）。
+   * 滞在の判定の前にはかけない。隣り合う滞在の境目では、前の滞在の終わりの点と次の滞在の始まりの点が同じ時刻に並ぶ。
+   * 片方を捨てると、2 つの滞在の間に、ありもしない移動ができてしまう。
    */
+  private fun moveOf(path: List<LocationPoint>): Move {
+    val points = oneAtATime(path)
+    return Move(points.first().timeMs, points.last().timeMs, points)
+  }
+
+  /** 記録なしに接する移動。 */
   private fun touchingGap(
     path: List<LocationPoint>,
     afterGap: Boolean,
     beforeGap: Boolean,
-  ): Move = moveOf(oneAtATime(path)).copy(afterGap = afterGap, beforeGap = beforeGap)
+  ): Move = moveOf(path).copy(afterGap = afterGap, beforeGap = beforeGap)
 
   /**
    * 渡された点の頭と尻の外は、位置が分からない（記録なし）。最初の足どりが移動なら記録なしの後に、最後の足どりが移動なら記録なしの前にあるとする。
@@ -282,8 +287,10 @@ object StayDetector {
   }
 
   /**
-   * 同じ時刻に別の位置の点が並んでいたら、前後の点にいちばん近い 1 つだけを残す。
+   * 同じ時刻に別の位置の点が並び、その幅が [SAME_TIME_KEEP_M] 以上なら、前後の点にいちばん近い 1 つだけを残す。
    * 取り込んだ Google のタイムラインでは、移動の区間の端の点と経路の点が、同じ時刻に数百 m〜数 km ずれて入ることがある。
+   * 残すと、ずれた点への行き来が道のりと速さを大きく狂わせ、徒歩を時速 8km 超にしたり、乗る前の駅を見失わせたりする。
+   * 書き出しの精度は作り物（滞在と経路で決まった値）なので、精度では選ばない。
    */
   internal fun oneAtATime(path: List<LocationPoint>): List<LocationPoint> {
     val groups =
@@ -292,13 +299,35 @@ object StayDetector {
         groups
       }
     val kept = mutableListOf<LocationPoint>()
+    var before = emptyList<LocationPoint>()
     for ((i, group) in groups.withIndex()) {
-      val before = kept.lastOrNull()
-      val after = groups.getOrNull(i + 1)?.first()
-      kept += group.minBy { p -> listOfNotNull(before, after).sumOf { Geo.distanceM(it, p) } }
+      if (spreadM(group) < SAME_TIME_KEEP_M) {
+        kept += group
+        before = group
+        continue
+      }
+      val after = groups.getOrNull(i + 1).orEmpty()
+      // 前後の組は、組の中でいちばん近い点との距離で見る。組の最初や最後の点だけを見ると、並び順で選ぶ点が変わる
+      val score = { p: LocationPoint ->
+        (before.minOfOrNull { Geo.distanceM(it, p) } ?: 0.0) + (after.minOfOrNull { Geo.distanceM(it, p) } ?: 0.0)
+      }
+      // 距離が同じなら位置で決め、並び順によらないようにする
+      val one = group.minWith(compareBy<LocationPoint>(score).thenBy { it.latitude }.thenBy { it.longitude }.thenBy { it.accuracyM })
+      kept += one
+      before = listOf(one)
     }
     return kept
   }
+
+  private fun spreadM(group: List<LocationPoint>): Double = group.maxOf { a -> group.maxOf { b -> Geo.distanceM(a, b) } }
+
+  /**
+   * 同じ時刻に並んだ点の位置の幅がこれより小さければ、1 つにせずすべて残す。
+   * 駅で短く待った日は、滞在の点が区間の端の時刻にしかなく、そこに経路の点と移動の端の点も近くに並ぶ。
+   * 前後に近い 1 つを選ぶと、駅にいちばん近い滞在の点が捨てられ、乗った駅や降りた駅を見失う。
+   * 残した組は並んだ順のまま経路に入るので、組の点どうしの行き来の分（幅のおよそ 2 倍まで）だけ道のりが延びる。
+   */
+  private const val SAME_TIME_KEEP_M = 400.0
 
   /**
    * 2 つの点の間で記録が抜けていたか。長く空き、動いていた証拠もなく、乗り物で動き続けていたとみなせるほど速く離れてもいなければ、抜けていたとする。

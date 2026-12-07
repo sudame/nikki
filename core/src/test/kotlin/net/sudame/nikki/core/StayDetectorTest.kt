@@ -309,13 +309,78 @@ class StayDetectorTest {
     assertTrue(move.afterGap)
     assertEquals(listOf(at(9, 30), at(9, 31), at(9, 32), at(9, 33), at(9, 40)), move.path.map { it.timeMs })
     assertEquals(600.0, move.distanceM, 5.0)
+  }
 
-    // 記録なしに接しない移動では、点をそのまま残す（記録なしを入れる前と同じ見え方を保つ）
+  @Test
+  fun `記録なしに接しない移動でも、同じ時刻に並んだ点を前後に近い 1 つにする`() {
+    // 8:02 に 2km ずれた点が同じ時刻にもう 1 つ入っている。残すと 4km の回り道になり、徒歩が時速 8km を超える
     val plain =
       still(at(7), at(8)) +
         listOf(point(at(8, 2), northM = 300.0), point(at(8, 2), northM = 2300.0), point(at(8, 4), northM = 600.0)) +
         still(at(8, 6), at(9), northM = 900.0)
-    val kept = StayDetector.traces(plain).filterIsInstance<Move>().single()
-    assertEquals(2, kept.path.count { it.timeMs == at(8, 2) })
+    val move = StayDetector.traces(plain).filterIsInstance<Move>().single()
+    assertEquals(listOf(at(8), at(8, 2), at(8, 4), at(8, 6)), move.path.map { it.timeMs })
+    assertEquals(900.0, move.distanceM, 5.0)
+  }
+
+  @Test
+  fun `同じ時刻に並んだ点の並び順によらず、同じ点を残す`() {
+    // 8:01 と 8:02 に、北へ進む点と、2km 東にずれた点が同じ時刻で入っている。ずれた点どうしは近い
+    val a = point(at(8, 1), northM = 300.0)
+    val aOff = point(at(8, 1), northM = 300.0, eastM = 2000.0)
+    val b = point(at(8, 2), northM = 600.0)
+    val bOff = point(at(8, 2), northM = 600.0, eastM = 1800.0)
+    val end = point(at(8, 3), northM = 900.0)
+    val kept =
+      listOf(listOf(a, aOff), listOf(aOff, a)).flatMap { first ->
+        listOf(listOf(b, bOff), listOf(bOff, b)).map { second -> StayDetector.oneAtATime(first + second + end) }
+      }
+    assertEquals(listOf(a, b, end), kept.distinct().single())
+  }
+
+  @Test
+  fun `同じ時刻に近くに並んだ点は、1 つにせずすべて残す`() {
+    // 8:02 に、駅で待った滞在の点と、200m 離れた移動の端の点が並んでいる。前後の点には移動の端の点の方が近い
+    val stay = point(at(8, 2), northM = 300.0)
+    val edge = point(at(8, 2), northM = 300.0, eastM = 200.0)
+    val path = listOf(point(at(8, 1), eastM = 200.0), stay, edge, point(at(8, 3), northM = 800.0, eastM = 200.0))
+    assertEquals(path, StayDetector.oneAtATime(path))
+  }
+
+  @Test
+  fun `残した組の並び順によらず、次の組で同じ点を選ぶ`() {
+    // 8:01 の 2 点は 280m しか離れていないので両方残る。8:02 は 560m 離れていて、1 つを選ぶ
+    val a = point(at(8, 1), northM = 300.0)
+    val a2 = point(at(8, 1), northM = 300.0, eastM = 280.0)
+    val b = point(at(8, 2), northM = 600.0)
+    val c = point(at(8, 2), northM = 600.0, eastM = 560.0)
+    val end = point(at(8, 3), northM = 900.0, eastM = 400.0)
+    val chosen =
+      listOf(listOf(a, a2), listOf(a2, a)).map { first ->
+        StayDetector.oneAtATime(first + listOf(b, c) + end).filter { it.timeMs == at(8, 2) }
+      }
+    assertEquals(listOf(c), chosen.distinct().single())
+  }
+
+  @Test
+  fun `滞在の端と同じ時刻に別の位置の点があれば、滞在の点を残す`() {
+    // 取り込んだ日は、滞在の終わりの点と移動の始まりの点が同じ時刻に入る。移動の始まりの点が 1km 南にずれている
+    val points =
+      still(at(8), at(9)) +
+        listOf(point(at(9), northM = -1000.0), point(at(9, 5), northM = 400.0)) +
+        still(at(9, 10), at(10), northM = 800.0)
+    val traces = StayDetector.traces(points)
+    assertEquals(listOf(Stay::class, Move::class, Stay::class), traces.map { it::class })
+    assertEquals(800.0, (traces[1] as Move).distanceM, 5.0)
+  }
+
+  @Test
+  fun `隣り合う滞在の境目で同じ時刻に別の位置の点が並んでも、間に移動を作らない`() {
+    // 取り込んだ日は、前の滞在の終わりと次の滞在の始まりが同じ時刻になる。間の移動の区間が書き出しにないこともある
+    val points = still(at(8), at(9)) + still(at(9), at(10), northM = 50_000.0)
+    val traces = StayDetector.traces(points)
+    assertEquals(listOf(Stay::class, Stay::class), traces.map { it::class })
+    assertEquals(at(9), traces[0].endMs)
+    assertEquals(at(9), traces[1].startMs)
   }
 }
