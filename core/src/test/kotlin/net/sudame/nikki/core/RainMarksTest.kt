@@ -196,10 +196,27 @@ class RainMarksTest {
   }
 
   @Test
-  fun `やみの分からない雨のあとは、次の雨の降り始めを出さない`() {
+  fun `やみの分からない雨のあと、晴れが 2 時間しか分からなければ、次の雨の降り始めを出さない`() {
     // 6 時から 8 時に雨、8 時台は分からず（移動中など）、9 時から 11 時は晴れ、11 時台はまた雨
     val codes = day(2..3, 7..7).toMutableList<Int?>().also { it[4] = null }
     assertEquals(listOf(RainMark(at(6), RainMarkKind.START)), marks(codes))
+  }
+
+  @Test
+  fun `やみの分からない雨のあとでも、晴れが 3 時間続いたと分かれば、あとの雨は普通に出す`() {
+    // 自宅で雨、8 時台はどの地点からも遠い電車の中、9 時からは仕事場で、夕方に通り雨
+    val work = WeatherSpot.of(35.0, 139.2)
+    val middle = 139.1
+    val train = Move(at(8, 10), at(9), listOf(LocationPoint(at(8, 10), 35.0, middle, 10f), LocationPoint(at(9), 35.0, middle, 10f)))
+    val traces = listOf(stay(dayStart, at(8, 10), home), train, stay(at(9), dayEnd, work))
+
+    fun hours(vararg wet: Int) = (4..27).map { h -> HourWeather(late(h), 10.0, if (h in wet) RAIN else SUNNY) }
+    val weathers = mapOf(home.key to SpotWeather(home, null, hours(7, 8)), work.key to SpotWeather(work, null, hours(18)))
+    assertEquals(
+      listOf(RainMark(at(6), RainMarkKind.START), RainMark(at(17), RainMarkKind.START), RainMark(at(18), RainMarkKind.STOP)),
+      RainMarks.of(DAY, TOKYO, traces, weathers),
+    )
+    assertEquals("雨 6時ごろから · 雨 17〜18時ごろ", Format.marks(RainMarks.of(DAY, TOKYO, traces, weathers), DAY, TOKYO))
   }
 
   @Test

@@ -29,7 +29,8 @@ data class RainMark(
  * 降り始めは、その直前の 1 時間に降っていなかったと分かっているときだけ出す。
  * やみは、そのあと晴れが [MAX_BREAK_HOURS] 時間を超えて続いたと分かってから出す。
  * 天気の分からない時間の直後から始まった雨は、いつ降り始めたかもいつから降っていたかも分からないので、降り始めもやみも出さない。
- * 降り始めを出してやみを出せなかった雨のあとは、次の雨の降り始めも出さない。やみをはさまずに降り始めが 2 回並ぶためである。
+ * 降り始めを出してやみを出せなかった雨のあとは、晴れが [MAX_BREAK_HOURS] 時間を超えて続いたと分かるまで、次の雨の降り始めも出さない。
+ * 前の雨がまだ続いていたかもしれず、やみをはさまずに降り始めが 2 回並ぶためである。そう分かれば、前の雨はやんだものとして、あとの雨は普通に出す。
  */
 object RainMarks {
   /** これ以下の晴れ間は、雨の続きとみなす。 */
@@ -102,7 +103,11 @@ object RainMarks {
     val marks = mutableListOf<RainMark>()
     // 前の雨の降り始めを出して、やみを出せなかったか。そのあとの雨の降り始めを出すと、やみをはさまずに降り始めが 2 回並ぶ
     var open = false
+    var previousLast = -1
     for (spell in spells) {
+      // 前の雨のあとに、晴れが MAX_BREAK_HOURS を超えて続いたと分かれば、前の雨はどこかでやんでいる。やみの時刻は分からないので出さない
+      if (open && dryLongEnough(hours.subList(previousLast + 1, spell.first))) open = false
+      previousLast = spell.last
       val before = hours.getOrNull(spell.first - 1)
       // 直前の 1 時間に降っていなかったと分かれば、降り始めが分かる
       val started = before?.sky == Sky.DRY && !open
@@ -115,6 +120,16 @@ object RainMarks {
       open = (started || open) && !stopped
     }
     return marks
+  }
+
+  /** 晴れと分かっている 1 時間が、MAX_BREAK_HOURS を超えて続いたところがあるか。 */
+  private fun dryLongEnough(hours: List<Hour>): Boolean {
+    var run = 0
+    for (hour in hours) {
+      run = if (hour.sky == Sky.DRY) run + 1 else 0
+      if (run > MAX_BREAK_HOURS) return true
+    }
+    return false
   }
 
   /** [endMs] までの 1 時間の天気。地点は、その 1 時間の真ん中にいた地点で決める。 */
