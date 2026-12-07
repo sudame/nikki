@@ -418,7 +418,7 @@ object FakeDays {
       dayNoteLoaded = true,
       sleep = listOf(wake, bed),
       sun = SunMarks.of(date, zone, day.traces.map { it.trace }),
-      weather = Weathers.dayOf(day.stays.map { it.trace }, weathers),
+      weather = Weathers.dayOf(date, zone, day.traces.map { it.trace }, weathers, Long.MAX_VALUE),
       rain = RainMarks.of(date, zone, day.traces.map { it.trace }, weathers),
       events =
         DayEvents(

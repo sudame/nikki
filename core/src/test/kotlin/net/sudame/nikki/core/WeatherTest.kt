@@ -161,17 +161,160 @@ class WeatherTest {
     assertNull(Weathers.mainStay(emptyList()))
   }
 
-  @Test
-  fun `見出しの天気を、いちばん長くいた滞在の地点から引く`() {
-    val morning = Stay(at(7), at(8), 35.001, 139.001, emptyList())
-    val work = Stay(at(9), at(17), 35.201, 139.201, emptyList())
-    val far = Stay(at(18), at(19), 36.0, 140.0, emptyList())
-    val home = SpotWeather(WeatherSpot.of(35.0, 139.0), DayWeather(1, 10.0, 2.0), listOf(HourWeather(at(7), 4.0, 1)))
-    val office = SpotWeather(WeatherSpot.of(35.2, 139.2), DayWeather(61, 9.0, 3.0), listOf(HourWeather(at(9), 6.0, 61)))
-    val weathers = listOf(home, office).associateBy { it.spot.key }
+  private val dayStart = DayClock.startOf(DAY, TOKYO)
+  private val dayEnd = DayClock.endOf(DAY, TOKYO)
+  private val home = WeatherSpot.of(35.0, 139.0)
+  private val office = WeatherSpot.of(35.2, 139.2)
 
-    assertEquals(61, Weathers.dayOf(listOf(morning, work, far), weathers)!!.code)
-    assertNull(Weathers.dayOf(listOf(far), weathers))
-    assertNull(Weathers.dayOf(emptyList(), weathers))
+  /** 4 時から i 時間目の 1 時間の天気は、その終わりの時刻に置く。 */
+  private fun hourEnd(i: Int) = dayStart + (i + 1) * 60 * MINUTE
+
+  /** 1 時間ごとの番号を [codes] の順に並べた天気。1 日の値は小雨で、最高 15℃・最低 5℃。 */
+  private fun spotWeather(
+    spot: WeatherSpot,
+    codes: List<Int>,
+    day: DayWeather? = DayWeather(61, 15.0, 5.0),
+  ) = SpotWeather(spot, day, codes.mapIndexed { i, code -> HourWeather(hourEnd(i), 10.0, code) })
+
+  private fun stay(
+    from: Long,
+    to: Long,
+    spot: WeatherSpot,
+  ) = Stay(from, to, spot.latitude, spot.longitude, emptyList())
+
+  private fun headline(
+    traces: List<Trace>,
+    vararg weathers: SpotWeather,
+    nowMs: Long = Long.MAX_VALUE,
+  ) = Weathers.dayOf(DAY, TOKYO, traces, weathers.associateBy { it.spot.key }, nowMs)
+
+  private val allDayHome = listOf(stay(dayStart, dayEnd, home))
+
+  /** 4 時から翌 4 時までの 24 時間分の番号。[spans] の時に始まる 1 時間はその番号、ほかは [other]。 */
+  private fun codes(
+    other: Int,
+    vararg spans: Pair<IntRange, Int>,
+  ): List<Int> = List(24) { i -> spans.firstOrNull { (hours, _) -> 4 + i in hours }?.second ?: other }
+
+  @Test
+  fun `朝だけ降った日は、見出しを晴れにして、雨はタイムラインの点に任せる`() {
+    // 5〜8 時に小雨、あとは晴れ。1 日の値は、いちばん荒れた小雨
+    val weather = spotWeather(home, codes(1, 5..7 to 61))
+    assertEquals(DayWeather(1, 15.0, 5.0), headline(allDayHome, weather))
+    assertEquals("晴れ 最高15℃ 最低5℃", Weathers.dayText(headline(allDayHome, weather)!!))
+    val rain = RainMarks.of(DAY, TOKYO, allDayHome, mapOf(home.key to weather))
+    assertEquals("5時ごろ 雨（8時ごろまで）", markLines(rain))
+  }
+
+  @Test
+  fun `職場にいる昼じゅう降った日は、夜が晴れでも見出しを雨にする`() {
+    // 職場にいる 9〜17 時はずっと雨。通勤の移動は経路の点がなく、天気が分からない。自宅は 1 日じゅう晴れ
+    val traces =
+      listOf(
+        stay(dayStart, at(8), home),
+        Move(at(8), at(9), emptyList()),
+        stay(at(9), at(17), office),
+        Move(at(17), at(18), emptyList()),
+        stay(at(18), dayEnd, home),
+      )
+    val atHome = spotWeather(home, codes(1), DayWeather(1, 18.0, 9.0))
+    val atOffice = spotWeather(office, codes(63), DayWeather(63, 14.0, 8.0))
+    // 昼の 6〜22 時で、雨は 8 時間、晴れは 6 時間。夜も数えると晴れが 14 時間になり、晴れに負ける
+    // 気温は、1 回でいちばん長くいた滞在（自宅の夜）の地点の 1 日の値
+    assertEquals(DayWeather(63, 18.0, 9.0), headline(traces, atHome, atOffice))
+  }
+
+  @Test
+  fun `いなかった地点の雨は数えない`() {
+    val atHome = spotWeather(home, codes(1), DayWeather(1, 18.0, 9.0))
+    val atOffice = spotWeather(office, codes(63), DayWeather(63, 14.0, 8.0))
+    assertEquals(DayWeather(1, 18.0, 9.0), headline(allDayHome, atHome, atOffice))
+    assertEquals(DayWeather(63, 14.0, 8.0), headline(listOf(stay(dayStart, dayEnd, office)), atHome, atOffice))
+  }
+
+  @Test
+  fun `雨の長い日は、見出しも雨にする`() {
+    // 昼の 16 時間のうち、小雨 6 時間と雨 4 時間で、晴れの 6 時間より多い。雨の中では小雨がいちばん多い
+    val weather = spotWeather(home, codes(1, 6..11 to 61, 12..15 to 63), DayWeather(65, 12.0, 7.0))
+    assertEquals(61, headline(allDayHome, weather)!!.code)
+  }
+
+  @Test
+  fun `快晴と晴れはまとめて数え、くもりより多ければ晴れの側にする`() {
+    // 昼は快晴 5 時間、晴れ 4 時間、くもり 7 時間。晴れの側の 9 時間の中では快晴がいちばん多い。夜のくもりは数えない
+    val weather = spotWeather(home, codes(3, 6..10 to 0, 11..14 to 1))
+    assertEquals(0, headline(allDayHome, weather)!!.code)
+  }
+
+  /** 昼の 6〜14 時が [first]、14〜22 時が [second] で、8 時間ずつ並ぶ。夜は [first] だが数えない。 */
+  private fun tie(
+    first: Int,
+    second: Int,
+  ) = headline(allDayHome, spotWeather(home, codes(first, 14..21 to second)))!!.code
+
+  @Test
+  fun `数が並べば荒れた方にする`() {
+    // 晴れ・くもり・霧・降水の順に荒れている
+    assertEquals(63, tie(1, 63))
+    assertEquals(3, tie(1, 3))
+    assertEquals(45, tie(3, 45))
+    assertEquals(61, tie(45, 61))
+    // 同じ種類の中で並べば、大きい番号にする
+    assertEquals(2, tie(0, 2))
+  }
+
+  @Test
+  fun `雨と雪は、降った時間としてまとめて数える`() {
+    // 昼は小雨 5 時間と小雪 4 時間で、晴れの 7 時間より長く降っている
+    val weather = spotWeather(home, codes(1, 6..10 to 61, 11..14 to 71))
+    assertEquals(61, headline(allDayHome, weather)!!.code)
+  }
+
+  @Test
+  fun `きょうのいまより後の時刻は、引いてある予報をいまいる地点の値として数える`() {
+    // いまは 10 時 30 分。9 時までは自宅で晴れ、9 時から職場で、職場は 9 時からずっと雨の予報
+    val traces = listOf(stay(dayStart, at(9), home), stay(at(9), at(10, 30), office))
+    val atHome = spotWeather(home, codes(1), DayWeather(1, 18.0, 9.0))
+    val atOffice = spotWeather(office, codes(1, 9..27 to 63), DayWeather(63, 14.0, 8.0))
+    // 過ぎた時刻だけなら、晴れ 3 時間と雨 1 時間で晴れになる
+    assertEquals(63, headline(traces, atHome, atOffice, nowMs = at(10, 30))!!.code)
+  }
+
+  @Test
+  fun `電車の中で開いても、きょうの残りを最後の滞在の地点の予報で数える`() {
+    // 自宅に 4〜7 時 30 分、そのあと電車。いまは 8 時 30 分で、最後の点（8 時 20 分）は自宅からも職場からも 5km より遠い
+    val onTrain =
+      listOf(7 to 40, 8 to 0, 8 to 20).mapIndexed { i, (hour, minute) ->
+        LocationPoint(at(hour, minute), 35.05 + i * 0.03, 139.05 + i * 0.03, 10f)
+      }
+    val traces =
+      listOf(
+        stay(dayStart, at(7, 30), home),
+        Move(at(7, 30), at(8, 20), onTrain),
+        Gap(at(8, 20), at(8, 30), before = onTrain.last()),
+      )
+    // 自宅は 9 時から雨の予報。職場は 1 日じゅう晴れ
+    val atHome = spotWeather(home, codes(1, 9..27 to 63), DayWeather(63, 14.0, 8.0))
+    val atOffice = spotWeather(office, codes(1), DayWeather(1, 18.0, 9.0))
+    // いまの地点だけで引くと、自宅にいた朝の 2 時間の晴れで決まってしまう
+    assertEquals(63, headline(traces, atHome, atOffice, nowMs = at(8, 30))!!.code)
+  }
+
+  @Test
+  fun `毎時の値が引けなければ、1 日の値の天気を使う`() {
+    assertEquals(DayWeather(61, 15.0, 5.0), headline(allDayHome, spotWeather(home, emptyList())))
+    // 知らない番号は数えない
+    assertEquals(61, headline(allDayHome, spotWeather(home, List(24) { 4 }))!!.code)
+    // 毎時の値のある地点から遠くにいた時刻も数えない
+    val far = WeatherSpot.of(36.0, 140.0)
+    val traces = listOf(stay(dayStart, dayEnd, far))
+    assertEquals(61, headline(traces, spotWeather(home, List(24) { 1 }), spotWeather(far, emptyList()))!!.code)
+  }
+
+  @Test
+  fun `1 日の値がなければ、見出しの天気を出さない`() {
+    assertNull(headline(emptyList(), spotWeather(home, List(24) { 1 })))
+    assertNull(headline(allDayHome, spotWeather(home, List(24) { 1 }, day = null)))
+    assertNull(headline(allDayHome, spotWeather(office, List(24) { 1 })))
   }
 }
