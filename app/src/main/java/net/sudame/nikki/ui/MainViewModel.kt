@@ -248,14 +248,23 @@ class MainViewModel(
    * 過去の日を開いていたら、きょうの日付だけを進め、開いている日はそのままにする。シートを開いている間は何もしない。
    */
   private fun advanceToday(): Boolean {
-    if (editing) return false
     val state = _state.value
-    val now = DayClock.dateOf(clock(), zone)
-    if (now == state.today) return false
-    _state.update { it.copy(today = now) }
+    if (!syncToday()) return false
     if (state.day.date != state.today) return false
     history.clear()
-    loadDay(now)
+    loadDay(_state.value.today)
+    return true
+  }
+
+  /**
+   * きょうの日付だけをいまの時刻に合わせ、進めたら true を返す。開いている日は変えない。シートを開いている間は何もしない。
+   * 過去の日やほかのタブを見たまま 4 時を過ぎると、定期の読み直しが回らないので、日を選ぶ前にも合わせる。
+   */
+  private fun syncToday(): Boolean {
+    if (editing) return false
+    val now = DayClock.dateOf(clock(), zone)
+    if (now == _state.value.today) return false
+    _state.update { it.copy(today = now) }
     return true
   }
 
@@ -318,6 +327,8 @@ class MainViewModel(
   }
 
   fun selectDate(date: LocalDate) {
+    // 選んだ日を開くので、前のきょうを見ていても新しいきょうへは移らない。きょうの日付だけを合わせ、新しいきょうを未来の日として弾かない
+    syncToday()
     val state = _state.value
     if (date.isAfter(state.today)) return
     if (date != state.day.date) {
@@ -330,6 +341,7 @@ class MainViewModel(
 
   /** 「きょう」のタブを押した。ほかの日を開いていても、きょうへ戻す。 */
   fun showToday() {
+    if (advanceToday()) return
     val state = _state.value
     if (state.day.date != state.today) selectDate(state.today)
   }

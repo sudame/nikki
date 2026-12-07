@@ -103,6 +103,28 @@ class MainViewModelNavigationTest {
   }
 
   @Test
+  fun todayTabAfterFourOClockOnPastDayShowsNewToday() {
+    // 過去の日を見たまま、画面を点けて 4 時を過ぎた（定期の読み直しは回っていない）
+    viewModel.selectDate(today.minusDays(2))
+    nowMs += 3 * 3_600_000L
+    viewModel.showToday()
+
+    assertEquals(today.plusDays(1), date)
+    assertFalse(viewModel.back())
+  }
+
+  @Test
+  fun selectingNewTodayAfterFourOClockIsNotRejected() {
+    viewModel.selectDate(today.minusDays(2))
+    nowMs += 3 * 3_600_000L
+    // カレンダーから新しいきょうを選んでも、未来の日として弾かない
+    viewModel.selectDate(today.plusDays(1))
+
+    assertEquals(today.plusDays(1), date)
+    assertEquals(today.plusDays(1), viewModel.state.value.today)
+  }
+
+  @Test
   fun reloadTodayBeforeFourOClockKeepsToday() {
     nowMs += 5 * 60_000L
     viewModel.reloadToday()
