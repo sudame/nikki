@@ -218,22 +218,47 @@ class GoogleTimelineTest {
       TimelineSegment.Visit(at(11), at(12), home.first, home.second, null),
     )
 
+  /** 次の区切りの最初の区間が、前の区切りの最後の移動と同じ時刻に始まり、重なる区間がその後ろにある。 */
+  private val sameStart =
+    listOf(
+      TimelineSegment.Activity(at(9), at(9, 40), home, office, "WALKING"),
+      TimelineSegment.Visit(at(9), at(9, 30), office.first, office.second, null),
+      TimelineSegment.Activity(at(9, 30), at(10), office, home, "IN_TRAIN"),
+      TimelineSegment.Visit(at(10), at(11), home.first, home.second, null),
+    )
+
+  /** 区間が始まりの順に並んでいない。 */
+  private val unordered =
+    listOf(
+      TimelineSegment.Activity(at(9, 30), at(10), office, home, "IN_TRAIN"),
+      TimelineSegment.Path(listOf(at(9, 10) to home)),
+      TimelineSegment.Activity(at(9), at(9, 40), home, office, "WALKING"),
+      TimelineSegment.Activity(at(9, 20), at(9, 20), home, home, null),
+      TimelineSegment.Visit(at(10), at(11), home.first, home.second, null),
+    )
+
+  private fun sorted(events: List<ActivityEvent>) = events.sortedWith(compareBy({ it.timeMs }, { it.kind }))
+
   @Test
-  fun `区切りをまたいで重なる移動も、次の区切りの始まりを渡せば、まとめて変換したのと同じ知らせになる`() {
-    val whole = GoogleTimeline.convert(overlapping).activities
-    for (cut in 1 until overlapping.size) {
-      val head = overlapping.subList(0, cut)
-      val tail = overlapping.subList(cut, overlapping.size)
-      val split = GoogleTimeline.convert(head, nextStartMs = GoogleTimeline.firstStartMs(tail)).activities + GoogleTimeline.convert(tail).activities
-      assertEquals("$cut 件目で区切ったとき", whole, split.sortedBy { it.timeMs })
+  fun `区切りをまたいで重なる移動も、前後の区切りの始まりを渡せば、まとめて変換したのと同じ知らせになる`() {
+    for ((name, segments) in listOf("重なり" to overlapping, "同じ時刻の始まり" to sameStart, "順不同" to unordered)) {
+      val whole = sorted(GoogleTimeline.convert(segments).activities)
+      for (cut in 1 until segments.size) {
+        val head = segments.subList(0, cut)
+        val tail = segments.subList(cut, segments.size)
+        val split =
+          GoogleTimeline.convert(head, otherStartsMs = GoogleTimeline.startsMs(tail)).activities +
+            GoogleTimeline.convert(tail, otherStartsMs = GoogleTimeline.startsMs(head)).activities
+        assertEquals("$name を $cut 件目で区切ったとき", whole, sorted(split))
+      }
     }
   }
 
   @Test
-  fun `次の区切りの始まりを渡さなければ、区切りの最後の移動は終わりで閉じる`() {
+  fun `ほかの区切りの始まりを渡さなければ、区切りの最後の移動は終わりで閉じる`() {
     val head = overlapping.subList(0, 3)
     assertEquals(at(9, 31) to ActivityKind.STILL, kindsOf(GoogleTimeline.convert(head)).last())
-    assertEquals(at(9) to ActivityKind.WALKING, kindsOf(GoogleTimeline.convert(head, nextStartMs = at(9, 30))).last())
+    assertEquals(at(9) to ActivityKind.WALKING, kindsOf(GoogleTimeline.convert(head, otherStartsMs = listOf(at(9, 30)))).last())
   }
 
   @Test
@@ -241,14 +266,14 @@ class GoogleTimelineTest {
     // 次の区間は記録を始めた時刻から後なので取り込まない。前の移動は、記録を始めた時刻で閉じる
     val moving = listOf(TimelineSegment.Activity(at(8), at(10), home, office, "IN_TRAIN"))
     val expected = listOf(at(8) to ActivityKind.IN_TRAIN, at(9, 30) to ActivityKind.STILL)
-    assertEquals(expected, kindsOf(GoogleTimeline.convert(moving, beforeMs = at(9, 30), nextStartMs = at(9, 30))))
+    assertEquals(expected, kindsOf(GoogleTimeline.convert(moving, beforeMs = at(9, 30), otherStartsMs = listOf(at(9, 30)))))
     val within = moving + TimelineSegment.Visit(at(9, 30), at(11), office.first, office.second, null)
     assertEquals(expected, kindsOf(GoogleTimeline.convert(within, beforeMs = at(9, 30))))
   }
 
   @Test
-  fun `区切りの最初の始まりは、経路を飛ばして滞在か移動から取る`() {
-    assertEquals(at(9, 30), GoogleTimeline.firstStartMs(overlapping.subList(2, overlapping.size)))
-    assertNull(GoogleTimeline.firstStartMs(listOf(overlapping[2])))
+  fun `区切りの始まりは、経路を飛ばして滞在か移動から取る`() {
+    assertEquals(listOf(at(9, 30), at(11)), GoogleTimeline.startsMs(overlapping.subList(2, overlapping.size)))
+    assertEquals(emptyList<Long>(), GoogleTimeline.startsMs(listOf(overlapping[2])))
   }
 }

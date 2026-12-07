@@ -299,8 +299,13 @@ object StayDetector {
     val kept = mutableListOf<LocationPoint>()
     for ((i, group) in groups.withIndex()) {
       val before = kept.lastOrNull()
-      val after = groups.getOrNull(i + 1)?.first()
-      kept += group.minBy { p -> listOfNotNull(before, after).sumOf { Geo.distanceM(it, p) } }
+      val after = groups.getOrNull(i + 1).orEmpty()
+      // 次の組は、組の中でいちばん近い点との距離で見る。組の最初の点だけを見ると、並び順で選ぶ点が変わる
+      val score = { p: LocationPoint ->
+        (before?.let { Geo.distanceM(it, p) } ?: 0.0) + (after.minOfOrNull { Geo.distanceM(it, p) } ?: 0.0)
+      }
+      // 距離が同じなら位置で決め、並び順によらないようにする
+      kept += group.minWith(compareBy<LocationPoint>(score).thenBy { it.latitude }.thenBy { it.longitude }.thenBy { it.accuracyM })
     }
     return kept
   }

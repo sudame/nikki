@@ -141,7 +141,10 @@ class TimelineImporterTest {
    * 1 分ずつの滞在を 199 件並べ、200 件目（最初の区切りの最後）の徒歩を、次の電車の始まりより 1 分あとまで続けた書き出しを取り込む。
    * 徒歩と電車の間には、経路だけの区間を [paths] 件はさむ。3:19 からの知らせを返す。
    */
-  private fun importOverlapping(paths: Int): List<Pair<Long, ActivityKind>> {
+  private fun importOverlapping(
+    paths: Int,
+    sameStart: Boolean = false,
+  ): List<Pair<Long, ActivityKind>> {
     fun time(minute: Int) = "2026-01-10T%02d:%02d:00.000+09:00".format(minute / 60, minute % 60)
     val spot = """{ "latLng": "35.6800000°, 139.7600000°" }"""
     val latLng = "35.6800000°, 139.7600000°"
@@ -156,12 +159,19 @@ class TimelineImporterTest {
 
     fun path(minute: Int) =
       """{ "startTime": "${time(minute)}", "endTime": "${time(minute + 1)}", "timelinePath": [ { "point": "$latLng", "time": "${time(minute)}" } ] }"""
-    val segments = (0 until 199).map(::visit) + activity(199, 211, "WALKING") + List(paths) { path(200) } + activity(210, 240, "IN_TRAIN")
+    // [sameStart] なら、次の区切りの最初に、徒歩と同じ時刻に始まる滞在を置く
+    val sameTime =
+      if (sameStart) {
+        listOf("""{ "startTime": "${time(199)}", "endTime": "${time(210)}", "visit": { "topCandidate": { "placeLocation": $spot } } }""")
+      } else {
+        emptyList()
+      }
+    val segments = (0 until 199).map(::visit) + activity(199, 211, "WALKING") + List(paths) { path(200) } + sameTime + activity(210, 240, "IN_TRAIN")
     val json = """{ "semanticSegments": [ ${segments.joinToString(",")} ] }"""
 
     val result = TimelineImporter(repository).import(json.byteInputStream())
 
-    assertEquals(201 + paths, result.segments)
+    assertEquals(201 + paths + sameTime.size, result.segments)
     return repository.activities(ms("2026-01-10T03:19:00+09:00"), Long.MAX_VALUE).drop(1).map { it.timeMs to it.kind }
   }
 
@@ -180,6 +190,12 @@ class TimelineImporterTest {
   @Test
   fun `間に経路だけの区切りがあっても、その次の区切りの始まりまで待って閉じるかを決める`() {
     assertEquals(notClosedEarly, importOverlapping(paths = 200))
+  }
+
+  @Test
+  fun `次の区切りの最初の区間が前の移動と同じ時刻に始まっても、その後ろの重なった区間を見落とさない`() {
+    val expected = listOf(notClosedEarly[0], ms("2026-01-10T03:19:00+09:00") to ActivityKind.STILL) + notClosedEarly.drop(1)
+    assertEquals(expected, importOverlapping(paths = 0, sameStart = true))
   }
 
   @Test

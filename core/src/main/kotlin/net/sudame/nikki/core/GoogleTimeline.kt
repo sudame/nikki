@@ -95,13 +95,14 @@ object GoogleTimeline {
    * 滞在は、nikki が止まっている間に取る記録と同じく、10 分おきの点にする。
    * そうすると、取り込んだ日も自分で記録した日も、同じ判定（[StayDetector]）で区間に分けられる。
    *
-   * 区間を区切って順に変換するときは、次の区切りの最初の始まり（[firstStartMs]）を [nextStartMs] に渡す。
-   * 区切りの最後の移動が次の区切りの始まりより後まで続いていても、まとめて変換したときと同じく、次の区間を優先するためである。
+   * 区間を区切って順に変換するときは、前後の区切りの始まり（[startsMs]）を [otherStartsMs] に渡す。
+   * 区切りの最後の移動が次の区切りの区間と重なっていても、まとめて変換したときと同じく、次の区間を優先するためである。
+   * 次の区切りの最初の区間だけでは足りない。最初の区間が前の移動と同じ時刻に始まると、重なりを見落とす。
    */
   fun convert(
     segments: List<TimelineSegment>,
     beforeMs: Long = Long.MAX_VALUE,
-    nextStartMs: Long? = null,
+    otherStartsMs: List<Long> = emptyList(),
   ): ImportedRecords {
     val points = mutableListOf<LocationPoint>()
     val activities = mutableListOf<ActivityEvent>()
@@ -134,7 +135,7 @@ object GoogleTimeline {
         }
       }
     }
-    val closings = closings(activities, ends, beforeMs, nextStartMs)
+    val closings = closings(activities, ends, beforeMs, otherStartsMs)
     return ImportedRecords(
       points = points.filter { it.timeMs < beforeMs }.distinctBy { it.timeMs to (it.latitude to it.longitude) },
       activities = (activities.filter { it.timeMs < beforeMs } + closings).sortedBy { it.timeMs },
@@ -148,27 +149,27 @@ object GoogleTimeline {
    * - 終わりの時刻か、始まりの後から終わりまでに、ほかの区間が始まっていれば閉じない。次の区間が引き継ぐ（重なりは次の区間を優先する）
    * - 長さのない区間も、自分の始まりは数えずに判定して閉じる
    * - [beforeMs]（自分で記録を始めた時刻）をまたぐ区間は、そこで閉じる。取り込んだ知らせが、自分の記録の期間に効き続けないためである
-   * - [nextStartMs]（次の区切りの最初の始まり）も、ほかの区間の始まりとして数える
+   * - [otherStartsMs]（前後の区切りの区間の始まり）も、ほかの区間の始まりとして数える
    */
   private fun closings(
     activities: List<ActivityEvent>,
     ends: List<Pair<Int, Long>>,
     beforeMs: Long,
-    nextStartMs: Long?,
+    otherStartsMs: List<Long>,
   ): List<ActivityEvent> =
     ends.mapNotNull { (index, endMs) ->
       val startMs = activities[index].timeMs
       if (startMs >= beforeMs) return@mapNotNull null
       val closeMs = minOf(endMs, beforeMs)
       // 記録を始めた時刻から後に始まる区間は取り込まないので、引き継ぐ区間に数えない
-      val others = (activities.filterIndexed { i, _ -> i != index }.map { it.timeMs } + listOfNotNull(nextStartMs)).filter { it < beforeMs }
+      val others = (activities.filterIndexed { i, _ -> i != index }.map { it.timeMs } + otherStartsMs).filter { it < beforeMs }
       if (others.any { it == closeMs || (it in (startMs + 1)..closeMs) }) return@mapNotNull null
       ActivityEvent(closeMs, ActivityKind.STILL, imported = true)
     }
 
-  /** 区間の並びのうち、最初に始まる滞在か移動の始まり。経路には始まりの知らせがないので飛ばす。なければ null。 */
-  fun firstStartMs(segments: List<TimelineSegment>): Long? =
-    segments.firstNotNullOfOrNull {
+  /** 区間の並びの、滞在と移動の始まり。経路には始まりの知らせがないので飛ばす。 */
+  fun startsMs(segments: List<TimelineSegment>): List<Long> =
+    segments.mapNotNull {
       when (it) {
         is TimelineSegment.Visit -> it.startMs
         is TimelineSegment.Activity -> it.startMs

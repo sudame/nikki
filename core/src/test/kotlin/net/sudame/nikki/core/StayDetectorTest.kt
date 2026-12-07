@@ -324,6 +324,21 @@ class StayDetectorTest {
   }
 
   @Test
+  fun `同じ時刻に並んだ点の並び順によらず、同じ点を残す`() {
+    // 8:01 と 8:02 に、北へ進む点と、2km 東にずれた点が同じ時刻で入っている。ずれた点どうしは近い
+    val a = point(at(8, 1), northM = 300.0)
+    val aOff = point(at(8, 1), northM = 300.0, eastM = 2000.0)
+    val b = point(at(8, 2), northM = 600.0)
+    val bOff = point(at(8, 2), northM = 600.0, eastM = 1800.0)
+    val end = point(at(8, 3), northM = 900.0)
+    val kept =
+      listOf(listOf(a, aOff), listOf(aOff, a)).flatMap { first ->
+        listOf(listOf(b, bOff), listOf(bOff, b)).map { second -> StayDetector.oneAtATime(first + second + end) }
+      }
+    assertEquals(listOf(a, b, end), kept.distinct().single())
+  }
+
+  @Test
   fun `滞在の端と同じ時刻に別の位置の点があれば、滞在の点を残す`() {
     // 取り込んだ日は、滞在の終わりの点と移動の始まりの点が同じ時刻に入る。移動の始まりの点が 1km 南にずれている
     val points =

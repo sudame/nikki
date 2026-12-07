@@ -428,6 +428,37 @@ class RailGuessTest {
     assertEquals(listOf(listOf("短A"), listOf("短C")), route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4))?.stations)
   }
 
+  /**
+   * [move] の点を、乗り物の知らせ（[fromMs] から [toMs] まで）とともに [Timeline.build] に通し、付いた路線名を返す。
+   * タイムラインを通ると、同じ時刻に並んだ点は路線の推測の前に 1 つになる（`StayDetector.oneAtATime`）。
+   */
+  private fun throughTimeline(
+    move: Move,
+    fromMs: Long,
+    toMs: Long,
+  ): List<String?> {
+    val activities = listOf(ActivityEvent(fromMs, ActivityKind.IN_VEHICLE), ActivityEvent(toMs, ActivityKind.WALKING))
+    val input = DayInput(move.path, emptyList(), emptyList(), emptyList(), emptyList(), activities, network)
+    return Timeline.build(DAY, TOKYO, input).moves.flatMap { m -> m.legs.mapNotNull { it.rail?.label } }
+  }
+
+  @Test
+  fun `タイムラインを通っても、乗る前の点の数秒前に乗る駅の前にない点があれば当てない`() {
+    assertEquals(listOf("実線"), throughTimeline(realHop(0.0, 10.0, seconds = 280), at(9, 1), at(9, 4) + 40_000L))
+    val before = point(at(9) - 4_000L, -105000.0, -350.0)
+    val move = realHop(0.0, 10.0, seconds = 280).let { m -> m.copy(path = (m.path + before).sortedBy { it.timeMs }) }
+    assertEquals(emptyList<String>(), throughTimeline(move, at(9, 1), at(9, 4) + 40_000L))
+  }
+
+  @Test
+  fun `タイムラインを通ると、同じ時刻に並んだ点は前後に近い 1 つになってから路線を推測する`() {
+    // 直に推測すると当てない並び（乗る前の点と同じ時刻に、相A の上の点がある）でも、前後の点に近い実A の上の点が残り、当てる
+    val other = point(at(9), -105000.0 + 150.0, 0.0, accuracyM = 15f)
+    val move = realHop(0.0, 10.0, seconds = 280).let { m -> m.copy(path = (m.path + other).sortedBy { it.timeMs }) }
+    assertNull(route(move, MoveMode.VEHICLE, at(9, 1), at(9, 4) + 40_000L))
+    assertEquals(listOf("実線"), throughTimeline(move, at(9, 1), at(9, 4) + 40_000L))
+  }
+
   @Test
   fun `乗る前の点の 5 秒前に、乗る駅の前にない点があれば当てない`() {
     // 9:00 に実A の上で点が取れ、その 4 秒前に実A から 350m 西で点が取れていた
