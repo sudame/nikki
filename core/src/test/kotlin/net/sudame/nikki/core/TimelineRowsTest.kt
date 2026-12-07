@@ -100,6 +100,33 @@ class TimelineRowsTest {
   }
 
   @Test
+  fun `乗り換えのある移動の途中の点は、その時刻以前に始まる最後の区切りの後に並べる`() {
+    val home = stay(dayStart, at(12, 50))
+    val legs =
+      listOf(
+        Leg(at(12, 50), at(13, 3), MoveMode.WALK, emptyList(), 0),
+        Leg(at(13, 3), at(13, 10), MoveMode.TRAIN, emptyList(), 0),
+        Leg(at(13, 10), at(13, 30), MoveMode.WALK, emptyList(), 0),
+      )
+    val trip = DayMove(Move(at(12, 50), at(13, 30), emptyList()), legs, 0)
+    val office = stay(at(13, 30), dayEnd)
+    val rain = RainMark(at(13), RainMarkKind.START)
+    // 境目ちょうどのものは、その時刻に始まる区切りの後に置く
+    val sunset = SunMark(at(13, 3), SunMarkKind.SUNSET)
+    val last = SunMark(at(13, 10), SunMarkKind.SUNSET)
+    val stop = RainMark(at(13, 20), RainMarkKind.STOP)
+    val rows = TimelineRows.of(timeline(home, trip, office), listOf(stop, last, sunset, rain)).rows
+
+    assertEquals(listOf(listOf(rain), listOf(sunset)), rows[1].marksBetweenLegs)
+    assertEquals(listOf(last, stop), rows[1].marksBelow)
+    // 乗り換えのない移動と滞在では、区切りの間に分けない
+    val walk = move(at(12, 50), at(13, 30))
+    val single = TimelineRows.of(timeline(home, walk, office), listOf(rain)).rows
+    assertTrue(single.all { it.marksBetweenLegs.isEmpty() })
+    assertEquals(listOf(rain), single[1].marksBelow)
+  }
+
+  @Test
   fun `境目ちょうどの点は、その時刻に始まる行の下に並べる`() {
     val home = stay(dayStart, at(9))
     val walk = move(at(9), at(10))

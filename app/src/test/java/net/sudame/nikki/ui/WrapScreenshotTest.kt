@@ -54,10 +54,31 @@ class WrapScreenshotTest {
     capture("full_day_large_font", FakeDays.fullDay)
   }
 
-  /** 記録が遅く始まる日を、文字を大きくして撮る。「12時ごろ」が時刻の列に入らなければ「ごろ」の前で折り返すかを見る。 */
+  /** 記録が遅く始まる日を、文字を大きくして撮る。時刻の列が広がり、「12時ごろ」が折り返さないかを見る。 */
   @Test
   fun lateStartDayLargeFont() {
     RuntimeEnvironment.setFontScale(1.3f)
     capture("late_start_day_large_font", FakeDays.lateStartDay)
+  }
+
+  /** 乗り換えのある移動の途中の雨。区切りの間に細い行が挟まり、左の時刻の列は時刻の順のまま。 */
+  @Test
+  fun legMarksDay() = capture("leg_marks_day", FakeDays.legMarksDay)
+
+  /** 同じ日を文字を大きくして撮る。「4時ごろ」「13時ごろ」「25時ごろ」が時刻の列で折り返さないかを見る。 */
+  @Test
+  fun legMarksDayLargeFont() {
+    RuntimeEnvironment.setFontScale(1.3f)
+    capture("leg_marks_day_large_font", FakeDays.legMarksDay)
+  }
+
+  /** 1 年前の行の長い施設名。語の途中で折り返さず、同じ名前は 1 回だけ出る。 */
+  @Test
+  fun yearsAgoLongName() = capture("years_ago_long_name", FakeDays.yearsAgoLongNameDay)
+
+  @Test
+  fun yearsAgoLongNameLargeFont() {
+    RuntimeEnvironment.setFontScale(1.3f)
+    capture("years_ago_long_name_large_font", FakeDays.yearsAgoLongNameDay)
   }
 }
