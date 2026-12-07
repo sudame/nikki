@@ -23,6 +23,11 @@ dependencies {
 
 tasks.test {
   useJUnit()
+  // RailDataTest が読む。入力に入れないと、データを作り直してもテストの結果がキャッシュから返る
+  inputs
+    .file(rootProject.file("app/src/main/assets/rail.bin"))
+    .withPropertyName("railData")
+    .withPathSensitivity(PathSensitivity.NONE)
 }
 
 // タイムラインの組み立てはすべて :core にあるので、ここの網羅率を高く保つ
