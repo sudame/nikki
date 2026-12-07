@@ -77,10 +77,10 @@ object Format {
       val mark = marks[i]
       val next = marks.getOrNull(i + 1)
       if (mark is RainMark && mark.kind == RainMarkKind.START && next is RainMark && next.kind == RainMarkKind.STOP) {
-        lines += rainSpan(mark.timeMs, next.timeMs, mark.snow, next.snow, date, zone)
+        lines += rainSpan(mark.timeMs, next.timeMs, mark.snow, next.snow, date, zone).at(mark.timeMs)
         i += 2
       } else {
-        lines += markLine(mark, date, zone)
+        lines += markLine(mark, date, zone).at(mark.timeMs)
         i += 1
       }
     }
@@ -92,28 +92,30 @@ object Format {
     mark: TimeMark,
     date: LocalDate,
     zone: ZoneId,
-  ): MarkText {
+  ): Words {
     val time = clock(mark.timeMs, date, zone)
     return when (mark) {
       is SleepMark -> {
         when (mark.kind) {
-          SleepMarkKind.BED -> MarkText(time, "就寝")
-          SleepMarkKind.WAKE -> MarkText(time, "起床" + (mark.sleptMs?.let { "（${duration(it)}）" } ?: ""))
+          SleepMarkKind.BED -> Words(time, "就寝")
+          SleepMarkKind.WAKE -> Words(time, "起床" + (mark.sleptMs?.let { "（${duration(it)}）" } ?: ""))
         }
       }
 
       is SunMark -> {
         when (mark.kind) {
-          SunMarkKind.SUNRISE -> MarkText(time, "日の出")
-          SunMarkKind.SUNSET -> MarkText(time, "日の入り")
+          SunMarkKind.SUNRISE -> Words(time, "日の出")
+          SunMarkKind.SUNSET -> Words(time, "日の入り")
         }
       }
 
       is RainMark -> {
         when (mark.kind) {
-          RainMarkKind.START -> MarkText(about(mark.timeMs, date, zone), "${rainWord(mark.snow)}が降り出す")
-          RainMarkKind.STOP -> MarkText(about(mark.timeMs, date, zone), "${rainWord(mark.snow)}がやむ")
+          RainMarkKind.START -> Words(about(mark.timeMs, date, zone), "${rainWord(mark.snow)}が降り出す")
+          RainMarkKind.STOP -> Words(about(mark.timeMs, date, zone), "${rainWord(mark.snow)}がやむ")
           RainMarkKind.SPAN -> rainSpan(mark.timeMs, mark.untilMs, mark.snow, mark.untilSnow, date, zone)
+          RainMarkKind.SEEN -> rainSeen(mark, date, zone)
+          RainMarkKind.ONGOING -> Words(about(mark.timeMs, date, zone), "${rainWord(mark.snow)}が降っている")
         }
       }
     }
@@ -136,18 +138,28 @@ object Format {
     untilSnow: Boolean,
     date: LocalDate,
     zone: ZoneId,
-  ): MarkText {
+  ): Words {
     val from = hour(fromMs, date, zone)
     val until = hour(untilMs, date, zone)
-    return when {
-      // 窓の頭で切った雨は、始まりと終わりが同じ時刻になる
-      fromMs >= untilMs -> MarkText(about(untilMs, date, zone), "${rainWord(untilSnow)}がやむ")
+    // 夏時間の戻りで同じ時が 2 回来る日は、1 時間の雨の始まりと終わりが同じ時の文字列になる
+    if (from == until) return Words("${until}時ごろ", rainWord(fromSnow, untilSnow))
+    return Words("${from}時ごろ", "${rainWord(fromSnow, untilSnow)}（${until}時ごろまで）")
+  }
 
-      // 夏時間の戻りで同じ時が 2 回来る日は、1 時間の雨の始まりと終わりが同じ時の文字列になる
-      from == until -> MarkText("${until}時ごろ", rainWord(fromSnow, untilSnow))
-
-      else -> MarkText("${from}時ごろ", "${rainWord(fromSnow, untilSnow)}（${until}時ごろまで）")
-    }
+  /**
+   * 降り始めかやみを言い切れない雨。「13時ごろ 雨が降っていた（19時ごろまでは）」。
+   * 降っていたと分かる時間だけを書き、降り出した・やんだとは書かない。
+   */
+  private fun rainSeen(
+    mark: RainMark,
+    date: LocalDate,
+    zone: ZoneId,
+  ): Words {
+    val word = "${rainWord(mark.snow, mark.untilSnow)}が降っていた"
+    val time = about(mark.timeMs, date, zone)
+    // 窓の頭の 1 時間だけ分かっている雨や、夏時間の戻りで同じ時の文字列になる雨は、終わりを書かない
+    if (mark.untilMs <= mark.timeMs || hour(mark.timeMs, date, zone) == hour(mark.untilMs, date, zone)) return Words(time, word)
+    return Words(time, "$word（${hour(mark.untilMs, date, zone)}時ごろまでは）")
   }
 
   /** 「6時ごろ」。 */
@@ -178,9 +190,19 @@ object Format {
 
 /** タイムラインの点のできごとの細い行 1 つ。[time] は左の時刻の列に、[label] は縦線の右に出す。 */
 data class MarkText(
+  /** 点の時刻。降り始めとやみを 1 行にまとめたときは降り始め。 */
+  val atMs: Long,
   val time: String,
   val label: String,
 ) {
   /** 「6:41 日の出」。読み上げとテストに使う。 */
   val text: String get() = "$time $label"
+}
+
+/** 点 1 つの時刻の文字と言葉。[MarkText] にする前の形。 */
+private data class Words(
+  val time: String,
+  val label: String,
+) {
+  fun at(atMs: Long) = MarkText(atMs, time, label)
 }

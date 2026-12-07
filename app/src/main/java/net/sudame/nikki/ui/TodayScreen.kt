@@ -204,12 +204,13 @@ fun TodayScreen(
           // 時刻の点は行の中に入れず、行のすぐ上と下に細い行で並べる。時間の棒から飛ぶ先の数がずれないよう、同じ item に入れる
           Column {
             val line = railLine(row.trace)
-            MarkRows(row.marksAbove, line, day.date, state.zone, top = false, bottom = false)
+            val ongoing = row.trace is DayStay && isToday && index == rows.lastIndex && now - row.endMs < NOW_WINDOW_MS
+            // いまも続いている滞在は、最後の点ではなくいまの時刻まで伸ばす
+            val endMs = if (ongoing) now.coerceIn(row.endMs, timeline.endMs) else row.endMs
+            val inside = row.startMs..endMs
+            MarkRows(row.marksAbove, line, inside, day.date, state.zone, top = false, bottom = false)
             when (val trace = row.trace) {
               is DayStay -> {
-                val ongoing = isToday && index == rows.lastIndex && now - row.endMs < NOW_WINDOW_MS
-                // いまも続いている滞在は、最後の点ではなくいまの時刻まで伸ばす
-                val endMs = if (ongoing) now.coerceIn(row.endMs, timeline.endMs) else row.endMs
                 StayRow(
                   trace,
                   row,
@@ -233,7 +234,7 @@ fun TodayScreen(
                 GapRow(row, day.date, state.zone) { actions.onRow(row) }
               }
             }
-            MarkRows(row.marksBelow, line, day.date, state.zone, top = false, bottom = true)
+            MarkRows(row.marksBelow, line, inside, day.date, state.zone, top = false, bottom = true)
           }
         }
         if (rows.isEmpty()) {
@@ -241,7 +242,7 @@ fun TodayScreen(
           val whole = TraceRow(timeline.traces.first(), notes = dayRows.looseNotes)
           item(key = "empty") { EmptyDay(isToday) { actions.onRow(whole) } }
         }
-        if (dayRows.looseMarks.isNotEmpty()) item(key = "marks") { MarkRows(dayRows.looseMarks, null, day.date, state.zone, top = false, bottom = false) }
+        if (dayRows.looseMarks.isNotEmpty()) item(key = "marks") { MarkRows(dayRows.looseMarks, null, null, day.date, state.zone, top = false, bottom = false) }
         if (dayRows.loosePhotos.isNotEmpty() || dayRows.looseNotes.isNotEmpty()) {
           item(key = "loose") { LooseCard(dayRows.loosePhotos, dayRows.looseNotes) }
         }
@@ -676,8 +677,10 @@ private fun railLine(trace: DayTrace): RailLine =
   when (trace) {
     is DayStay -> RailLine(Palette.line, 2.dp, null)
     is DayMove -> RailLine(trace.mode.color().copy(alpha = 0.6f), 3.dp, 6.dp to 5.dp)
-    is DayGap -> RailLine(Palette.line, 2.dp, 2.dp to 4.dp)
+    is DayGap -> GAP_LINE
   }
+
+private val GAP_LINE = RailLine(Palette.line, 2.dp, 2.dp to 4.dp)
 
 /** 真ん中に縦線を引く。[top]・[bottom] なら、行と行のすき間（[ROW_GAP]）の半分だけ上・下へ伸ばし、隣の行の線とつなげる。 */
 private fun DrawScope.drawRail(
@@ -699,12 +702,15 @@ private fun DrawScope.drawRail(
  * 時刻の点（就寝と起床、日の出と日の入り、雨の降り始めとやみ）を、1 つずつ細い行で並べる。
  * 左の時刻の列と縦線にそろえ、時刻も言葉も小さく薄くして、滞在などの行より一段控えめにする。点は小さな灰色の丸にする。
  * [line] はこの点が並ぶ行の縦線で、点の間もその線を続ける。null なら線を引かない（行のない日）。
+ * [inside] はその行の時間。外にある点（日の頭の記録より前や、行にしない記録なしに落ちたもの）は、記録なしと同じ点線にする。
+ * 滞在の実線を続けると、記録のない時間もその場所にいたように見えるためである。
  * [top]・[bottom] なら、最初の点の上・最後の点の下へ線を伸ばし、隣の item の線とつなげる。
  */
 @Composable
 private fun MarkRows(
   marks: List<TimeMark>,
   line: RailLine?,
+  inside: LongRange?,
   date: LocalDate,
   zone: ZoneId,
   top: Boolean,
@@ -727,7 +733,8 @@ private fun MarkRows(
         modifier = Modifier.width(52.dp).padding(vertical = 3.dp),
       )
       Canvas(Modifier.width(28.dp).fillMaxHeight()) {
-        if (line != null) drawRail(line, top = top && i == 0, bottom = bottom && i == lines.lastIndex)
+        val own = if (inside == null || mark.atMs in inside) line else line?.let { GAP_LINE }
+        if (own != null) drawRail(own, top = top && i == 0, bottom = bottom && i == lines.lastIndex)
         val center = Offset(size.width / 2, 3.dp.toPx() + 8.sp.toPx())
         drawCircle(Palette.paper, radius = 4.dp.toPx(), center = center)
         drawCircle(Palette.faint, radius = 2.5.dp.toPx(), center = center)
