@@ -117,6 +117,15 @@ data class DayInput(
 )
 
 object Timeline {
+  /** 窓の前後に読む時間。家から出ない週末も、どの日の画面でも同じ滞在の長さになるよう、前後 2 日分にする。 */
+  private const val MARGIN_MS = 48 * 3_600_000L
+
+  /** [date] のタイムラインを組み立てるのに読む、点と知らせの範囲（始まりを含み、終わりを含まない）。 */
+  fun readRange(
+    date: LocalDate,
+    zone: ZoneId,
+  ): Pair<Long, Long> = DayClock.startOf(date, zone) - MARGIN_MS to DayClock.endOf(date, zone) + MARGIN_MS
+
   /**
    * [date] のタイムラインを組み立てる。
    * 足どりは前後の日の点も使って判定し、その日の窓で切り取る。日をまたぐ滞在を、日の境目で 2 つに分けて判定しないためである。

@@ -175,6 +175,27 @@ class TimelineTest {
   }
 
   @Test
+  fun `家から出ない週末も、どの日の画面でも同じ長さを出す`() {
+    // 土曜 19:00 に帰宅し、日曜はずっと家にいて、月曜 8:00 に出かけた
+    val saturday = DAY.minusDays(1)
+    val monday = DAY.plusDays(1)
+    val stored =
+      walk(at(18, 40, saturday), at(19, 0, saturday), -2000.0, 0.0) +
+        still(at(19, 0, saturday), at(8, 0, monday), everyMs = 10 * MINUTE).drop(1) +
+        walk(at(8, 0, monday), at(8, 20, monday), 0.0, 2000.0).drop(1)
+
+    val lengths =
+      listOf(saturday, DAY, monday).map { date ->
+        val (from, to) = Timeline.readRange(date, TOKYO)
+        val stay = Timeline.build(date, TOKYO, input(points = stored.filter { it.timeMs in from until to })).stays.single()
+        stay.lengthMs(stay.endMs)
+      }
+
+    // 出かけて 1 分後の点はまだ家の半径の内にあるので、滞在は 8:01 まで続く
+    assertEquals(List(3) { (37 * 60 + 1) * MINUTE }, lengths)
+  }
+
+  @Test
   fun `窓の中で始まって終わる滞在の長さは、行の始まりから終わりまで`() {
     val stay = Timeline.build(DAY, TOKYO, input()).stays.first()
 
