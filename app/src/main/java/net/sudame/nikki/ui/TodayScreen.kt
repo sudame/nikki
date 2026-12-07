@@ -34,8 +34,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +52,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -65,6 +69,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.sudame.nikki.core.CalendarEvent
@@ -97,6 +102,31 @@ import java.time.ZoneId
 
 /** 最後の滞在がこの時間内に続いていれば「いま」とみなす。止まっている間の記録の間隔より少し長くする。 */
 private const val NOW_WINDOW_MS = 20 * 60_000L
+
+private const val MINUTE_MS = 60_000L
+
+/** いまの時刻。テストでは決まった時刻に差し替える。 */
+val LocalClock = staticCompositionLocalOf<() -> Long> { System::currentTimeMillis }
+
+/**
+ * 画面に出す「いま」の時刻。[ticking] の間は分が変わるたびに進める。[key] が変わったら（日を読み直したときなど）読み直す。
+ * 画面を開いたまま時間がたっても、「〜いま」の長さが止まらないようにするためである。
+ */
+@Composable
+private fun rememberNow(
+  ticking: Boolean,
+  key: Any?,
+): Long {
+  val clock = LocalClock.current
+  val now by produceState(clock(), ticking, key, clock) {
+    value = clock()
+    while (ticking) {
+      delay(MINUTE_MS - Math.floorMod(value, MINUTE_MS))
+      value = clock()
+    }
+  }
+  return now
+}
 
 private val ROW_GAP = 12.dp
 
@@ -138,6 +168,7 @@ fun TodayScreen(
   val showSetup = isToday && !state.setup.essential
   // 時間の棒を押したときに飛ぶ先を数えるため、タイムラインより前に並ぶ行の数を持っておく
   val leading = 3 + (if (showSetup) 1 else 0)
+  val now = rememberNow(ticking = isToday, key = timeline)
 
   CompositionLocalProvider(LocalOnNote provides actions.onNote) {
     LazyColumn(
@@ -163,14 +194,16 @@ fun TodayScreen(
       if (showSetup) item(key = "setup") { SetupCard(state.setup, actions.setup) }
 
       if (dayRows != null) {
-        val now = System.currentTimeMillis()
         itemsIndexed(rows, key = { _, it -> "${it.trace::class.simpleName}-${it.startMs}" }) { index, row ->
           when (val trace = row.trace) {
             is DayStay -> {
               val ongoing = isToday && index == rows.lastIndex && now - row.endMs < NOW_WINDOW_MS
+              // いまも続いている滞在は、最後の点ではなくいまの時刻まで伸ばす
+              val endMs = if (ongoing) now.coerceIn(row.endMs, timeline.endMs) else row.endMs
               StayRow(
                 trace,
                 row,
+                endMs,
                 day.names[row.startMs],
                 day.stayWeather[row.startMs],
                 day.events.byStay[row.startMs].orEmpty(),
@@ -225,9 +258,19 @@ private fun DayHeader(
 ) {
   val date = day.date
   val timeline = day.timeline
+  // 日を移った直後は、まとめも天気もまだない。読み終えるまでは前に読み終えた見出しの高さを保ち、見出しが縮んでから伸びてちらつかないようにする
+  val loading = timeline == null || day.weatherLoading
+  val density = LocalDensity.current
+  var keptHeight by remember { mutableStateOf(0.dp) }
+  val keep =
+    if (loading) {
+      Modifier.heightIn(min = keptHeight)
+    } else {
+      Modifier.onSizeChanged { keptHeight = with(density) { it.height.toDp() } }
+    }
   Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     NavButton("‹", enabled = true, onPrev)
-    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.weight(1f).then(keep), horizontalAlignment = Alignment.CenterHorizontally) {
       Text(if (isToday) "きょう" else "${date.year}年", fontSize = 12.sp, color = Palette.sub)
       Text(Format.date(date), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
       if (timeline == null) {
@@ -475,6 +518,7 @@ private fun Rail(
 private fun StayRow(
   stay: DayStay,
   row: TraceRow,
+  endMs: Long,
   autoName: PlaceName?,
   weather: HourWeather?,
   events: List<CalendarEvent>,
@@ -506,7 +550,7 @@ private fun StayRow(
       val parts =
         listOfNotNull(
           "〜$end",
-          Format.duration(Format.span(stay.startMs, stay.endMs)),
+          Format.duration(Format.span(stay.startMs, endMs)),
           stay.steps.takeIf { it > 0 }?.let(Format::steps),
           weather?.let(Weathers::hourText),
         )

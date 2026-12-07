@@ -92,6 +92,8 @@ data class DayState(
   val dayNoteLoaded: Boolean = false,
   /** 見出しに出す天気。いちばん長くいた滞在の地点のもの。引けなければ null。 */
   val weather: DayWeather? = null,
+  /** 見出しの天気を引いている途中か。引き終えるまで（引けなかったときも含む）は、見出しの高さを前に読み終えた日のまま保つ。 */
+  val weatherLoading: Boolean = false,
   /** 滞在の始まりの時刻の天気。鍵は滞在の始まりの時刻。 */
   val stayWeather: Map<Long, HourWeather> = emptyMap(),
   /** いちばん長くいた滞在の地点での、日の出と日の入り。 */
@@ -164,9 +166,12 @@ class MainViewModel(
   private val app = application.nikki
   private val zone: ZoneId = ZoneId.systemDefault()
   private val today = DayClock.dateOf(System.currentTimeMillis(), zone)
-  private val _state = MutableStateFlow(UiState(zone, today, DayState(today), MonthState(YearMonth.from(today))))
+  private val _state = MutableStateFlow(UiState(zone, today, DayState(today, weatherLoading = true), MonthState(YearMonth.from(today))))
   val state: StateFlow<UiState> = _state
   private var dayJob: Job? = null
+
+  /** 日を移る前に見ていた日。戻るボタンで新しい順に戻る。きょうに着いたら空にする。 */
+  private val history = ArrayDeque<LocalDate>()
 
   /** 予定を出すカレンダーの選択。チェックを変えたら保存する。 */
   private val selection = CalendarSelection { app.calendarChoices.save(it) }
@@ -254,15 +259,40 @@ class MainViewModel(
   }
 
   fun selectDate(date: LocalDate) {
-    if (date.isAfter(_state.value.today)) return
+    val state = _state.value
+    if (date.isAfter(state.today)) return
+    if (date != state.day.date) {
+      history.addLast(state.day.date)
+      if (history.size > MAX_HISTORY) history.removeFirst()
+    }
+    if (date == state.today) history.clear()
     loadDay(date)
+  }
+
+  /** 「きょう」のタブを押した。ほかの日を開いていても、きょうへ戻す。 */
+  fun showToday() {
+    val state = _state.value
+    if (state.day.date != state.today) selectDate(state.today)
+  }
+
+  /**
+   * 戻るボタン。直前に見ていた日へ戻る。履歴がなければきょうへ戻る。
+   * きょうを開いているときは何もせず false を返す（画面はアプリを閉じる）。
+   */
+  fun back(): Boolean {
+    val state = _state.value
+    if (state.day.date == state.today) return false
+    val previous = history.removeLastOrNull() ?: state.today
+    if (previous == state.today) history.clear()
+    loadDay(previous)
+    return true
   }
 
   fun loadDay(date: LocalDate) {
     dayJob?.cancel()
     // 別の日へ移ったら、前の日の 1 年前の名前引きを止める。止めないと、見ている日の名前がその後ろで待たされる
     if (_state.value.day.date != date) yearsAgoJobs.clear().forEach { it.cancel() }
-    _state.update { if (it.day.date == date) it else it.copy(day = DayState(date)) }
+    _state.update { if (it.day.date == date) it else it.copy(day = DayState(date, weatherLoading = true)) }
     dayJob =
       viewModelScope.launch {
         // 1 日の一言は端末の DB だけから読むので、時間のかかるタイムラインより先に出す
@@ -276,12 +306,16 @@ class MainViewModel(
           } catch (e: Exception) {
             Log.w(TAG, "タイムラインを組み立てられなかった", e)
             // 前に読んだ予定を残すと、カレンダーで消した予定が出続ける
-            _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = DayEvents())) }
+            _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(events = DayEvents(), weatherLoading = false)) }
             return@launch
           }
         val stays = timeline.stays.map { it.trace }
         val sun = Weathers.mainStay(stays)?.let { SunTimes.of(date, it.latitude, it.longitude, zone) }
-        _state.update { it.copy(day = it.day.copy(timeline = timeline, sun = sun)) }
+        _state.update {
+          it.copy(
+            day = it.day.copy(timeline = timeline, sun = sun, weatherLoading = it.day.weatherLoading && Weathers.spots(stays).isNotEmpty()),
+          )
+        }
         // 天気の問い合わせを、予定を読んだり名前を引いたりするのと並べて走らせる。どれかが遅くても、ほかを待たせない
         launch { loadWeather(date, stays) }
         val sleep = withContext(Dispatchers.IO) { readSleep(date) }
@@ -501,13 +535,14 @@ class MainViewModel(
         throw e
       } catch (e: Exception) {
         Log.w(TAG, "天気を引けなかった", e)
+        _state.update { if (it.day.date != date) it else it.copy(day = it.day.copy(weatherLoading = false)) }
         return
       }
     _state.update {
       if (it.day.date != date) {
         it
       } else {
-        it.copy(day = it.day.copy(weather = Weathers.dayOf(stays, weathers), stayWeather = Weathers.forStays(stays, weathers)))
+        it.copy(day = it.day.copy(weather = Weathers.dayOf(stays, weathers), stayWeather = Weathers.forStays(stays, weathers), weatherLoading = false))
       }
     }
   }
@@ -717,6 +752,9 @@ class MainViewModel(
 }
 
 private const val TAG = "MainViewModel"
+
+/** 戻るボタンのために覚えておく日の数。 */
+private const val MAX_HISTORY = 50
 
 /** 1 年前の滞在に引いた名前を覚える長さ。失敗した滞在を問い直すまでの間でもある。 */
 private const val YEARS_AGO_NAME_TTL_MS = 5 * 60_000L

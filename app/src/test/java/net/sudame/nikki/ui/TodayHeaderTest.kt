@@ -2,12 +2,18 @@ package net.sudame.nikki.ui
 
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import net.sudame.nikki.core.DayEvents
+import net.sudame.nikki.core.Format
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -59,6 +65,24 @@ class TodayHeaderTest {
     assertEquals(0, compose.onAllNodesWithTextCount("Open-Meteo"))
     assertEquals(0, compose.onAllNodesWithTextCount("最高"))
     assertEquals(0, compose.onAllNodesWithTextCount("不明"))
+  }
+
+  @Test
+  fun headerKeepsItsHeightWhileNewDayLoads() {
+    // 予定は見出しの下に別に並ぶので、ここでは比べない
+    val loaded = HeaderDays.weatherDay.copy(events = DayEvents())
+    var day by mutableStateOf(loaded)
+    compose.setScreen { TodayScreen(FakeDays.state(day), noTodayActions) }
+    val before = compose.onNodeWithText("4時").getUnclippedBoundsInRoot().top
+
+    // 前の日へ移った直後は、まとめも天気もまだない
+    val previous = FakeDays.date.minusDays(1)
+    day = DayState(previous, weatherLoading = true)
+    compose.onNodeWithText(Format.date(previous)).assertIsDisplayed()
+    val loading = compose.onNodeWithText("4時").getUnclippedBoundsInRoot().top
+
+    // 見出しの下の歩数の棒が、読み込みの間も上下しない
+    assertEquals(before, loading)
   }
 
   @Test
