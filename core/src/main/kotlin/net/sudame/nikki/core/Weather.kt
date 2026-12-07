@@ -73,6 +73,10 @@ object Weathers {
   /** その時刻にいた地点から、天気を引いた地点までの距離の上限。 */
   const val MAX_SPOT_M = 5_000.0
 
+  /** 見出しの天気を数える昼の始まりと終わりの時。この間の 1 時間ずつを数える。 */
+  const val DAY_FROM_HOUR = 6
+  const val DAY_UNTIL_HOUR = 22
+
   /** 時刻の天気を使ってよい、毎時の値の時刻からのずれ。 */
   private const val NEAREST_MS = 30 * 60_000L
 
@@ -127,11 +131,13 @@ object Weathers {
 
   /**
    * 見出しに出す天気。最高・最低気温は、いちばん長くいた滞在の地点の 1 日の値を使う。
-   * 天気は、窓の毎時の値をいた地点で引き（[hourAt]）、いちばん多かった天気にする。1 時間ずつ数えるので、いた時間の長さで重みを付けた多数決になる。
+   * 天気は、昼（[DAY_FROM_HOUR] 時から [DAY_UNTIL_HOUR] 時）の毎時の値をいた地点で引き（[hourAt]）、いちばん多かった天気にする。
+   * 1 時間ずつ数えるので、昼にいた時間の長さで重みを付けた多数決になる。夜を数えると、昼じゅう降った日が夜の晴れに負けるため、夜は数えない。
    * 晴れ・くもり・霧・降水（雨と雪）の種類で数え、多かった種類の中でいちばん多い番号を使う。
    * 種類の数が並べば荒れた方（晴れ、くもり、霧、降水の順に荒れている）にし、種類の中で数が並べば番号の大きい方にする。
    * 短い雨は見出しに出ず、タイムラインの雨の点（[RainMarks]）で分かる。
-   * 毎時の値が 1 つも引けなければ、1 日の値の天気を使う。[nowMs] より後の時刻の値は予報なので数えない。過ぎた日は [Long.MAX_VALUE] を渡す。
+   * [nowMs] より後の時刻は、引いてある毎時の予報を、いまいる地点の値として数える。きょうの朝に晴れていて、そのあと一日じゅう降る日を、晴れにしないためである。
+   * 毎時の値が 1 つも引けなければ、1 日の値の天気を使う。
    */
   fun dayOf(
     date: LocalDate,
@@ -142,7 +148,22 @@ object Weathers {
   ): DayWeather? {
     val main = mainStay(traces.filterIsInstance<Stay>()) ?: return null
     val day = weathers[WeatherSpot.of(main.latitude, main.longitude).key]?.day ?: return null
-    val codes = hourTimes(date, zone, weathers.values, nowMs).mapNotNull { hourAt(it, traces, weathers.values)?.code }
+    val from =
+      date
+        .atTime(DAY_FROM_HOUR, 0)
+        .atZone(zone)
+        .toInstant()
+        .toEpochMilli()
+    val until =
+      date
+        .atTime(DAY_UNTIL_HOUR, 0)
+        .atZone(zone)
+        .toInstant()
+        .toEpochMilli()
+    val codes =
+      hourTimes(date, zone, weathers.values, Long.MAX_VALUE)
+        .filter { it - HOUR_MS >= from && it <= until }
+        .mapNotNull { hourAt(it, traces, weathers.values, spotMs = minOf(it - HOUR_MS / 2, nowMs))?.code }
     return day.copy(code = mainCode(codes) ?: day.code)
   }
 
@@ -165,13 +186,15 @@ object Weathers {
   /**
    * [endMs] までの 1 時間の天気。地点は、その 1 時間の真ん中にいた地点（[Traces.spotAt]）にいちばん近い、天気を引いた地点。
    * [MAX_SPOT_M] より近くに天気を引いた地点がなければ null。[traces] は時刻順の足どり。
+   * [spotMs] を渡すと、その時刻にいた地点で引く。
    */
   fun hourAt(
     endMs: Long,
     traces: List<Trace>,
     weathers: Collection<SpotWeather>,
+    spotMs: Long = endMs - HOUR_MS / 2,
   ): HourWeather? {
-    val spot = Traces.spotAt(traces, endMs - HOUR_MS / 2) ?: return null
+    val spot = Traces.spotAt(traces, spotMs) ?: return null
     val nearest =
       weathers
         .map { it to Geo.distanceM(spot.latitude, spot.longitude, it.spot.latitude, it.spot.longitude) }
