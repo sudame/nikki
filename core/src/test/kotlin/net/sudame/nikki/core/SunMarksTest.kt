@@ -116,13 +116,37 @@ class SunMarksTest {
   }
 
   @Test
-  fun `夜明けに記録なしの間に東へ移り、どちらの地点でもそこにいる間に日が出ないなら、日の出を出さない`() {
+  fun `日の出の時刻にいた地点で 1 回だけ求め直す。その地点にいる間に日が出なくても、ずれを受け入れて出す`() {
     // 西（東経 131 度）の日の出は 7 時台、東（東経 139.76 度）は 6 時台半ば。6:50〜6:55 の記録なしの間に東へ移った
+    // いちばん長くいた東で求めた 6 時台半ばには西にいたので、西で求め直した 7 時台を出す。実際には西にいる間に日は出ていないが、このずれは受け入れる
     val west = stay(dayStart, at(6, 50), 35.0, 131.0)
     val lost = Gap(at(6, 50), at(6, 55), west.points.last(), LocationPoint(at(6, 55), 35.0, 139.76, 10f))
     val east = stay(at(6, 55), dayEnd, 35.0, 139.76)
     val marks = SunMarks.of(DAY, TOKYO, listOf(west, lost, east))
-    assertEquals(listOf(SunMarkKind.SUNSET), kinds(marks))
+    assertEquals(listOf(SunMarkKind.SUNRISE, SunMarkKind.SUNSET), kinds(marks))
+    assertNear(SunTimes.of(DAY, 35.0, 131.0, TOKYO)!!.sunriseMs, marks[0].timeMs)
+    assertNear(SunTimes.of(DAY, 35.0, 139.76, TOKYO)!!.sunsetMs, marks[1].timeMs)
+  }
+
+  @Test
+  fun `滞在のない日は、昼にいた地点で求める`() {
+    val path = (0..24).map { LocationPoint(dayStart + it * 60 * MINUTE, 35.0, 139.0, 10f) }
+    val marks = SunMarks.of(DAY, TOKYO, listOf(Move(dayStart, dayEnd, path)))
+    assertEquals(listOf(SunMarkKind.SUNRISE, SunMarkKind.SUNSET), kinds(marks))
+    assertNear(SunTimes.of(DAY, 35.0, 139.0, TOKYO)!!.sunriseMs, marks[0].timeMs)
+    // 昼の地点も分からなければ出さない
+    assertEquals(emptyList<SunMark>(), SunMarks.of(DAY, TOKYO, listOf(Move(dayStart, dayEnd, emptyList()))))
+  }
+
+  @Test
+  fun `求めた時刻にいた地点が分からなければ、いちばん長くいた滞在の地点の時刻を出す`() {
+    // 5 時から 9 時まで、出発と到着の 2 点しかない移動。日の出はその途中にある
+    val east = stay(dayStart, at(5), 35.0, 139.0)
+    val trip = Move(at(5), at(9), listOf(LocationPoint(at(5), 35.0, 139.0, 10f), LocationPoint(at(9), 35.0, 131.0, 10f)))
+    val west = stay(at(9), dayEnd, 35.0, 131.0)
+    val marks = SunMarks.of(DAY, TOKYO, listOf(east, trip, west))
+    assertEquals(listOf(SunMarkKind.SUNRISE, SunMarkKind.SUNSET), kinds(marks))
+    assertNear(SunTimes.of(DAY, 35.0, 131.0, TOKYO)!!.sunriseMs, marks[0].timeMs)
   }
 
   @Test

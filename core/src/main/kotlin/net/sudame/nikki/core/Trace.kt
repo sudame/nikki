@@ -397,8 +397,15 @@ data class Spot(
 
 object Traces {
   /**
+   * 移動の経路の点から、これより時刻が離れていれば、どこにいたか分からないとする。
+   * 経路が出発と到着の 2 点しかない飛行機のような移動で、途中の何時間もを到着地にいたとみなさないためである。
+   */
+  const val MAX_PATH_GAP_MS = 30 * 60_000L
+
+  /**
    * [timeMs] にいた地点。[traces] は時刻順に並んだ足どり。
    * 滞在ならその中心、移動なら時刻のいちばん近い経路の点にいたとする。
+   * 移動の経路の点が、どれも [MAX_PATH_GAP_MS] より時刻が離れていれば、分からないとして null を返す。
    * 記録なしなら、前後の足どりのうち時刻の近い方の、記録なしに接する端の地点を使う。隣の足どりがなければ [Gap.before]・[Gap.after] を使う。
    * 足どりの外の時刻は、いちばん近い端の足どりで決める。手がかりがなければ null。
    */
@@ -416,15 +423,26 @@ object Traces {
     return if (at - trace.startMs <= trace.endMs - at) prev ?: next else next ?: prev
   }
 
-  /** 滞在か移動の、[timeMs] の地点。記録なしは null。 */
+  /** 滞在か移動の、[timeMs] の地点。記録なしと、経路の点から遠い移動の途中は null。 */
   private fun spotIn(
     trace: Trace,
     timeMs: Long,
   ): Spot? =
     when (trace) {
-      is Stay -> Spot(trace.latitude, trace.longitude)
-      is Move -> trace.path.minByOrNull { abs(it.timeMs - timeMs) }?.let(::spotOf)
-      is Gap -> null
+      is Stay -> {
+        Spot(trace.latitude, trace.longitude)
+      }
+
+      is Move -> {
+        trace.path
+          .minByOrNull { abs(it.timeMs - timeMs) }
+          ?.takeIf { abs(it.timeMs - timeMs) <= MAX_PATH_GAP_MS }
+          ?.let(::spotOf)
+      }
+
+      is Gap -> {
+        null
+      }
     }
 
   private fun spotOf(point: LocationPoint) = Spot(point.latitude, point.longitude)

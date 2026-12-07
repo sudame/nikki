@@ -29,12 +29,18 @@ class FormatTest {
 
   @Test
   fun `サロゲートペアや絵文字のつながりの間には WORD JOINER を挟まない`() {
-    // サロゲートペアの漢字、ZWJ でつないだ家族、異体字セレクタ付きの晴れ、国旗、肌の色を変えた手
-    listOf("\uD867\uDE3D", "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67", "\u2600\uFE0F", "\uD83C\uDDEF\uD83C\uDDF5", "\uD83D\uDC4D\uD83C\uDFFD")
-      .forEach { emoji ->
-        assertEquals(emoji, Format.unbreakable(emoji))
-        assertEquals("a\u2060$emoji\u2060b", Format.unbreakable("a${emoji}b"))
-      }
+    // サロゲートペアの漢字、ZWJ でつないだ家族、ZWJ の後ろが BMP の字の黒猫、異体字セレクタ付きの晴れ、国旗、肌の色を変えた手
+    listOf(
+      "\uD867\uDE3D",
+      "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67",
+      "\uD83D\uDC08\u200D\u2B1B",
+      "\u2600\uFE0F",
+      "\uD83C\uDDEF\uD83C\uDDF5",
+      "\uD83D\uDC4D\uD83C\uDFFD",
+    ).forEach { emoji ->
+      assertEquals(emoji, Format.unbreakable(emoji))
+      assertEquals("a\u2060$emoji\u2060b", Format.unbreakable("a${emoji}b"))
+    }
   }
 
   @Test

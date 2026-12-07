@@ -28,4 +28,17 @@ class WordsTest {
     assertEquals(name, plain(glued))
     assertTrue(glued, glued.contains(" ☕️ "))
   }
+
+  @Test
+  fun `ZWJ でつないだ絵文字は語の中でも切れ目でも割らない`() {
+    // ZWJ の後ろが BMP の字の黒猫、全部サロゲートペアの家族、肌の色を変えた手
+    listOf("\uD83D\uDC08\u200D\u2B1B", "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67", "\uD83D\uDC4D\uD83C\uDFFD").forEach { emoji ->
+      listOf(emoji, "架空${emoji}図書館", "喫茶 $emoji 部屋", "ひだまりと${emoji}のいる部屋").forEach { name ->
+        val glued = gluedWords(name)
+        assertEquals(name, plain(glued))
+        // 絵文字の中の字の間に WORD JOINER を挟まない
+        assertTrue(glued, glued.contains(emoji))
+      }
+    }
+  }
 }
