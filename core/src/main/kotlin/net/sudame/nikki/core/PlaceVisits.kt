@@ -8,7 +8,8 @@ import java.util.Locale
 
 /**
  * 名前付きの場所を訪れた 1 日。
- * [arriveMs] はその日に最初に着いた時刻、[leaveMs] は最後に出た時刻で、どちらもその日の窓（4 時から翌 4 時）で切る。
+ * [arriveMs] はその日に最初に着いた時刻、[leaveMs] は最後に出た時刻。どちらもその日の窓（4 時から翌 4 時）で切る。
+ * ただし、4 時を過ぎて [PlaceVisits.MIN_SPILL_DAY_MS] に満たずに出た滞在は、前の日の続きなので、出た時刻は 4 時を過ぎた実際の時刻にする。
  * [stayedMs] はその日の窓の中でその場所にいた長さの合計。
  */
 data class PlaceVisit(
@@ -51,7 +52,9 @@ object PlaceVisits {
    *
    * 滞在は日の窓（4 時区切り）で切り、窓ごとにいた長さを足して [MIN_VISIT_MS] と比べる。日付ごとにまとめるので、同じ日は 1 回しか数えない。
    * 昼に一度出て戻った日も、2 つの滞在の長さを足して 1 日と数える。
-   * 窓をまたぐ滞在は、それぞれの窓で [MIN_VISIT_MS] 以上いれば、両方の日に数える。自宅や旅先で夜を越した日を、どちらの日にも訪れたと数えるためである。
+   * 窓をまたぐ滞在は、始まった日に数える。4 時を過ぎてから出るまでが [MIN_SPILL_DAY_MS] に満たなければ、その分は始まった日の続きとし、次の日には数えない。
+   * 深夜まで職場に残った日の次の日を、出社した日と数えないためである。
+   * 4 時を過ぎても [MIN_SPILL_DAY_MS] 以上いた日（自宅や旅先で夜を越して朝までいた日、何日も続けていた日）は、その日にも数える。
    * ただし、点が [MAX_GAP_MS] より空いたところでは、滞在を切って空きをいた長さに数えない。
    * 前後が同じ場所なら点の空きをはさんでも滞在は切れないが、その日のタイムラインは前後 12 時間の点しか読まないので、それより長い空きは記録なしになる。
    * 記録の止まった週末や、記録が止まる前の 1 点だけの夜を、訪れた日と数えないためである。
@@ -79,6 +82,12 @@ object PlaceVisits {
    * タイムラインが日の前後に読む点の長さ（12 時間）にそろえる。それより長い空きは、その日のタイムラインでは記録なしになる。
    */
   const val MAX_GAP_MS = 12 * 3_600_000L
+
+  /**
+   * 滞在が始まった日の次の日にも数えるのに要る、4 時から出るまでの長さ。
+   * 深夜の残業は終電やタクシーでもたいてい 4 時から 1〜2 時間のうちに終わる。自宅で夜を越した朝は、4 時から出かけるまでたいてい 4 時間はある。
+   */
+  const val MIN_SPILL_DAY_MS = 4 * 3_600_000L
 
   /** 滞在を、点の長い空きで切り、さらに日の窓で切ったもの。 */
   private fun pieces(
@@ -115,6 +124,15 @@ object PlaceVisits {
         val end = minOf(to, DayClock.endOf(date, zone))
         if (end <= start) null else PlaceVisit(date, start, end, end - start)
       }.toList()
+      .let(::foldSpill)
+  }
+
+  /** 最後の窓の分が [MIN_SPILL_DAY_MS] に満たなければ、前の窓の続きにする。最初の窓（始まった日）はいつも残す。 */
+  private fun foldSpill(pieces: List<PlaceVisit>): List<PlaceVisit> {
+    val last = pieces.lastOrNull() ?: return pieces
+    if (pieces.size < 2 || last.stayedMs >= MIN_SPILL_DAY_MS) return pieces
+    val previous = pieces[pieces.size - 2]
+    return pieces.dropLast(2) + previous.copy(leaveMs = last.leaveMs, stayedMs = previous.stayedMs + last.stayedMs)
   }
 
   /**

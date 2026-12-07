@@ -43,21 +43,41 @@ class PlaceVisitsTest {
   }
 
   @Test
-  fun `4 時を少し過ぎただけの滞在は、次の日に数えない`() {
-    val result = visits(stay(at(20), at(4, 20, DAY.plusDays(1))))
+  fun `深夜まで残って 4 時を過ぎた滞在は、始まった日にだけ数える`() {
+    val next = DAY.plusDays(1)
+    val result = visits(stay(at(9), at(7, 30, next)))
 
-    assertEquals(listOf(DAY), result.map { it.date })
-    // 出た時刻は窓の終わりで切る。開いた日のタイムラインの終わりと合う
-    assertEquals(DayClock.endOf(DAY, TOKYO), result.single().leaveMs)
+    // 4 時から 3 時間半いても、次の日に出社したことにはしない。出た時刻は実際の 7:30（31:30）
+    assertEquals(listOf(PlaceVisit(DAY, at(9), at(7, 30, next), (22 * 60 + 30) * MINUTE)), result)
   }
 
   @Test
-  fun `夜を越して次の日も 30 分以上いたら、両方の日に 1 回ずつ数える`() {
+  fun `4 時を過ぎて始まった日の分が短くても、始まった日に数える`() {
     val next = DAY.plusDays(1)
-    val result = visits(stay(at(20), at(9, 0, next)))
+    val result = visits(stay(at(3, 20, next), at(6, 0, next)))
+
+    // 3:20 に着いた滞在は前の日（27:20）に始まったので、前の日に数える
+    assertEquals(listOf(DAY), result.map { it.date })
+  }
+
+  @Test
+  fun `夜を越して 4 時から 4 時間以上いたら、次の日にも 1 回ずつ数える`() {
+    val next = DAY.plusDays(1)
+    val result = visits(stay(at(20), at(8, 0, next)))
 
     assertEquals(listOf(DAY, next), result.map { it.date })
-    assertEquals(PlaceVisit(next, DayClock.startOf(next, TOKYO), at(9, 0, next), 5 * 60 * MINUTE), result[1])
+    assertEquals(PlaceVisit(next, DayClock.startOf(next, TOKYO), at(8, 0, next), 4 * 60 * MINUTE), result[1])
+  }
+
+  @Test
+  fun `何日も続けていた滞在は、間の日にも数える`() {
+    val friday = LocalDate.of(2026, 12, 4)
+    val monday = LocalDate.of(2026, 12, 7)
+    val result = visits(stay(at(19, 0, friday), at(6, 0, monday)))
+
+    // 月曜は 4 時から 2 時間で出たので、日曜の続きにする
+    assertEquals(listOf(friday, friday.plusDays(1), friday.plusDays(2)), result.map { it.date })
+    assertEquals(at(6, 0, monday), result.last().leaveMs)
   }
 
   @Test
