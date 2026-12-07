@@ -35,6 +35,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -247,23 +248,29 @@ private fun DayHeader(
   }
 }
 
-/** 「8,432歩 · 移動 12km · 電車 45分 · 4か所」。歩数だけを目立たせ、残りは小さく添える。 */
+/**
+ * 「8,432歩 · 移動 12km · 電車 45分 · 4か所」。歩数だけを目立たせ、残りは小さく添える。
+ * [DotLine] と同じく「 · 」の後ろでだけ折り返し、読み上げとテストには元の文を渡す。
+ */
 @Composable
 private fun DigestLine(digest: DayDigest) {
-  val steps = Format.steps(digest.steps)
-  val rest = DayDigests.text(digest).removePrefix(steps)
+  val parts = DayDigests.parts(digest)
   Text(
     buildAnnotatedString {
-      withStyle(SpanStyle(color = Palette.accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)) { append(steps) }
-      withStyle(SpanStyle(color = Palette.sub, fontSize = 12.sp)) { append(rest) }
+      withStyle(SpanStyle(color = Palette.accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)) { append(Format.unbreakable(parts.first())) }
+      withStyle(SpanStyle(color = Palette.sub, fontSize = 12.sp)) { parts.drop(1).forEach { append(DOT_GLUE + Format.unbreakable(it)) } }
     },
     textAlign = TextAlign.Center,
+    modifier = Modifier.clearAndSetSemantics { text = AnnotatedString(DayDigests.text(digest)) },
   )
 }
 
+/** 項目の区切り。「·」が行の頭に来ないよう、前の空白は折り返さない字にし、後ろの空白でだけ折り返す。 */
+private const val DOT_GLUE = "\u00A0· "
+
 /**
  * 「A · B · C」を小さく 1 つの文に並べる。幅が足りなければ「 · 」の後ろで次の行へ送り、「日の入り」や「小雨 12℃」の途中では折り返さない。
- * 項目の中の字は、折り返しを禁じる字（WORD JOINER と NO-BREAK SPACE）でつなぐ。FlowRow は行の縦線を合わせる高さの測り方に対応せず、中身が切れるので使わない。
+ * 項目の中の字は、折り返しを禁じる字でつなぐ（[Format.unbreakable]）。FlowRow は行の縦線を合わせる高さの測り方に対応せず、中身が切れるので使わない。
  * 読み上げとテストには、つなぐ字を入れない元の文を渡す。
  */
 @Composable
@@ -274,7 +281,7 @@ private fun DotLine(
 ) {
   val plain = parts.joinToString(" · ")
   Text(
-    parts.joinToString(" · ") { part -> part.replace(' ', '\u00A0').toList().joinToString("\u2060") },
+    parts.joinToString(DOT_GLUE, transform = Format::unbreakable),
     fontSize = 12.sp,
     color = Palette.sub,
     textAlign = if (center) TextAlign.Center else TextAlign.Start,
@@ -490,12 +497,7 @@ private fun StayRow(
   Rail(Format.clock(stay.startMs, date, zone), Palette.stay, dashed = false, onClick = onClick) {
     Card {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        // 名前は残りの幅いっぱいまで使い、「はじめて」は名前のすぐ後ろに添える。
-        // 重みを持つのは名前だけにして、「はじめて」を先に測る。長い名前でも押し出されて消えない
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-          Text(name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.ink, modifier = Modifier.weight(1f, fill = false))
-          if (first) Text("はじめて", fontSize = 11.sp, color = Palette.sub, modifier = Modifier.padding(start = 6.dp))
-        }
+        StayName(name, first, Modifier.weight(1f))
         if (ongoing) Text("いまここ", fontSize = 11.sp, color = Palette.accent, fontWeight = FontWeight.Bold)
       }
       // Places API から引いた名前には、規約どおり帰属を添える
@@ -515,6 +517,37 @@ private fun StayRow(
     }
   }
 }
+
+/**
+ * 滞在の名前。「はじめて」は同じ文の中に小さく続け、名前が折り返しても最後の行のすぐ後ろに出す。
+ * 「はじめて」の途中では折り返さない。名前の最後の行に入らなければ、名前の語を割らずに「はじめて」だけを次の行へ送る。
+ * 名前は語の切れ目で折り返し、漢字の語の途中で割れにくくする（[gluedWords]）。
+ */
+@Composable
+private fun StayName(
+  name: String,
+  first: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val plain = if (first) "$name $FIRST_VISIT" else name
+  val glued = remember(name) { gluedWords(name) }
+  Text(
+    buildAnnotatedString {
+      append(glued)
+      if (first) {
+        withStyle(SpanStyle(fontSize = 11.sp, fontWeight = FontWeight.Normal, color = Palette.sub)) {
+          append("\u00A0 " + Format.unbreakable(FIRST_VISIT))
+        }
+      }
+    },
+    fontSize = 16.sp,
+    fontWeight = FontWeight.Bold,
+    color = Palette.ink,
+    modifier = modifier.clearAndSetSemantics { text = AnnotatedString(plain) },
+  )
+}
+
+private const val FIRST_VISIT = "はじめて"
 
 @Composable
 private fun MoveRow(
