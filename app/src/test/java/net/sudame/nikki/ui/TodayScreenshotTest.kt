@@ -70,11 +70,15 @@ class TodayScreenshotTest {
   @Test
   fun sleepOnlyDay() = capture(FakeDays.sleepOnlyDay, "sleep_only_day")
 
-  /** 全部入りの日の上半分。日の出は朝の自宅の行に、起床と同じ 1 行で入る。 */
+  /** 記録が朝の 7 時から始まる日。それより前の日の出は、最初の行の上に並ぶ。 */
+  @Test
+  fun lateStartDay() = capture(FakeDays.lateStartDay, "late_start_day")
+
+  /** 全部入りの日の上半分。日の出・雨の降り出し・起床は、朝の自宅の行の下に 1 つずつ細い行で並ぶ。 */
   @Test
   fun fullDayTop() = capture(FakeDays.fullDay, "full_day_top")
 
-  /** 全部入りの日の下半分。日の入りは公園の行に、就寝は夜の自宅の行に入る。 */
+  /** 全部入りの日の下半分。夕方の雨と日の入りは公園の行の下に、就寝は夜の自宅の行の下に並ぶ。 */
   @Test
   fun fullDayBottom() {
     compose.setScreen { TodayScreen(FakeDays.state(FakeDays.fullDay), noTodayActions) }

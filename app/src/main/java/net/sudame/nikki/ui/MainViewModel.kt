@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -40,6 +41,8 @@ import net.sudame.nikki.core.PlaceCandidate
 import net.sudame.nikki.core.PlaceCandidates
 import net.sudame.nikki.core.PlaceEdits
 import net.sudame.nikki.core.PlaceNames
+import net.sudame.nikki.core.PlaceVisit
+import net.sudame.nikki.core.PlaceVisits
 import net.sudame.nikki.core.RainMark
 import net.sudame.nikki.core.RainMarks
 import net.sudame.nikki.core.RankedCandidate
@@ -48,6 +51,7 @@ import net.sudame.nikki.core.Sleep
 import net.sudame.nikki.core.SleepMark
 import net.sudame.nikki.core.StartTrigger
 import net.sudame.nikki.core.Stay
+import net.sudame.nikki.core.StayDetector
 import net.sudame.nikki.core.SunMark
 import net.sudame.nikki.core.SunMarks
 import net.sudame.nikki.core.Timeline
@@ -100,11 +104,11 @@ data class DayState(
   val weatherLoading: Boolean = false,
   /** 予定を読んでいる途中か。見出しの下にも予定を並べるので、読み終えるまでは見出しの高さを前の日のまま保つ。 */
   val eventsLoading: Boolean = false,
-  /** 窓の中の日の出と日の入り。その時刻にいた地点で求める。時刻を含むタイムラインの行に添える。 */
+  /** 窓の中の日の出と日の入り。その時刻にいた地点で求める。タイムラインに細い行で並べる。 */
   val sun: List<SunMark> = emptyList(),
-  /** 窓の中の雨の降り始めとやみ。その時刻にいた地点の毎時の天気から求める。時刻を含むタイムラインの行に添える。 */
+  /** 窓の中の雨の降り始めとやみ。その時刻にいた地点の毎時の天気から求める。タイムラインに細い行で並べる。 */
   val rain: List<RainMark> = emptyList(),
-  /** その日の就寝と起床の点。時刻を含むタイムラインの行に添える。 */
+  /** その日の就寝と起床の点。タイムラインに細い行で並べる。 */
   val sleep: List<SleepMark> = emptyList(),
   /** はじめて来た場所の滞在。滞在の始まりの時刻で引く。 */
   val firstVisits: Set<Long> = emptySet(),
@@ -136,6 +140,21 @@ data class MonthState(
   val month: YearMonth,
   val days: Map<LocalDate, DaySummary> = emptyMap(),
   val notedDays: Set<LocalDate> = emptySet(),
+)
+
+/**
+ * 場所を訪れた日の一覧。[placeId] の場所の [month] の分を出す。
+ * [nowMs] は読んだときの時刻、[lastPointMs] は読んだ点のうち最後の点の時刻。いま続いている滞在の出た時刻を出さないのに使う。
+ */
+data class VisitsState(
+  val placeId: Long,
+  val month: YearMonth,
+  val visits: List<PlaceVisit> = emptyList(),
+  val loading: Boolean = true,
+  val nowMs: Long = 0,
+  val lastPointMs: Long? = null,
+  /** 読み込みに失敗した。0 日と区別して、失敗したことを出す。 */
+  val failed: Boolean = false,
 )
 
 /** タイムラインの取り込みの進み具合。[message] は終わったあとに出す一文。 */
@@ -170,6 +189,8 @@ data class UiState(
   val calendars: List<DeviceCalendar> = emptyList(),
   /** 予定を出すカレンダーとして選んだ鍵（[DeviceCalendar.key]）。null ならすべて出す。 */
   val chosenCalendars: Set<String>? = null,
+  /** 開いている、場所を訪れた日の一覧。開いていなければ null。タブを移っても残し、戻ったときに同じ月を出す。 */
+  val visits: VisitsState? = null,
 )
 
 /** [clock] はいまの時刻。テストでは 4 時の区切りをまたぐために差し替える。 */
@@ -185,6 +206,7 @@ class MainViewModel(
   private val _state = MutableStateFlow(UiState(zone, today, loadingDay(today), MonthState(YearMonth.from(today))))
   val state: StateFlow<UiState> = _state
   private var dayJob: Job? = null
+  private var visitsJob: Job? = null
 
   /** 日を移る前に見ていた日。戻るボタンで新しい順に戻る。きょうに着いたら空にする。 */
   private val history = ArrayDeque<LocalDate>()
@@ -283,6 +305,7 @@ class MainViewModel(
     loadMonth(_state.value.month.month)
     loadPlaces()
     loadCalendars()
+    reloadVisits()
   }
 
   /**
@@ -698,7 +721,11 @@ class MainViewModel(
   private fun loadPlaces() {
     viewModelScope.launch {
       val places = withContext(Dispatchers.IO) { app.repository.places() }
-      _state.update { it.copy(places = places, placeNamesLoaded = false) }
+      // 開いていた場所を消したら、場所の一覧へ戻る
+      _state.update { state ->
+        val gone = state.visits != null && places.none { it.id == state.visits.placeId }
+        state.copy(places = places, placeNamesLoaded = false, visits = if (gone) null else state.visits)
+      }
       // 候補から選んだだけの場所は、名前を引いて一覧に出す
       val names =
         withContext(Dispatchers.IO) {
@@ -709,6 +736,78 @@ class MainViewModel(
         }
       _state.update { it.copy(placeNames = names, placeNamesLoaded = true) }
     }
+  }
+
+  /** 場所を訪れた日の一覧を開く。最初はきょうの月を出す。 */
+  fun openVisits(place: KnownPlace) {
+    syncToday()
+    loadVisits(place.id, YearMonth.from(_state.value.today))
+  }
+
+  /** 訪れた日の一覧で、ほかの月へ移る。 */
+  fun visitsMonth(month: YearMonth) {
+    val visits = _state.value.visits ?: return
+    loadVisits(visits.placeId, month)
+  }
+
+  /** 訪れた日の一覧を閉じ、場所の一覧へ戻る。 */
+  fun closeVisits() {
+    visitsJob?.cancel()
+    _state.update { it.copy(visits = null) }
+  }
+
+  /** 開いている訪れた日の一覧を読み直す。記録が増えたり、場所を直したりしたあとに呼ぶ。 */
+  private fun reloadVisits() {
+    val visits = _state.value.visits ?: return
+    loadVisits(visits.placeId, visits.month, keep = true)
+  }
+
+  /**
+   * [placeId] の場所を [month] に訪れた日を読む。点を読んで滞在を判定し直すので、IO で回す。
+   * タイムラインを 1 日ずつ組み立てると重いので、月の点をまとめて滞在だけを判定する（`PlaceVisits`）。
+   * [keep] なら、読み終えるまで前の一覧を出したままにする。同じ月を読み直すときに、一覧が一瞬消えないためである。
+   */
+  private fun loadVisits(
+    placeId: Long,
+    month: YearMonth,
+    keep: Boolean = false,
+  ) {
+    visitsJob?.cancel()
+    _state.update { state ->
+      val shown = state.visits?.takeIf { keep && it.placeId == placeId && it.month == month }
+      state.copy(visits = shown?.copy(loading = true) ?: VisitsState(placeId, month))
+    }
+    visitsJob =
+      viewModelScope.launch {
+        var failed = false
+        val (visits, lastPointMs) =
+          try {
+            withContext(Dispatchers.IO) {
+              val places = app.repository.places()
+              val place = places.firstOrNull { it.id == placeId } ?: return@withContext emptyList<PlaceVisit>() to null
+              val (from, to) = PlaceVisits.pointRange(month, zone)
+              val points = app.repository.points(from, to)
+              // 月を続けて移ったときに、捨てる月の滞在まで判定しない
+              ensureActive()
+              val stays = StayDetector.traces(points).filterIsInstance<Stay>()
+              PlaceVisits.of(month, zone, place, places, stays) to points.lastOrNull()?.timeMs
+            }
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            Log.w(TAG, "訪れた日を数えられなかった", e)
+            failed = true
+            emptyList<PlaceVisit>() to null
+          }
+        _state.update {
+          val current = it.visits
+          if (current == null || current.placeId != placeId || current.month != month) {
+            it
+          } else {
+            it.copy(visits = VisitsState(placeId, month, visits, loading = false, nowMs = clock(), lastPointMs = lastPointMs, failed = failed))
+          }
+        }
+      }
   }
 
   /** 一言を書く。[atMs] は指す時刻。書いたら、いま見ている日を読み直す。 */
@@ -813,6 +912,7 @@ class MainViewModel(
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
       loadPlaces()
+      reloadVisits()
     }
   }
 
@@ -833,6 +933,7 @@ class MainViewModel(
       loadDay(_state.value.day.date)
       loadMonth(_state.value.month.month)
       loadPlaces()
+      reloadVisits()
     }
   }
 
