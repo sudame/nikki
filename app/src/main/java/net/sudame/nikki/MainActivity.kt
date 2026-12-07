@@ -15,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -211,7 +212,25 @@ private fun App(
     }
   }
 
-  MainScreen(state, tab, onTab = { tab = it }, onToday = viewModel::showToday, onBack = { viewModel.back() }) { shown ->
+  // 訪れた日の一覧から日を開いたときの戻り先。タブを押して移ったら忘れる
+  var returnTab by rememberSaveable { mutableStateOf<Int?>(null) }
+  // 場所の一覧の位置。訪れた日の画面から戻ったとき、一番上からでなく元の位置で出す
+  val placesList = rememberLazyListState()
+  MainScreen(
+    state,
+    tab,
+    onTab = {
+      tab = it
+      returnTab = null
+    },
+    onToday = viewModel::showToday,
+    onBack = { viewModel.back() },
+    returnTab = returnTab,
+    onReturn = {
+      tab = returnTab ?: TODAY_TAB
+      returnTab = null
+    },
+  ) { shown ->
     when (shown) {
       TODAY_TAB -> {
         TodayScreen(
@@ -255,17 +274,18 @@ private fun App(
               onDate = {
                 viewModel.selectDate(it)
                 tab = TODAY_TAB
+                returnTab = SETTINGS_TAB
               },
               onCopy = { text ->
-                // Android 13 からは、入れたことをシステムが知らせる
                 context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("nikki", text))
+                // 入れたことはシステムが知らせる（Android 13 から。minSdk は 34）ので、重ねて知らせない
               },
               onRename = { viewModel.renamePlace(visited, it) },
               onDelete = { viewModel.deletePlace(visited) },
             ),
           )
         } else {
-          PlacesScreen(state.places, state.placeNames, state.placeNamesLoaded, viewModel::openVisits) {
+          PlacesScreen(state.places, state.placeNames, state.placeNamesLoaded, viewModel::openVisits, listState = placesList) {
             Column {
               SetupCard(state.setup, setupActions)
               ImportCard(state.importing, onPickTimeline)

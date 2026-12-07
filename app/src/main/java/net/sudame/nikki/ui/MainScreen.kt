@@ -38,6 +38,7 @@ const val SETTINGS_TAB = 2
  * 下のタブと、タブごとの画面。
  * 「きょう」のタブを押したら、ほかの日を開いていてもきょうへ戻す（[onToday]）。
  * 「きょう」のタブでほかの日を開いているときは、戻るボタンで直前に見ていた日へ戻る（[onBack]）。きょうを開いているときは、戻るボタンでアプリを閉じる。
+ * ほかのタブ（訪れた日の一覧など）から日を開いたときは [returnTab] にそのタブを渡す。「きょう」のタブの戻るボタンで、日をさかのぼらずにそのタブへ戻る（[onReturn]）。
  */
 @Composable
 fun MainScreen(
@@ -46,9 +47,13 @@ fun MainScreen(
   onTab: (Int) -> Unit,
   onToday: () -> Unit,
   onBack: () -> Unit,
+  returnTab: Int? = null,
+  onReturn: () -> Unit = {},
   content: @Composable (tab: Int) -> Unit,
 ) {
   BackHandler(enabled = tab == TODAY_TAB && state.day.date != state.today, onBack = onBack)
+  // あとに置いた方が先に受ける
+  BackHandler(enabled = tab == TODAY_TAB && returnTab != null, onBack = onReturn)
   Scaffold(
     containerColor = Palette.paper,
     topBar = { Box(Modifier.statusBarsPadding()) },

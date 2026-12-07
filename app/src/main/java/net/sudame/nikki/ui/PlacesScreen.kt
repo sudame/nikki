@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
@@ -38,9 +40,10 @@ fun PlacesScreen(
   placeNames: Map<Long, ShownOnly>,
   placeNamesLoaded: Boolean,
   onOpen: (KnownPlace) -> Unit,
+  listState: LazyListState = rememberLazyListState(),
   header: @Composable () -> Unit,
 ) {
-  LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+  LazyColumn(state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     item { header() }
     item {
       Text("名前を付けた場所", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Palette.ink, modifier = Modifier.padding(top = 8.dp))

@@ -148,11 +148,20 @@ class PlaceVisitsTest {
   }
 
   @Test
-  fun `2 時間までの点の空きは、いた長さに数える`() {
-    val points = still(at(9), at(10)) + still(at(12), at(13))
+  fun `6 時間までの点の空きは、いた長さに数える`() {
+    val points = still(at(9), at(10)) + still(at(16), at(17))
     val stay = Stay(points.first().timeMs, points.last().timeMs, points.first().latitude, points.first().longitude, points)
 
-    assertEquals(listOf(PlaceVisit(DAY, at(9), at(13), 4 * 60 * MINUTE)), visits(stay))
+    assertEquals(listOf(PlaceVisit(DAY, at(9), at(17), 8 * 60 * MINUTE)), visits(stay))
+  }
+
+  @Test
+  fun `机に置いた端末で 2 時間ずつ点が空いても、出社した日を落とさない`() {
+    val times = listOf(at(9), at(9, 10), at(11, 20), at(13, 30), at(15, 40), at(17, 50), at(18))
+    val points = times.map { point(it) }
+    val stay = Stay(times.first(), times.last(), points.first().latitude, points.first().longitude, points)
+
+    assertEquals(listOf(PlaceVisit(DAY, at(9), at(18), 9 * 60 * MINUTE)), visits(stay))
   }
 
   @Test
