@@ -554,10 +554,11 @@ private fun StayRow(
       }
       // Places API から引いた名前には、規約どおり帰属を添える
       if (own == null && autoName?.fromGoogle == true) GoogleMapsAttribution()
+      // 時刻は窓で切ったままにし、長さだけ前後の日からの通しで出す。前の晩から家にいるのに 4 時からの長さに見えないようにする
       val parts =
         listOfNotNull(
           "〜$end",
-          Format.duration(Format.span(stay.startMs, endMs)),
+          Format.duration(stay.lengthMs(endMs)),
           stay.steps.takeIf { it > 0 }?.let(Format::steps),
         )
       DotLine(parts, Modifier.padding(top = 2.dp))
