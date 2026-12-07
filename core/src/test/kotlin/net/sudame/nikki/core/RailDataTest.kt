@@ -428,6 +428,27 @@ class RailDataTest {
   }
 
   @Test
+  fun `同じ路線で並ぶ線路の束が駅の近くで交わらなくても、駅で束を移って道のりを出す`() {
+    // 新橋は地下のホームに、東京は地上のホームに近い。束が合流する品川まで回ると 12km ほどになる
+    val tokaido = network.track(station("新橋", "東海道線"), station("東京", "東海道線"))!!
+    assert(tokaido.lengthM < 2_500) { "${tokaido.lengthM}" }
+    // 埼京線のホームは東北線の本線とつながらず、合流する赤羽まで回ると 30km ほどになる
+    val saikyo = network.track(station("北与野", "東北線"), station("大宮", "東北線"))!!
+    assert(saikyo.lengthM < 2_500) { "${saikyo.lengthM}" }
+    // 常磐線の電車が止まるホームは、東北線のほかの線路から離れていてつながらなかった
+    assert(network.track(station("日暮里", "東北線"), station("西日暮里", "東北線")) != null)
+  }
+
+  @Test
+  fun `新橋から東京まで線路に沿って乗れば東海道線と当てる`() {
+    val from = station("新橋", "東海道線")
+    val to = station("東京", "東海道線")
+    val path = listOf(at(from, at(9))) + along(from, to, at(9), at(9, 4)) + at(to, at(9, 4))
+    val move = Move(at(9), at(9, 4), path)
+    assertEquals("東海道線", RailGuess.guess(move, move.startMs, move.endMs, MoveMode.TRAIN, network)?.label)
+  }
+
+  @Test
   fun `線路から離れた道を走った乗り物には付けない`() {
     val from = station("京成上野", "京成本線")
     val to = station("京成船橋", "京成本線")
