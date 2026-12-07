@@ -154,6 +154,36 @@ class TimelineTest {
   }
 
   @Test
+  fun `日をまたぐ滞在の長さは、切る前の始まりから終わりまでを数える`() {
+    val night = still(at(22), at(6, 0, DAY.plusDays(1)), everyMs = 10 * MINUTE)
+    val today = Timeline.build(DAY, TOKYO, input(points = night)).stays.single()
+    val tomorrow = Timeline.build(DAY.plusDays(1), TOKYO, input(points = night)).stays.single()
+
+    assertEquals(at(22), today.wholeStartMs)
+    assertEquals(at(6, 0, DAY.plusDays(1)), today.wholeEndMs)
+    assertEquals(8 * 60 * MINUTE, today.lengthMs(today.endMs))
+    assertEquals(8 * 60 * MINUTE, tomorrow.lengthMs(tomorrow.endMs))
+  }
+
+  @Test
+  fun `前の日から続いていまも続く滞在の長さは、切る前の始まりからいままでを数える`() {
+    val night = still(at(22, 0, DAY.minusDays(1)), at(9), everyMs = 10 * MINUTE)
+    val stay = Timeline.build(DAY, TOKYO, input(points = night), nowMs = at(9, 5)).stays.single()
+
+    assertEquals(at(4), stay.startMs)
+    assertEquals((11 * 60 + 5) * MINUTE, stay.lengthMs(at(9, 5)))
+  }
+
+  @Test
+  fun `窓の中で始まって終わる滞在の長さは、行の始まりから終わりまで`() {
+    val stay = Timeline.build(DAY, TOKYO, input()).stays.first()
+
+    assertEquals(stay.startMs, stay.wholeStartMs)
+    assertEquals(stay.endMs, stay.wholeEndMs)
+    assertEquals(Format.span(stay.startMs, stay.endMs), stay.lengthMs(stay.endMs))
+  }
+
+  @Test
   fun `日をまたぐ移動は経路を境目の前後の点まで残す`() {
     val points =
       still(at(2, 0, DAY.plusDays(1)), at(3, 30, DAY.plusDays(1))) +

@@ -15,12 +15,23 @@ sealed interface DayTrace {
   val endMs: Long get() = trace.endMs
 }
 
-/** 1 日の滞在。[place] は当たった名前付きの場所、[steps] はその間の歩数。 */
+/**
+ * 1 日の滞在。[place] は当たった名前付きの場所、[steps] はその間の歩数。
+ * [wholeStartMs] と [wholeEndMs] は、窓で切る前の滞在の始まりと終わり。前後の日にまたがらなければ [startMs] と [endMs] に同じ。
+ */
 data class DayStay(
   override val trace: Stay,
   val place: KnownPlace?,
   val steps: Long,
-) : DayTrace
+  val wholeStartMs: Long = trace.startMs,
+  val wholeEndMs: Long = trace.endMs,
+) : DayTrace {
+  /**
+   * 画面に出す長さ（ミリ秒、分の単位）。行の時刻は窓で切るが、長さは前後の日にまたがる滞在の通しで数える。
+   * [shownEndMs] は行の終わりで、いまも続いている滞在ならいまの時刻。次の日へ続く滞在は、切る前の終わりまで数える。
+   */
+  fun lengthMs(shownEndMs: Long): Long = Format.span(wholeStartMs, if (wholeEndMs > endMs) wholeEndMs else shownEndMs)
+}
 
 /** 1 日の移動。手段ごとの区切りと歩数を添える。 */
 data class DayMove(
@@ -120,16 +131,30 @@ object Timeline {
   ): DayTimeline {
     val dayStart = DayClock.startOf(date, zone)
     val dayEnd = DayClock.endOf(date, zone)
-    val detected = StayDetector.traces(input.points, rules, input.activities, nowMs).mapNotNull { clip(it, dayStart, dayEnd) }
+    // 窓で切った滞在の始まりから、切る前の滞在を引く。足どりは重ならないので、始まりの時刻で引ける
+    val wholeStays = mutableMapOf<Long, Stay>()
+    val detected =
+      StayDetector.traces(input.points, rules, input.activities, nowMs).mapNotNull { trace ->
+        clip(trace, dayStart, dayEnd)?.also { if (trace is Stay) wholeStays[it.startMs] = trace }
+      }
     val traces = Traces.joinGaps(fill(detected, dayStart, dayEnd))
 
     val days =
       traces.map { trace ->
         val steps = Steps.between(input.steps, trace.startMs, trace.endMs)
         when (trace) {
-          is Stay -> DayStay(trace, matchPlace(trace, input.places), steps)
-          is Move -> dayMove(trace, steps, input)
-          is Gap -> DayGap(trace)
+          is Stay -> {
+            val whole = wholeStays.getValue(trace.startMs)
+            DayStay(trace, matchPlace(trace, input.places), steps, whole.startMs, whole.endMs)
+          }
+
+          is Move -> {
+            dayMove(trace, steps, input)
+          }
+
+          is Gap -> {
+            DayGap(trace)
+          }
         }
       }
 
