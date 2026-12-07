@@ -306,8 +306,13 @@ object StayDetector {
       val score = { p: LocationPoint ->
         (before?.let { Geo.distanceM(it, p) } ?: 0.0) + (after.minOfOrNull { Geo.distanceM(it, p) } ?: 0.0)
       }
+      // 隣の時刻にまったく同じ位置の点がある点は、捨てても位置を失わない。そうでない点があれば、そちらから選ぶ。
+      // 隣と同じ位置の点は、前後との距離が 0 になって選ばれやすく、駅のそばの滞在の位置の方を捨ててしまう
+      val neighbors = groups.getOrNull(i - 1).orEmpty() + after
+      val copied = { p: LocationPoint -> neighbors.any { it.latitude == p.latitude && it.longitude == p.longitude } }
+      val choices = group.filterNot(copied).ifEmpty { group }
       // 距離が同じなら位置で決め、並び順によらないようにする
-      kept += group.minWith(compareBy<LocationPoint>(score).thenBy { it.latitude }.thenBy { it.longitude }.thenBy { it.accuracyM })
+      kept += choices.minWith(compareBy<LocationPoint>(score).thenBy { it.latitude }.thenBy { it.longitude }.thenBy { it.accuracyM })
     }
     return kept
   }
