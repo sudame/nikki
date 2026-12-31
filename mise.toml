@@ -1,6 +1,6 @@
 [tools]
 java = "temurin-25"
-ktlint = "1.8.0"
+ktlint = "2.0.0"
 arbitre = "3.2.0"
 # arbitre がワークフローの run を検査するのに使う
 shellcheck = "0.11.0"
