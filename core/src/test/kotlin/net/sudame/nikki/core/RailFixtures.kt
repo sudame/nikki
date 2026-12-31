@@ -49,7 +49,7 @@ class RailFixture {
           out.writeInt(q.size)
           out.writeInt(q[0].first)
           out.writeInt(q[0].second)
-          q.zipWithNext { a, b ->
+          q.zipWithNext().forEach { (a, b) ->
             out.writeShort(b.first - a.first)
             out.writeShort(b.second - a.second)
           }

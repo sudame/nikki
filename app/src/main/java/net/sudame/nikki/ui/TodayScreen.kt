@@ -411,7 +411,7 @@ private fun OpenMeteoAttribution() {
     color = Palette.faint,
     modifier =
       Modifier
-        .clickable { runCatching { uriHandler.openUri(OPEN_METEO_URL) } }
+        .clickable { ignoringFailure { uriHandler.openUri(OPEN_METEO_URL) } }
         .padding(top = 2.dp),
   )
 }
@@ -974,7 +974,7 @@ fun PhotoStrip(
             Intent(Intent.ACTION_VIEW)
               .setDataAndType(PhotoSource.uri(photo.id), "image/*")
               .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-          runCatching { context.startActivity(intent) }
+          ignoringFailure { context.startActivity(intent) }
         },
       )
     }
