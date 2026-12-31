@@ -1,8 +1,8 @@
 [tools]
 java = "temurin-25"
 ktlint = "1.8.0"
-jactionlint = "2.7.0"
-# jactionlint がワークフローの run を検査するのに使う
+arbitre = "3.2.0"
+# arbitre がワークフローの run を検査するのに使う
 shellcheck = "0.11.0"
 # 鉄道データの変換（mise run rail-data）にだけ使う
 python = "3.14"
@@ -33,7 +33,7 @@ run = "ktlint"
 
 [tasks."lint:actions"]
 description = "GitHub Actions のワークフローを検査する"
-run = "jactionlint"
+run = "arbitre"
 
 [tasks.format]
 description = "Kotlin の書式を直す"
