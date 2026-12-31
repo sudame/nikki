@@ -16,6 +16,14 @@ playServicesLocation = "21.4.0"
 robolectric = "4.18.1"
 androidxTestCore = "1.7.0"
 roborazzi = "1.81.0"
+# ここから下は、ほかの依存が引き込む間接依存の下限（使う所は build.gradle.kts と app/build.gradle.kts の constraints）
+bouncycastle = "1.86"
+commonsLang3 = "3.20.0"
+freemarker = "2.3.35"
+guava = "33.7.2-jre"
+httpclient = "4.5.14"
+jdom2 = "2.0.6.1"
+jose4j = "0.9.6"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
@@ -42,6 +50,15 @@ androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTes
 roborazzi = { module = "io.github.takahirom.roborazzi:roborazzi", version.ref = "roborazzi" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-play-services = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-play-services", version.ref = "coroutines" }
+bouncycastle-bcpkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-bcutil = { module = "org.bouncycastle:bcutil-jdk18on", version.ref = "bouncycastle" }
+commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commonsLang3" }
+freemarker = { module = "org.freemarker:freemarker", version.ref = "freemarker" }
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
+httpclient = { module = "org.apache.httpcomponents:httpclient", version.ref = "httpclient" }
+jdom2 = { module = "org.jdom:jdom2", version.ref = "jdom2" }
+jose4j = { module = "org.bitbucket.b_c:jose4j", version.ref = "jose4j" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "androidGradlePlugin" }
