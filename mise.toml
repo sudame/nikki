@@ -3,9 +3,9 @@ java = "temurin-25"
 ktlint = "1.8.0"
 arbitre = "3.2.0"
 # arbitre がワークフローの run を検査するのに使う
-shellcheck = "0.11.0"
+shellcheck = "0.12.0"
 # 鉄道データの変換（mise run rail-data）にだけ使う
-python = "3.14"
+python = "3.15.3"
 
 [tasks.test]
 description = "core と app の単体テストを走らせ、画面のスクリーンショットを基準の画像と比べる"
