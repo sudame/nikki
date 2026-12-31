@@ -93,6 +93,18 @@ kotlin {
 }
 
 dependencies {
+  constraints {
+    // Health Connect が引き込む古い Guava に脆弱性があるので、直った版を下限にする
+    implementation(libs.guava)
+    // Android lint の道具はプラグインとは別に依存を解決するので、ここでも下限を決める
+    androidLintTool(libs.bouncycastle.bcpkix)
+    androidLintTool(libs.bouncycastle.bcprov)
+    androidLintTool(libs.bouncycastle.bcutil)
+    androidLintTool(libs.commons.lang3)
+    androidLintTool(libs.guava)
+    androidLintTool(libs.httpclient)
+  }
+
   implementation(project(":core"))
 
   val composeBom = platform(libs.androidx.compose.bom)
