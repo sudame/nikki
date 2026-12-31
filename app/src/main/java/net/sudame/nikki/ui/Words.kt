@@ -50,12 +50,12 @@ internal fun gluedWords(
     if (fits(text.substring(from, to))) dropped += inner
   }
   // 隣り合う連なりをどちらもつなぐと、2 つを合わせた語になる。それが入らなければ、その語の中の切れ目を戻す
-  bounds.filterNot { it in dropped }.zipWithNext { start, end ->
+  bounds.filterNot { it in dropped }.zipWithNext().forEach { (start, end) ->
     val inside = dropped.filter { it in start + 1 until end }
     if (inside.isNotEmpty() && !fits(text.substring(start, end))) dropped -= inside.toSet()
   }
   val out = StringBuilder(text.length * 2)
-  bounds.filterNot { it in dropped }.zipWithNext { start, end ->
+  bounds.filterNot { it in dropped }.zipWithNext().forEach { (start, end) ->
     val word = text.substring(start, end)
     out.append(if (word.isBlank()) word else Format.unbreakable(word))
   }

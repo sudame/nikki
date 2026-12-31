@@ -186,7 +186,7 @@ class RailGuessTest {
   ): Move {
     val points = mutableListOf(point(at(9), via[0].first, via[0].second))
     var t = at(9)
-    via.toList().zipWithNext { a, b ->
+    via.toList().zipWithNext().forEach { (a, b) ->
       val minutes = maxOf(2, (Math.hypot(b.first - a.first, b.second - a.second) / 500).toInt())
       for (i in 1 until minutes) {
         val r = i.toDouble() / minutes

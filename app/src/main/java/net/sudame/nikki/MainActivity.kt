@@ -58,6 +58,7 @@ import net.sudame.nikki.ui.TodayActions
 import net.sudame.nikki.ui.TodayScreen
 import net.sudame.nikki.ui.TraceSheet
 import net.sudame.nikki.ui.VisitsActions
+import net.sudame.nikki.ui.ignoringFailure
 
 /** 画面を開いている間に、きょうを読み直す間隔。止まっている間の記録の間隔（10 分）より短くする。 */
 private const val RELOAD_TODAY_MS = 5 * 60_000L
@@ -137,7 +138,7 @@ class MainActivity : ComponentActivity() {
   /** Health Connect は 2 回続けて断られると画面を出さなくなるので、その後は Health Connect の設定を開く。 */
   private fun askSteps() {
     if (blocked.getInt(HEALTH_DENIALS, 0) >= 2) {
-      runCatching { startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)) }
+      ignoringFailure { startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)) }
       return
     }
     requestHealth.launch(nikki.steps.requested())
@@ -146,7 +147,7 @@ class MainActivity : ComponentActivity() {
   /** 睡眠の許可も、歩数と同じく 2 回続けて断られたら Health Connect の設定を開く。 */
   private fun askSleep() {
     if (blocked.getInt(SLEEP_DENIALS, 0) >= 2) {
-      runCatching { startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)) }
+      ignoringFailure { startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)) }
       return
     }
     requestSleep.launch(nikki.sleep.requested())
